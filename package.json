@@ -58,7 +58,7 @@
   "devDependencies": {
     "@nomicfoundation/hardhat-ethers": "^4.2.2",
     "@nomicfoundation/hardhat-ethers-chai-matchers": "^3.0.13",
-    "@nomicfoundation/hardhat-mocha": "^4.0.1",
+    "@nomicfoundation/hardhat-mocha": "^4.0.2",
     "@nomicfoundation/hardhat-network-helpers": "^3.0.12",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
