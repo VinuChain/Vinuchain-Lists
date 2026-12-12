@@ -1,0 +1,10 @@
+{
+  "chainId": 207,
+  "address": "0xF642c7A7ed8A2B6eB8931aD0109BC05D7c32C6DB",
+  "symbol": "OBSR",
+  "name": "ObsidianReserve",
+  "decimals": 8,
+  "description": "Obsidian Reserve: a decentralized fund focused on the strategic accumulation and burning of $VINU (@Vitainucoin) and $VC (@VinuChain) | Built on @VinuChain.",
+  "logoURI": "https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/tokens/0xF642c7A7ed8A2B6eB8931aD0109BC05D7c32C6DB/0xF642c7A7ed8A2B6eB8931aD0109BC05D7c32C6DB.png",
+  "twitter": "https://x.com/ObsidianReserve"
+}
