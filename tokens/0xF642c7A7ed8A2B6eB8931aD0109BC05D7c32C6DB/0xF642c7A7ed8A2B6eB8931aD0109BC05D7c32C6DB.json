@@ -6,5 +6,6 @@
   "decimals": 8,
   "description": "Obsidian Reserve: a decentralized fund focused on the strategic accumulation and burning of $VINU (@Vitainucoin) and $VC (@VinuChain) | Built on @VinuChain.",
   "logoURI": "https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/tokens/0xF642c7A7ed8A2B6eB8931aD0109BC05D7c32C6DB/0xF642c7A7ed8A2B6eB8931aD0109BC05D7c32C6DB.png",
-  "twitter": "https://x.com/ObsidianReserve"
+  "twitter": "https://x.com/ObsidianReserve",
+  "codeHash": "0x34f9f57bc2a80ea007b77d98ea14fc2598f3ebbb9ce67eee77892596de04ede5"
 }
