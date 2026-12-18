@@ -22,7 +22,7 @@ describe('Full Validation Integration Tests', () => {
         const hasPassedMessage = output.includes('All validations passed') ||
                                   output.includes('Validation passed with');
         expect(hasPassedMessage).to.be.true;
-        expect(output).to.include('Total tokens validated: 7');
+        expect(output).to.include('Total tokens validated: 8');
       } catch (error) {
         // If validation fails, show the output
         console.log(error.stdout);
