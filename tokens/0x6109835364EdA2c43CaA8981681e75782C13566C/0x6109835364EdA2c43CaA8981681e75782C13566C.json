@@ -1,6 +1,6 @@
 {
   "symbol": "VIN",
-  "name": "VINUHUB",
+  "name": "VINUHUB (Legacy)",
   "address": "0x6109835364EdA2c43CaA8981681e75782C13566C",
   "decimals": 18,
   "chainId": 207,
