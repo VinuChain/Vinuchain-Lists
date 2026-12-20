@@ -1,7 +1,7 @@
 {
-  "symbol": "VINHUB",
+  "symbol": "VIN",
   "name": "VINUHUB",
-  "address": "0xFa34bA7bD6761841966a1521d731CB17411473F3",
+  "address": "0x6109835364EdA2c43CaA8981681e75782C13566C",
   "decimals": 18,
   "chainId": 207,
   "description": "VINUHUB is the utility token for VinuHub, building DeFi applications on the VinuChain network. Building a play to earn sim city game on Vinuchain",
