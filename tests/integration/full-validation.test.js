@@ -22,7 +22,12 @@ describe('Full Validation Integration Tests', () => {
         const hasPassedMessage = output.includes('All validations passed') ||
                                   output.includes('Validation passed with');
         expect(hasPassedMessage).to.be.true;
-        expect(output).to.include('Total tokens validated: 8');
+        const tokensDir = path.join(__dirname, '../../tokens');
+        const tokenDirs = fs.readdirSync(tokensDir).filter(f =>
+          fs.statSync(path.join(tokensDir, f)).isDirectory()
+        );
+        expect(tokenDirs.length).to.be.greaterThan(0);
+        expect(output).to.include(`Total tokens validated: ${tokenDirs.length}`);
       } catch (error) {
         // If validation fails, show the output
         console.log(error.stdout);
