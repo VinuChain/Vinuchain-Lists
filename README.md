@@ -474,7 +474,7 @@ console.log(token.website);   // "https://vitainu.org"
 const vinuswap = require('./contracts/vinuswap/info.json');
 
 console.log(vinuswap.name);       // "VinuSwap"
-console.log(vinuswap.website);    // "https://vinuswap.io"
+console.log(vinuswap.website);    // "https://vinuswap.org"
 // Every deployment, current and legacy (`generation`, default "current")
 const current = vinuswap.contracts.filter(c => (c.generation || 'current') === 'current');
 
@@ -488,7 +488,8 @@ const factory = new ethers.Contract(
   factoryABI,
   provider
 );
-// Apps: prefer `vinuswapAddresses.factory` and `vinuSwapFactoryAbi` from @vinu/registry.
+// Apps: prefer `vinuswapAddresses.factory` from @vinu/registry/vinuswap and
+// `vinuSwapFactoryAbi` from @vinu/registry/abis/vinuswap.
 ```
 
 ### Iterate All Tokens

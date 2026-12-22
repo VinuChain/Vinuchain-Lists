@@ -14,6 +14,7 @@
  * Testnet (206) entries are covered by `npm run validate:onchain` and skipped here.
  */
 
+const fs = require('fs');
 const path = require('path');
 const Ajv = require('ajv');
 const addFormats = require('ajv-formats');
@@ -30,12 +31,35 @@ const SOURCES = [
   ['registry/vinuswap.json', 'schemas/vinuswap.schema.json'],
 ];
 
+// Token and contract entries reuse the schemas validate.js applies, so the
+// loader never sees malformed input even when this runs on its own.
+function entrySources(root) {
+  const out = [];
+  const tokensDir = path.join(root, 'tokens');
+  if (fs.existsSync(tokensDir)) {
+    for (const d of fs.readdirSync(tokensDir).filter(d => d.startsWith('0x'))) {
+      out.push([`tokens/${d}/${d}.json`, 'schemas/token.schema.json']);
+    }
+  }
+  const contractsDir = path.join(root, 'contracts');
+  if (fs.existsSync(contractsDir)) {
+    for (const slug of fs.readdirSync(contractsDir)) {
+      if (fs.existsSync(path.join(contractsDir, slug, 'info.json'))) {
+        out.push([`contracts/${slug}/info.json`, 'schemas/contract.schema.json']);
+      }
+    }
+  }
+  return out;
+}
+
 function checkSchemas(root) {
   const ajv = new Ajv({ allErrors: true, strict: false });
   addFormats(ajv);
   const errors = [];
-  for (const [source, schema] of SOURCES) {
-    const validate = ajv.compile(safeReadJSON(path.join(root, schema)));
+  const compiled = new Map();
+  for (const [source, schema] of [...SOURCES, ...entrySources(root)]) {
+    if (!compiled.has(schema)) compiled.set(schema, ajv.compile(safeReadJSON(path.join(root, schema))));
+    const validate = compiled.get(schema);
     if (!validate(safeReadJSON(path.join(root, source)))) {
       for (const e of validate.errors) {
         errors.push(`${source}${e.instancePath || ''}: ${e.message}`);
@@ -199,10 +223,9 @@ async function checkRegistryLive(model, options = {}) {
   const pace = () => new Promise(resolve => setTimeout(resolve, paceMs));
   const log = options.log || (() => {});
   const errors = [];
-  const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
-
   const mainnet = model.chains.find(c => c.id === MAINNET);
   if (!mainnet) return [`registry/chains.json has no chain ${MAINNET}`];
+  const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
   for (const rpc of mainnet.rpcUrls) {
     try {
       await onchain.probeEndpoint(rpc, MAINNET, fetchImpl, timeoutMs);

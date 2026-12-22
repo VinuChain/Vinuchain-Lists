@@ -39,7 +39,7 @@ Until the first npm release, depend on a pinned commit:
 "@vinu/registry": "github:VinuChain/Vinuchain-Lists#<commit-sha>"
 ```
 
-npm runs `prepare` (which runs `npm run build`) for git dependencies, so `lib/` is
+npm runs `prepare`, which builds the package, for git dependencies, so `lib/` is
 built on install. After the first publish, use a semver range instead. The package
 is ESM only (`.mjs` with `.d.mts`), `sideEffects: false`, and works with
 `moduleResolution: "bundler"`, `"node16"` or `"nodenext"`. VinuSwap-Frontend uses
