@@ -238,11 +238,15 @@ function checkVinuswap(model) {
  * `CALLDATASIZE ISZERO` instead when the contract has more than 5 functions or a
  * fallback, and emits no guard otherwise; that test's short side is empty calldata
  * only, so its long side takes 1 to 3 bytes too. The first such guard on a
- * path decides it for good: cases count only on its 4-bytes-or-more side, and the
+ * path decides it for good: cases count only on its long side, and the
  * short side, where solc puts the fallback, stays short even if the fallback tests
  * the length again. Each length test also narrows the calldata lengths a path allows,
  * and a side that contradicts an earlier test (the same guard twice) is dropped as
- * unreachable. With no guard (solc before 0.4.18, 5 or fewer functions and no
+ * unreachable. On a side that allows at most 3 bytes, CALLDATALOAD pads the missing
+ * selector bytes with zeros, so only a constant with those low bytes zero can match.
+ * Comparisons of the selector with a constant by LT or GT (solc's binary-search splits)
+ * likewise narrow the selector values a path allows, and a case outside them, or a
+ * direct zero-selector test after zero was ruled out, does not count. With no guard (solc before 0.4.18, 5 or fewer functions and no
  * fallback), the selector is extracted first thing, so on a path with no guard a case
  * counts only when its selector was extracted before the path took any conditional jump. Anything else (the selector
  * read after a branch with no guard, such as a fallback behind a `callvalue` check)
@@ -309,6 +313,16 @@ const parseLengthTest = (token) => {
   const [lo, hi] = token.slice(2).split('-');
   return [Number(lo), hi === 'x' ? NO_BOUND : Number(hi)];
 };
+// Selector range tests: `R:<lo>-<hi>` is non-zero exactly when lo <= selector <= hi, from
+// LT/GT of the selector with a constant (solc's binary-search dispatchers, or any test that
+// rules values out). A path carries the selector values its tests allow.
+const SELECTOR_MAX = 0xffffffff;
+const rangeTest = (lo, hi) => `R:${lo}-${hi}`;
+const parseRangeTest = (token) => token.slice(2).split('-').map(Number);
+const negateRangeTest = (token) => {
+  const [lo, hi] = parseRangeTest(token);
+  return lo === 0 ? rangeTest(hi + 1, SELECTOR_MAX) : rangeTest(0, lo - 1);
+};
 // The complement of a prefix [0, hi] or suffix [lo, no bound] range.
 const negateLengthTest = (token) => {
   const [lo, hi] = parseLengthTest(token);
@@ -348,8 +362,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   const seen = new Set();
   // [instruction index, abstract stack, whether this path has had the selector,
   //  its guard state, whether it has taken no conditional jump yet, and the calldata
-  //  lengths [lo, hi] its length tests so far allow]
-  const work = [[0, [], false, NO_GUARD, true, 0, NO_BOUND]];
+  //  lengths [lo, hi] its length tests so far allow, and the selector values [slo, shi]
+  //  its selector tests so far allow]
+  const work = [[0, [], false, NO_GUARD, true, 0, NO_BOUND, 0, SELECTOR_MAX]];
   let steps = 0;
   const jumpTarget = (token) => {
     const v = constValue(token);
@@ -358,10 +373,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     return index !== undefined && ops[index][0] === 0x5b ? index : null;
   };
   while (work.length) {
-    let [k, stack, had, guard, entry, lo, hi] = work.pop();
+    let [k, stack, had, guard, entry, lo, hi, slo, shi] = work.pop();
     for (;;) {
       if (k >= ops.length || stack.length > EVM_STACK_LIMIT) break;
-      const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + stack.join(',');
+      const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' + stack.join(',');
       if (seen.has(key)) break;
       seen.add(key);
       steps += 1;
@@ -370,7 +385,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       }
       const [op, immediate] = ops[k];
       // The selector, or a pending comparison of it, is dispatcher state.
-      const hasSelector = stack.some((t) => isSelector(t) || t.startsWith('Q:'));
+      const hasSelector = stack.some((t) => isSelector(t) || t.startsWith('Q:') || t.startsWith('R:'));
       if (hasSelector) had = true;
       else if (had) break; // the selector was popped: the fallback
       if (hasSelector && !isDispatchOp(op)) break;
@@ -407,7 +422,17 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         const lt = op === 0x10;
         if ((lt && a === 'CDS' && b === 'C:4') || (!lt && a === 'C:4' && b === 'CDS')) stack.push(lengthTest(0, 3));
         else if ((lt && a === 'C:3' && b === 'CDS') || (!lt && a === 'CDS' && b === 'C:3')) stack.push(lengthTest(4, NO_BOUND));
-        else stack.push('?');
+        else if (isSelector(a) && isSelectorConst(b)) {
+          // LT(sel, c): sel < c; GT(sel, c): sel > c.
+          const c = parseInt(constValue(b) || '0', 16);
+          if (lt) stack.push(c === 0 ? '?' : rangeTest(0, c - 1));
+          else stack.push(c === SELECTOR_MAX ? '?' : rangeTest(c + 1, SELECTOR_MAX));
+        } else if (isSelectorConst(a) && isSelector(b)) {
+          // LT(c, sel): sel > c; GT(c, sel): sel < c.
+          const c = parseInt(constValue(a) || '0', 16);
+          if (lt) stack.push(c === SELECTOR_MAX ? '?' : rangeTest(c + 1, SELECTOR_MAX));
+          else stack.push(c === 0 ? '?' : rangeTest(0, c - 1));
+        } else stack.push('?');
       } else if (op === 0x35) { // CALLDATALOAD
         const offset = pop();
         if (offset === undefined) break;
@@ -450,6 +475,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         const a = pop();
         if (a === undefined) break;
         if (a.startsWith('G:')) stack.push(negateLengthTest(a));
+        else if (a.startsWith('R:')) stack.push(negateRangeTest(a));
         else if (a === 'CDS') stack.push(lengthTest(0, 0)); // pre-0.4.18's guard: no calldata at all
         else if (isSelector(a)) stack.push(`Q:00000000:e:${a.slice(2)}`); // the optimizer's test for 0x00000000
         else if (a.startsWith('Q:')) {
@@ -481,9 +507,28 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
           };
           const jump = side(cond);
           const fall = side(negateLengthTest(cond));
-          if (target !== null && jump) work.push([target, stack, had, jump[0], false, jump[1], jump[2]]);
+          if (target !== null && jump) work.push([target, stack, had, jump[0], false, jump[1], jump[2], slo, shi]);
           if (!fall) break;
           [guard, lo, hi] = fall;
+          entry = false;
+          k += 1;
+          continue;
+        }
+        if (cond.startsWith('R:')) {
+          // A selector range test: each side narrows the selector values the path allows.
+          // A side no selector can take is dropped; that only saves work, since no case
+          // could count there anyway.
+          const side = (test) => {
+            const [tlo, thi] = parseRangeTest(test);
+            const nlo = Math.max(slo, tlo);
+            const nhi = Math.min(shi, thi);
+            return nlo > nhi ? null : [nlo, nhi];
+          };
+          const jump = side(cond);
+          const fall = side(negateRangeTest(cond));
+          if (target !== null && jump) work.push([target, stack, had, guard, false, lo, hi, jump[0], jump[1]]);
+          if (!fall) break;
+          [slo, shi] = fall;
           entry = false;
           k += 1;
           continue;
@@ -498,19 +543,31 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
           const [, sel, polarity, mark] = cond.split(':');
           if (!(guard === LONG || (guard === NO_GUARD && mark === 'u'))) break;
           // A dispatcher case. The matched side is a function body and is not followed;
-          // the other side continues the dispatcher. An invalid jump halts.
+          // the other side continues the dispatcher. An invalid jump halts. A match needs
+          // a selector the path allows: inside its selector range, and, on calldata of at
+          // most hi < 4 bytes, with the missing low bytes zero (CALLDATALOAD pads them).
           entry = false;
+          const value = parseInt(sel, 16);
+          const padding = hi < 4 ? 256 ** (4 - hi) : 1;
+          const feasible = value >= slo && value <= shi && value % padding === 0;
+          // The no-match side rules the value out when it is an end of the range.
+          const noMatch = () => {
+            if (value === slo) slo += 1;
+            else if (value === shi) shi -= 1;
+            return slo <= shi;
+          };
           if (polarity === 'e') {
-            if (target !== null) selectors.add(sel); // jump = match, which must be reachable
+            if (target !== null && feasible) selectors.add(sel); // jump = match, which must be reachable
+            if (!noMatch()) break;
             k += 1; // the fall-through (no match) continues
             continue;
           }
-          selectors.add(sel); // jump = no match: the fall-through matched
-          if (target === null) break;
+          if (feasible) selectors.add(sel); // jump = no match: the fall-through matched
+          if (target === null || !noMatch()) break;
           k = target;
           continue;
         }
-        if (target !== null) work.push([target, stack, had, guard, false, lo, hi]);
+        if (target !== null) work.push([target, stack, had, guard, false, lo, hi, slo, shi]);
         entry = false;
       } else if (STACK_EFFECT[op]) {
         const [pops, pushes] = STACK_EFFECT[op];

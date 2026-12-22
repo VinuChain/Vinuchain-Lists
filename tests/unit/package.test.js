@@ -258,12 +258,20 @@ describe('@vinu/registry package', function () {
         { label: 'ret' }, '63cc7a262e', '03', { to: 'body' }, '57', '00', BODY
       );
       expect([...pv.dispatchedSelectors(helper)]).to.deep.equal(['cc7a262e']);
-      // Large legacy dispatchers split on a pivot (DUP1 PUSH4 pivot GT PUSH2 hi JUMPI).
+      // Large legacy dispatchers split on a pivot (DUP1 PUSH4 pivot GT PUSH2 low JUMPI: GT(pivot,
+      // sel), so selectors below the pivot jump). a() = 0x0dbe671f is below 0x30000000 and
+      // b() = 0x4df7e3d0 above it, so each sits on its own side.
       const split = asm(
-        SELECTOR, '80', '6380000000', '11', { to: 'hi' }, '57', cases(['a']), REVERT,
-        { label: 'hi' }, cases(['b']), REVERT, BODY
+        SELECTOR, '80', '6330000000', '11', { to: 'low' }, '57', cases(['b']), REVERT,
+        { label: 'low' }, cases(['a']), REVERT, BODY
       );
       expect([...pv.dispatchedSelectors(split)].sort()).to.deep.equal([sel('a'), sel('b')].sort());
+      // A case on the side of a split its selector cannot reach does not count (Codex WH-AI R11 F2).
+      const wrongSide = asm(
+        SELECTOR, '80', '6330000000', '11', { to: 'low' }, '57', cases(['a']), REVERT,
+        { label: 'low' }, cases(['b']), REVERT, BODY
+      );
+      expect([...pv.dispatchedSelectors(wrongSide)]).to.deep.equal([]);
     });
 
     it('reads the pre-0.5 selector extraction (DIV by 2**224, AND 0xffffffff)', () => {
@@ -370,13 +378,22 @@ describe('@vinu/registry package', function () {
       // A comparison of calldatasize with anything else is not the guard, and the
       // selector read after that branch is not at the entry.
       expect([...pv.dispatchedSelectors(asm('6005', '36', '10', '6000', '57', extract, cases(['f']), REVERT, BODY))]).to.deep.equal([]);
-      // solc 0.4.17, optimizer 200: contract C { uint v; function f() public { v = 1; } }. No
-      // guard; the selector (DIV by a pushed 2 ** 224, masked) is extracted first thing (Opus R9-1).
       // The same guard twice: the second one's short side contradicts the first one's long
       // side, so the code behind it cannot run (Codex WH-AI R10 F1).
       expect([...pv.dispatchedSelectors('0x60043610600e57600436106010575b005b5f3560e01c6351dc718914602057005b00')]).to.deep.equal([]);
       // ... while the long side of a repeated guard still reaches the dispatcher.
       expect([...pv.dispatchedSelectors(asm(GUARD, '6004', '36', '10', '6000', '57', extract, cases(['f']), REVERT, BODY))]).to.deep.equal([sel('f')]);
+      // On calldata of 1 to 3 bytes CALLDATALOAD pads the missing selector bytes with zeros,
+      // so a selector with a non-zero last byte cannot match there; one ending in 00 can
+      // (Codex WH-AI R11 F1).
+      expect([...pv.dispatchedSelectors('0x3615600c5760043610600e575b005b5f3560e01c63cc7a262e14601e57005b60015f5260205ff3')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x3615600c5760043610600e575b005b5f3560e01c63cc7a260014601e57005b60015f5260205ff3')]).to.deep.equal(['cc7a2600']);
+      // A selector test that rules zero out (GT(1, sel) jumping away) leaves no zero selector
+      // for a later direct-selector JUMPI; GT(0, sel), which is never true, does not (Codex WH-AI R11 F2).
+      expect([...pv.dispatchedSelectors('0x60043610601e575f3560e01c80600111601e57601e5760015f5260205ff35b00')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x60043610601e575f3560e01c80600011601e57601e5760015f5260205ff35b00')]).to.deep.equal(['00000000']);
+      // solc 0.4.17, optimizer 200: contract C { uint v; function f() public { v = 1; } }. No
+      // guard; the selector (DIV by a pushed 2 ** 224, masked) is extracted first thing (Opus R9-1).
       const solc0417 = asm('606060405263ffffffff7c0100000000000000000000000000000000000000000000000000000000600035041663', sel('f'), '81', '14', { to: 'f' }, '57', REVERT, { label: 'f' }, '00');
       expect([...pv.dispatchedSelectors(solc0417)]).to.deep.equal([sel('f')]);
       // solc before 0.4.18 guards with CALLDATASIZE ISZERO when a contract has more than 5 functions

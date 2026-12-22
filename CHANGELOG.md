@@ -34,7 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ISZERO` test solc before 0.4.18 emits when a contract has more than 5 functions or a fallback,
   on its non-empty side, which includes 1 to 3 bytes); the first guard on a path decides it, so
   a fallback on the short side stays short even if it tests the length again, and a side that
-  contradicts an earlier length test (the same guard twice) is dropped as unreachable. With no
+  contradicts an earlier length test (the same guard twice) is dropped as unreachable. On a side
+  allowing at most 3 bytes, only a selector whose missing low bytes are zero can match
+  (`CALLDATALOAD` pads them), and `LT`/`GT` comparisons of the selector (binary-search splits)
+  narrow the selector values a path allows, so a case outside them does not count. With no
   guard, a case counts only when the selector was read first thing, before any branch (solc
   before 0.4.18 emits no guard for 5 or fewer functions and no fallback). The matched side of a
   case is a function body and is not followed, so a comparison in a body (including one that
@@ -62,7 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tickSpacing.current` a required number. Generation tags must name a real month
   (`legacy-YYYY-01` to `-12`).
 - `docs/consumers.md`: migration map for VinuSwap-Frontend.
-- Manual `publish-npm.yml` workflow (dry run by default).
+- Manual `publish-npm.yml` workflow (dry run by default). It publishes with npm trusted publishing
+  (OIDC, npm 11.5.1 or later, no secret) or, until that is set up, a granular access token in the
+  `NPM_TOKEN` secret.
 
 ### Changed
 

@@ -2,8 +2,21 @@ name: Publish @vinu/registry to npm
 
 # Manual only. Nothing publishes on merge or on the automatic GitHub releases cut
 # by release.yml: a maintainer runs this from the Actions tab with the version
-# to publish. Requires the NPM_TOKEN repository secret (an npm automation token
-# with publish rights on the @vinu scope); without it the publish step fails.
+# to publish. The @vinu scope must belong to the npm user or organization that
+# publishes. Two ways to authenticate (npm removed legacy and automation tokens
+# in November 2025):
+#   - Trusted publishing (preferred, no secret): on npmjs.com, in the package's
+#     settings, add a trusted publisher for GitHub Actions with owner VinuChain,
+#     repository Vinuchain-Lists and workflow publish-npm.yml, allowing direct
+#     `npm publish`. npm then authenticates this workflow with its OIDC token
+#     (id-token: write below) and adds provenance itself. It needs npm 11.5.1 or
+#     later, installed below.
+#   - A granular access token, stored as the NPM_TOKEN repository secret: read
+#     and write on @vinu/registry (or the @vinu scope), with "Bypass 2FA" set.
+#     Use it only when trusted publishing cannot be set up yet (for example the
+#     package's first version), and delete it afterwards: npm ends direct
+#     publishing with granular tokens in January 2027.
+# With neither, the publish step fails.
 on:
   workflow_dispatch:
     inputs:
@@ -44,6 +57,10 @@ jobs:
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
+
+      - name: Use npm with trusted publishing
+        # Trusted publishing needs npm 11.5.1 or later; pinned to an exact version.
+        run: npm install -g npm@11.21.3 && npm --version
 
       - name: Install dependencies
         run: npm ci
@@ -86,5 +103,6 @@ jobs:
       - name: Publish
         if: ${{ !inputs.dry_run }}
         env:
+          # Empty when the secret is absent; npm then uses trusted publishing (OIDC).
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish ${NPM_TAG_ARGS}
