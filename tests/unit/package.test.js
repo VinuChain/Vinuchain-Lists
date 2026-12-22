@@ -547,6 +547,12 @@ describe('@vinu/registry package', function () {
       // A long path narrowed to 1 to 3 bytes with no zero-padded selector left is not followed:
       // 6,000 instructions behind it fit a 3,000-step budget (Codex WH-AI R17 F2).
       expect([...pv.dispatchedSelectors('0x361561ffff57600436105f3560e01c801561ffff578060ff901161ffff579061002457005b' + '5b'.repeat(6000) + '00', 3000)]).to.deep.equal([]);
+      // Widening keeps a helper's constant arguments apart per call site: `id(x)` called with 1 to 200,
+      // then `if id(0) { if eq(s, 0xcc7a262e) { stop() } }`, has no reachable case (Opus R17-1).
+      const ids = ['6004361061ffff575f3560e01c'];
+      for (let i = 1; i <= 200; i += 1) ids.push({ to: `i${i}` }, '60' + i.toString(16).padStart(2, '0'), { to: 'id' }, '56', { label: `i${i}` }, '50');
+      expect([...pv.dispatchedSelectors(asm(ids, { to: 'z' }, '5f', { to: 'id' }, '56', { label: 'z' }, { to: 'case' }, '57', '00',
+        { label: 'case' }, '63cc7a262e', '14', { to: 'stop' }, '57', '00', { label: 'id' }, '90', '56', { label: 'stop' }, '00'))]).to.deep.equal([]);
       // Widening keeps jump destinations: a subroutine called from 80 sites returns to each, so the
       // dispatcher after the calls is still reached.
       const calls = [];
