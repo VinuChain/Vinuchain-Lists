@@ -443,6 +443,21 @@ describe('@vinu/registry package', function () {
       const rejoin = asm('5f358060e01c', '81', '62000001', '16', { to: 'join' }, '57', '80', '63' + sel('f'), '14', '6100ff', '57',
         { label: 'join' }, '80', '63' + sel('f'), '14', { to: 'f' }, '57', '00', { label: 'f' }, '00');
       expect([...pv.dispatchedSelectors(rejoin)]).to.deep.equal([sel('f')]);
+      // The same with an unknown condition (CALLVALUE) choosing whether f()'s failing test runs
+      // (Opus R13-3), and 24 such optional tests inside a 5,000-step budget (Opus R13-2).
+      expect([...pv.dispatchedSelectors('0x60043610602657345f3560e01c81601b57806326121ff01460ff575b806326121ff0146026575b00')]).to.deep.equal(['26121ff0']);
+      const optional = ['60043610', { to: 'end' }, '57', '34', '5f3560e01c'];
+      for (let i = 0; i < 24; i += 1) {
+        optional.push('81', { to: `skip${i}` }, '57', '80', '63' + (0x11111111 + i).toString(16), '14', { to: 'end' }, '57', { label: `skip${i}` });
+      }
+      expect([...pv.dispatchedSelectors(asm(optional, { label: 'end' }, '00'), 5000)]).to.have.length(24);
+      // Opus R13-1: wide-constant comparisons in other shapes, and a constant jump condition, which
+      // is a JUMP when non-zero and no jump when zero.
+      expect([...pv.dispatchedSelectors('0x600436106022575f3560e01c6401000000008111601857005b63cc7a262e146022575b00')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x600436106023575f3560e01c640100000000811015601957005b63cc7a262e146023575b00')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x600436106022575f3560e01c8064010000000014601857005b63cc7a262e146022575b00')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x60043610601b575f3560e01c5f601157005b63cc7a262e14601b575b00')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x60043610601c575f3560e01c6001601257005b63cc7a262e14601c575b00')]).to.deep.equal(['cc7a262e']);
       expect([...pv.dispatchedSelectors('0x600436106024575f3560e01c806401000000009011601957005b6326121ff014602457005b00')]).to.deep.equal([]);
       // solc 0.4.17, optimizer 200: contract C { uint v; function f() public { v = 1; } }. No
       // guard; the selector (DIV by a pushed 2 ** 224, masked) is extracted first thing (Opus R9-1).

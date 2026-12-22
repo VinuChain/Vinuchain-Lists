@@ -519,6 +519,13 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         let cond = pop();
         if (cond === undefined) break;
         const target = jumpTarget(dest);
+        if (cond.startsWith('C:')) {
+          // A constant condition decides the jump: it is a JUMP, or no jump at all.
+          if (constValue(cond) === '') { k += 1; continue; }
+          if (target === null) break;
+          k = target;
+          continue;
+        }
         if (cond.startsWith('G:')) {
           // A length test. Each side narrows the lengths the path allows, and a side that
           // contradicts an earlier test (the same guard twice) cannot run and is dropped.
