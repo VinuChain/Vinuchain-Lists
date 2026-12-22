@@ -74,18 +74,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   context, whether it is a loop counter (counting every entry to the loop, so an inner loop of
   10 run 10 times widens) or a value reaching it by many paths (and a jump destination that has
   had more than 256 distinct stacks, once a quarter of the step budget is used, is crowded: from
-  then on a constant other than an internal call's pushed return address, an unknown, a calldata
-  read or a length test that differs there reads as unknown at once),
-  and then a case that depends on it can count although it is unreachable, and a function reads
-  as missing when the widened value is any constant the dispatcher depends on (the selector's
-  shift, mask or calldata offset, the guard's bound, or the constant it is compared with) (a
-  shift counted down by a loop of more than 64 iterations); a jump whose destination is unknown
-  (computed from unknown values, or widened) ends the path, so cases behind it read as missing;
-  and a function the optimizer compiles away (solc 0.8.28 via-IR drops a revert-only function
-  into the fallback's revert) reads as missing. An analysis that exceeds its step budget (a step
-  on a stack deeper than 15 items costs more, so the budget bounds memory too) is reported as
-  "selector check incomplete", never as missing functions. A proxy is checked against its shell
-  and EIP-1967 implementation together.
+  then on a constant other than an internal call's pushed return address (a pushed value on the
+  stack when the call returning to it jumped), an unknown, a calldata read or a length test that
+  differs there reads as unknown at once), and then a case that depends on it can count although
+  it is unreachable, and a function reads as missing when the widened value is any constant the
+  dispatcher depends on (the selector's shift, mask or calldata offset, the guard's bound, or
+  the constant it is compared with) (a shift counted down by a loop of more than 64 iterations);
+  a jump whose destination is unknown (computed from unknown values, or widened) ends the path,
+  so cases behind it read as missing; and a function the optimizer compiles away (solc 0.8.28
+  via-IR drops a revert-only function into the fallback's revert) reads as missing. An analysis
+  that exceeds its step budget (a step on a stack deeper than 15 items costs more, so the budget
+  bounds memory too) is reported as "selector check incomplete", never as missing functions. A
+  proxy is checked against its shell and EIP-1967 implementation together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`

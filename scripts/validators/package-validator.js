@@ -266,14 +266,15 @@ function checkVinuswap(model) {
  * value reaching it by many different paths. A jump destination that has had more than
  * WIDEN_STATES distinct stacks (constants by value; a new range or fewer selectors ruled
  * out is not a new stack) once the analysis has used a quarter of its budget is crowded:
- * from then on a constant (except a pushed call continuation, the JUMPDEST after a JUMP
- * that an internal call returns to), unknown, calldata read or length test that differs
- * there reads as unknown at once (independent branches would otherwise double the stacks
- * each time). Crowding
- * can make a case count or a function read as missing like any widening, and since it
- * waits for the budget, a smaller budget crowds sooner. A case that depends on it can
- * then count although it is unreachable, and a function reads as missing when the
- * widened value is any constant the dispatcher depends on: the selector's shift, mask or
+ * from then on a constant (except a return address: a pushed value that was on the stack
+ * when the JUMP right before the JUMPDEST it equals ran; data equal to the return
+ * address of a call made while it is on the stack counts as one, which can only cost
+ * steps), unknown, calldata read or length test that differs there reads as unknown at
+ * once (independent branches would otherwise double the stacks each time). Crowding can
+ * make a case count or a function read as missing like any widening, and since it waits
+ * for the budget, a smaller budget crowds sooner. A case that depends on it can then
+ * count although it is unreachable, and a function reads as missing when the widened
+ * value is any constant the dispatcher depends on: the selector's shift, mask or
  * calldata offset, the guard's bound, or the constant it is compared with (a shift
  * counted down by a loop of more than WIDEN_AFTER iterations). A jump whose destination
  * is unknown (computed from unknown values, or widened) ends the path, so cases behind
@@ -319,33 +320,37 @@ const STACK_EFFECT = (() => {
 const DISPATCH_OPS = new Set([0x03, 0x04, 0x10, 0x11, 0x14, 0x15, 0x16, 0x1c, 0x50, 0x56, 0x57, 0x5b, 0x5f]);
 const isDispatchOp = (op) => DISPATCH_OPS.has(op) || (op >= 0x60 && op <= 0x9f);
 
-// Constants: `C:<hex>` was pushed by the code, `K:<hex>` was computed from constants (see
-// foldConstants). Both are the same value everywhere except widening, where only a pushed
-// jump destination (a return address) tells call sites apart, and a crowded JUMPDEST keeps
-// only a pushed call continuation (the JUMPDEST right after a JUMP); a computed one is data,
-// such as a loop counter that happens to equal a JUMPDEST offset. An AND that leaves an operand
-// unchanged keeps its token (a pushed one when both are equal), so a masked
-// internal-function address stays pushed. Hex has no leading zeros.
-const isConst = (token) => token.startsWith('C:') || token.startsWith('K:');
+// Constants: `C:<hex>` was pushed by the code, `J:<hex>` was pushed and was on the stack when
+// a JUMP ran whose next instruction is the JUMPDEST it equals (a call, and that value its
+// return address), and `K:<hex>` was computed from constants (see foldConstants). All are the
+// same value everywhere except widening, where only a pushed jump destination (a return
+// address) tells call sites apart, and a crowded JUMPDEST keeps only a `J:` one. A computed one
+// is data, such as a loop counter that happens to equal a JUMPDEST offset, and so is a pushed
+// value equal to a continuation no call it was on the stack for returns to (Codex WH-AI R23
+// F2, Opus R22-1). An AND that leaves an operand unchanged keeps its token (a
+// pushed one when both are equal), so a masked internal-function address stays pushed. Hex
+// has no leading zeros.
+const isPushed = (token) => token.startsWith('C:') || token.startsWith('J:');
+const isConst = (token) => isPushed(token) || token.startsWith('K:');
 const constValue = (token) => (isConst(token) ? token.slice(2) : null);
 const hasValue = (token, hex) => constValue(token) === hex;
 const TWO_POW_224 = 'C:1' + '0'.repeat(56);
 const EVM_STACK_LIMIT = 1024;
 // After a stack slot's constant has changed this many times between visits to one JUMPDEST
-// in one context (a loop counter), it reads as unknown there from then on, so loops converge.
-// Changes are counted per slot, so an inner loop's iterations do not count against an outer
-// loop's counter, which changes at the inner head only once per outer iteration: it widens
-// there only after more than WIDEN_AFTER outer iterations in all. The context
-// is the stack with every constant except a pushed jump destination blanked: calls to a
-// shared helper from different sites carry different return addresses and are counted
+// in one context (a loop counter), it reads as unknown there from then on, so loops
+// converge. Changes are counted per slot, so an inner loop's iterations do not count
+// against an outer loop's counter, which changes at the inner head only once per outer
+// iteration: it widens there only after more than WIDEN_AFTER outer iterations in all. The
+// context is the stack with every constant except a pushed jump destination blanked: calls
+// to a shared helper from different sites carry different return addresses and are counted
 // apart, while the iterations of one loop share it.
 const WIDEN_AFTER = 64;
 // A JUMPDEST with more distinct stacks than this (constants by value), once the analysis
 // has used a quarter of its budget, is crowded: later arrivals share one context, and a
-// value that differs there widens at once, except a pushed call continuation (see widen). The exact values are tuning: the tests pin that crowding
-// happens (independent flags fit a small budget), that it waits for the cost (cheap
-// helpers and joins stay exact), and that 1024 is too late, but not the quarter itself
-// (a half passes too) or 256 against 64.
+// value that differs there widens at once, except a return address (see widen). The exact
+// values are tuning: the tests pin that crowding happens (independent flags fit a small
+// budget), that it waits for the cost (cheap helpers and joins stay exact), and that 1024
+// is too late, but not the quarter itself (a half passes too) or 256 against 64.
 const WIDEN_STATES = 256;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
@@ -407,7 +412,7 @@ function foldConstants(op, stack) {
     const a = BigInt('0x' + (operands[0] || '0'));
     const b = BigInt('0x' + (operands[1] || '0'));
     // When both are equal, a pushed one is kept.
-    if (a === b) return ta.startsWith('C:') ? ta : tb;
+    if (a === b) return isPushed(ta) ? ta : tb;
     if ((a & b) === a) return ta;
     if ((a & b) === b) return tb;
   }
@@ -477,17 +482,13 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   // Per JUMPDEST and context: the stack it last had, and per slot how often its constant
   // changed and whether it is widened. Only constants differ between visits in one context
   // (everything else is part of the context). A pushed jump destination is part of the
-  // context, so it never widens there; a crowded context (below) keeps only a pushed call
-  // continuation (a JUMPDEST right after a JUMP, where an internal call returns to).
+  // context, so it never widens there; a crowded context (below) keeps only a `J:` one, a
+  // pushed call continuation (see isPushed).
   const loopHeads = new Map();
   // Per JUMPDEST: the distinct stacks (constants by value) that have arrived, up to one more
   // than WIDEN_STATES.
   const stacksAt = new Map();
-  const continuation = (t) => {
-    if (!t.startsWith('C:')) return false;
-    const index = jumpTarget(t);
-    return index !== null && index > 0 && ops[index - 1][0] === 0x56;
-  };
+  const continuation = (t) => t.startsWith('J:');
   // Values crowding may blank: constants other than a pushed call continuation, unknowns,
   // and calldata reads and length tests a branch may or may not have left in a slot. The
   // selector and its comparisons stay apart.
@@ -495,7 +496,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     t.startsWith('CD0:') || t.startsWith('G:');
   const contextOf = (k, stack, crowded) => (crowded
     ? k + '|*|' + stack.map((t) => (blankable(t) ? '#' : t)).join(',')
-    : k + '|' + stack.map((t) => (isConst(t) && !(t.startsWith('C:') && jumpTarget(t) !== null) ? '#' : t)).join(','));
+    : k + '|' + stack.map((t) => (isConst(t) && !(isPushed(t) && jumpTarget(t) !== null) ? '#' : t)).join(','));
   // One arrival in one context: per slot, whether its value is kept (false: widened).
   const keepIn = (context, stack, crowded) => {
     const prior = loopHeads.get(context);
@@ -549,39 +550,47 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       // reached only from it can count: it is not followed.
       if (guard === SHORT) break;
       // A state is visited again when this path rules out fewer selectors than every earlier
-      // visit did, or brings a new pushed slot (below). It then continues with what all of
+      // visit did, or changes which slots are pushed (below). It then continues with what all of
       // them rule out (their intersection). Within this abstraction (an unknown condition
       // takes either side, independently of any other test of the same value), a case counts
       // when some abstract path reaching here could match it, exactly as with one state per
-      // exclusion set. Each revisit shrinks the stored set or grows the pushed slots, so a
-      // state runs at most once per selector ruled out and once per slot, plus once: no
-      // longer exponential in the subsets of failed cases.
+      // exclusion set. Each revisit shrinks the stored set or changes a slot's provenance
+      // (below) one way, so a state runs at most once per selector ruled out and three times
+      // per slot, plus once: no longer exponential in the subsets of failed cases.
       // Constants are keyed by value, so a pushed and a computed one are the same state. A
       // state also remembers which of its slots some path brought as a pushed jump
-      // destination (provenance matters only to widening): a revisit that brings one more runs
-      // again, with every such slot pushed.
+      // destination, and of what kind (`C:`, or a `J:` continuation), and which slots every
+      // path brought pushed (provenance matters only to widening). A revisit runs again when it
+      // brings a slot pushed that none did, or a `J:` where only `C:` came, or brings computed a
+      // slot every earlier path brought pushed (its own widening context is new: Codex WH-AI
+      // R23 F1); it runs with every slot some path brought pushed, of the strongest kind seen.
       const visit = (map, stackNow) => {
         const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' +
           stackNow.map((t) => (isConst(t) ? 'C:' + constValue(t) : t)).join(',');
-        const pushed = [];
-        stackNow.forEach((t, i) => { if (t.startsWith('C:') && jumpTarget(t) !== null) pushed.push(i); });
+        // Per pushed slot, its kind: 'J' (a continuation) or 'C'.
+        const pushed = new Map();
+        stackNow.forEach((t, i) => { if (isPushed(t) && jumpTarget(t) !== null) pushed.set(i, t[0]); });
         const prior = map.get(key);
         if (prior === undefined) {
-          map.set(key, { excl: excl ? excl.split(',') : [], pushed: new Set(pushed) });
+          map.set(key, { excl: excl ? excl.split(',') : [], pushed: new Map(pushed), always: new Set(pushed.keys()) });
           return stackNow;
         }
         const mine = new Set(excl ? excl.split(',') : []);
         const common = prior.excl.filter((v) => mine.has(v));
-        const added = pushed.filter((i) => !prior.pushed.has(i));
-        if (common.length === prior.excl.length && added.length === 0) return null; // nothing new reachable from here
+        const added = [...pushed].filter(([i, kind]) => !prior.pushed.has(i) || (kind === 'J' && prior.pushed.get(i) !== 'J'));
+        // A slot every earlier path brought pushed and this one does not: its own context for
+        // widening is new, so it runs again (Codex WH-AI R23 F1).
+        const lost = [...prior.always].filter((i) => !pushed.has(i));
+        if (common.length === prior.excl.length && added.length === 0 && lost.length === 0) return null; // nothing new reachable from here
         excl = common.join(',');
         prior.excl = common;
-        for (const i of added) prior.pushed.add(i);
+        for (const [i, kind] of added) prior.pushed.set(i, kind);
+        for (const i of lost) prior.always.delete(i);
         // It runs as every path so far brought it: each slot some path brought pushed is
         // pushed. Two paths can each bring one slot pushed and both lose the other to widening,
         // while a third path bringing both would survive; it adds no new slot, so without the
         // union it would end here (Codex WH-AI R21 F1).
-        return stackNow.map((t, i) => (prior.pushed.has(i) ? 'C:' + constValue(t) : t));
+        return stackNow.map((t, i) => (prior.pushed.has(i) ? prior.pushed.get(i) + ':' + constValue(t) : t));
       };
       if (ops[k][0] === 0x5b) {
         // An arrival already covered ends here, before it can count as a change for
@@ -717,6 +726,11 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       } else if (op === 0x56) { // JUMP
         const target = jumpTarget(pop() || '');
         if (target === null) break;
+        // A call: a pushed value equal to the JUMPDEST right after this JUMP is its return
+        // address from now on (Opus R22-1, Codex WH-AI R23 F2).
+        if (k + 1 < ops.length && ops[k + 1][0] === 0x5b) {
+          stack = stack.map((t) => (t.startsWith('C:') && jumpTarget(t) === k + 1 ? 'J:' + constValue(t) : t));
+        }
         k = target;
         continue;
       } else if (op === 0x57) { // JUMPI
