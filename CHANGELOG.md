@@ -45,42 +45,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pushed return addresses on the stack, so calls to a shared helper from different sites are not
   a loop; a constant computed by those operations is data, even when it equals a jump
   destination, except an `AND` that leaves a pushed one unchanged, as legacy solc's
-  internal-function mask does), it reads as unknown there from then on, so loop counters
-  converge (an arrival in a state already explored ends before it counts as a change), and
-  changes are counted per slot, so an inner loop's iterations do not count against an outer
-  loop's counter, which changes at the inner head only once per outer iteration and widens there
-  only after more than 64 outer iterations in all), and a selector a failed case has ruled out
-  does not match a later case; a side on which no selector is left (counting those ruled out) is
-  not followed, and neither is the guard's short side, where no case can count. Paths that
-  rejoin share one state (constants keyed by value, except jump destinations, which keep whether
-  they were pushed), which runs again only when a path rules out fewer selectors, so the work is
-  no longer exponential in the subsets of failed cases (it can still grow quadratically in the
-  number of cases). With no guard, a case counts only when the selector was read first thing,
-  before any conditional jump (a jump on a constant is a `JUMP` or none, so it is not one) (solc
-  before 0.4.18 emits no guard for 5 or fewer functions and no fallback). The matched side of a
-  case is a function body and is not followed, so a comparison in a body (including one that
-  re-reads `msg.sig`), in a fallback beside real functions, or in code that is never jumped to
-  (a factory's embedded child code) does not count; a function whose body only reverts counts
-  like any other. Known limits: a contract with no functions whose fallback compares `msg.sig`
-  the way a dispatcher does (a payable one reading it first thing, one that tests the length
-  itself, or one in a contract with `receive()`, whose own empty-calldata check acts as the
-  guard) reads as having those functions; a contract that dispatches only from its fallback
-  (OpenZeppelin's TransparentUpgradeableProxy admin functions) reads as having none, unless its
-  fallback has the dispatcher shape just described; a condition the check cannot evaluate
-  (`CALLVALUE`, storage, or a widened constant) takes either side each time it is tested, so a
-  case reachable only under contradictory outcomes of the same value can count; a constant
-  widens when it changes more than 64 times at one jump destination in one context, whether it
-  is a loop counter (counting every entry to the loop, so an inner loop of 10 run 10 times
-  widens) or a value reaching it by many paths, and then a case that depends on it can count
-  although it is unreachable, and a function reads as missing when the widened value is the
-  selector's shift or the constant it is compared with (a shift counted down by a loop of more
-  than 64 iterations); a jump whose destination is unknown (computed from unknown values, or
-  widened) ends the path, so cases behind it read as missing; and a function the optimizer
-  compiles away (solc 0.8.28 via-IR drops a revert-only function into the fallback's revert)
-  reads as missing. An analysis that exceeds its step budget (a step on a stack deeper than 15
-  items costs more, so the budget bounds memory too) is reported as "selector check incomplete",
-  never as missing functions. A proxy is checked against its shell and EIP-1967 implementation
-  together.
+  internal-function mask does, keeping the pushed one when both operands are equal), it reads as
+  unknown there from then on, so loop counters converge (an arrival already seen at that jump
+  destination ends before it counts as a change; arrivals and executed states are recorded
+  apart), and changes are counted per slot, so an inner loop's iterations do not count against
+  an outer loop's counter, which changes at the inner head only once per outer iteration and
+  widens there only after more than 64 outer iterations in all), and a selector a failed case
+  has ruled out does not match a later case; a side on which no selector is left (counting those
+  ruled out) is not followed, and neither is the guard's short side, where no case can count.
+  Paths that rejoin share one state (constants keyed by value; a state runs again for a path
+  that brings a jump destination pushed where earlier paths brought it computed), which runs
+  again only when a path rules out fewer selectors, so the work is no longer exponential in the
+  subsets of failed cases (it can still grow quadratically in the number of cases). With no
+  guard, a case counts only when the selector was read first thing, before any conditional jump
+  (a jump on a constant is a `JUMP` or none, so it is not one) (solc before 0.4.18 emits no
+  guard for 5 or fewer functions and no fallback). The matched side of a case is a function body
+  and is not followed, so a comparison in a body (including one that re-reads `msg.sig`), in a
+  fallback beside real functions, or in code that is never jumped to (a factory's embedded child
+  code) does not count; a function whose body only reverts counts like any other. Known limits:
+  a contract with no functions whose fallback compares `msg.sig` the way a dispatcher does (a
+  payable one reading it first thing, one that tests the length itself, or one in a contract
+  with `receive()`, whose own empty-calldata check acts as the guard) reads as having those
+  functions; a contract that dispatches only from its fallback (OpenZeppelin's
+  TransparentUpgradeableProxy admin functions) reads as having none, unless its fallback has the
+  dispatcher shape just described; a condition the check cannot evaluate (`CALLVALUE`, storage,
+  or a widened constant) takes either side each time it is tested, so a case reachable only
+  under contradictory outcomes of the same value can count; a constant widens when it changes
+  more than 64 times at one jump destination in one context, whether it is a loop counter
+  (counting every entry to the loop, so an inner loop of 10 run 10 times widens) or a value
+  reaching it by many paths, and then a case that depends on it can count although it is
+  unreachable, and a function reads as missing when the widened value is any constant the
+  dispatcher depends on (the selector's shift, mask or calldata offset, the guard's bound, or
+  the constant it is compared with) (a shift counted down by a loop of more than 64 iterations);
+  a jump whose destination is unknown (computed from unknown values, or widened) ends the path,
+  so cases behind it read as missing; and a function the optimizer compiles away (solc 0.8.28
+  via-IR drops a revert-only function into the fallback's revert) reads as missing. An analysis
+  that exceeds its step budget (a step on a stack deeper than 15 items costs more, so the budget
+  bounds memory too) is reported as "selector check incomplete", never as missing functions. A
+  proxy is checked against its shell and EIP-1967 implementation together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`
