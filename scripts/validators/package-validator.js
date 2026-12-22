@@ -259,8 +259,9 @@ function checkVinuswap(model) {
  * behind a guard's short side, or after a branch (OpenZeppelin's
  * TransparentUpgradeableProxy admin functions), reads as having none, unless its
  * fallback has the dispatcher shape just described. An unknown condition (CALLVALUE,
- * storage, or the counter of a loop that runs more than WIDEN_AFTER times) takes either
- * side independently each time it is tested, so a case reachable
+ * storage, a loop counter that changes more than WIDEN_AFTER times at its loop head,
+ * counting every entry to the loop, or a jump destination computed from constants that
+ * changes that often) takes either side independently each time it is tested, so a case reachable
  * only under contradictory outcomes of the same value can count. Code that is
  * never jumped to (a factory's embedded child creation code, the metadata) is never
  * reached, and a path that would overflow the EVM's 1024-item stack halts as the EVM
@@ -302,14 +303,22 @@ const STACK_EFFECT = (() => {
 const DISPATCH_OPS = new Set([0x03, 0x04, 0x10, 0x11, 0x14, 0x15, 0x16, 0x1c, 0x50, 0x56, 0x57, 0x5b, 0x5f]);
 const isDispatchOp = (op) => DISPATCH_OPS.has(op) || (op >= 0x60 && op <= 0x9f);
 
-const constValue = (token) => (token.startsWith('C:') ? token.slice(2) : null);
+// Constants: `C:<hex>` was pushed by the code, `K:<hex>` was computed from constants (see
+// foldConstants). Both are the same value everywhere except widening, where only a pushed
+// jump destination (a return address) tells call sites apart; a computed one is data, such
+// as a loop counter that happens to equal a JUMPDEST offset. Hex has no leading zeros.
+const isConst = (token) => token.startsWith('C:') || token.startsWith('K:');
+const constValue = (token) => (isConst(token) ? token.slice(2) : null);
+const hasValue = (token, hex) => constValue(token) === hex;
 const TWO_POW_224 = 'C:1' + '0'.repeat(56);
 const EVM_STACK_LIMIT = 1024;
-// After this many visits to one JUMPDEST in one context, a stack slot whose constant keeps
-// changing (a loop counter) reads as unknown, so loops converge. The context is the stack
-// with every constant that is not a jump destination blanked: calls to a shared helper from
-// different sites carry different return addresses and are counted apart, while the
-// iterations of one loop share it.
+// After a stack slot's constant has changed this many times between visits to one JUMPDEST
+// in one context (a loop counter), it reads as unknown there from then on, so loops converge.
+// Changes are counted per slot, so an outer loop's counter, which an inner loop's head sees
+// change once per outer iteration, stays exact while the inner counter widens. The context
+// is the stack with every constant except a pushed jump destination blanked: calls to a
+// shared helper from different sites carry different return addresses and are counted
+// apart, while the iterations of one loop share it.
 const WIDEN_AFTER = 64;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
@@ -374,7 +383,7 @@ function foldConstants(op, stack) {
   else if (op === 0x04) x = b === 0n ? 0n : a / b; // DIV(a, b); the EVM gives 0 for b = 0
   else if (op === 0x1c) x = a >= 256n ? 0n : b >> a; // SHR(shift a, value b)
   else x = a & b;
-  return 'C:' + (x === 0n ? '' : x.toString(16));
+  return 'K:' + (x === 0n ? '' : x.toString(16));
 }
 
 // Whether some selector value is still possible: inside [slo, shi], not ruled out, and,
@@ -426,26 +435,28 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     const index = indexAt.get(parseInt(v || '0', 16));
     return index !== undefined && ops[index][0] === 0x5b ? index : null;
   };
-  // Per JUMPDEST and context: how often it was reached and the stack it last had.
+  // Per JUMPDEST and context: the stack it last had, and per slot how often its constant
+  // changed and whether it is widened. Only constants differ between visits in one context
+  // (everything else is part of the context), and a pushed jump destination is the same on
+  // every visit, so it never widens.
   const loopHeads = new Map();
   const widen = (k, stack) => {
-    const context = k + '|' + stack.map((t) => (t.startsWith('C:') && jumpTarget(t) === null ? '#' : t)).join(',');
+    const context = k + '|' + stack.map((t) => (isConst(t) && !(t.startsWith('C:') && jumpTarget(t) !== null) ? '#' : t)).join(',');
     const prior = loopHeads.get(context);
     if (prior === undefined) {
-      loopHeads.set(context, { visits: 1, stack });
+      loopHeads.set(context, { stack, changes: stack.map(() => 0), wide: stack.map(() => false) });
       return stack;
     }
-    prior.visits += 1;
-    let next = stack;
-    if (prior.visits > WIDEN_AFTER && prior.stack.length === stack.length) {
-      next = stack.map((t, i) => {
-        const before = prior.stack[i];
-        // A jump destination is part of the context, so it is the same on every visit here
-        // and never widened.
-        return t !== before && t.startsWith('C:') && before.startsWith('C:') ? '?' : t;
-      });
-    }
-    prior.stack = next;
+    const next = stack.map((t, i) => {
+      if (!isConst(t)) return t;
+      if (!prior.wide[i] && constValue(t) !== constValue(prior.stack[i])) {
+        prior.changes[i] += 1;
+        prior.wide[i] = prior.changes[i] > WIDEN_AFTER;
+      }
+      // Once widened, a slot stays unknown here, whatever constant later visits bring.
+      return prior.wide[i] ? '?' : t;
+    });
+    prior.stack = stack;
     return next;
   };
   while (work.length) {
@@ -523,8 +534,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         if (b === undefined) break;
         // The dispatcher guard's comparisons of calldatasize with 4 (or 3).
         const lt = op === 0x10;
-        if ((lt && a === 'CDS' && b === 'C:4') || (!lt && a === 'C:4' && b === 'CDS')) stack.push(lengthTest(0, 3));
-        else if ((lt && a === 'C:3' && b === 'CDS') || (!lt && a === 'CDS' && b === 'C:3')) stack.push(lengthTest(4, NO_BOUND));
+        if ((lt && a === 'CDS' && hasValue(b, '4')) || (!lt && hasValue(a, '4') && b === 'CDS')) stack.push(lengthTest(0, 3));
+        else if ((lt && hasValue(a, '3') && b === 'CDS') || (!lt && a === 'CDS' && hasValue(b, '3'))) stack.push(lengthTest(4, NO_BOUND));
         else if (isSelector(a) && isSelectorConst(b)) {
           // LT(sel, c): sel < c; GT(sel, c): sel > c.
           const c = parseInt(constValue(b) || '0', 16);
@@ -541,28 +552,28 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       } else if (op === 0x35) { // CALLDATALOAD
         const offset = pop();
         if (offset === undefined) break;
-        stack.push(offset === 'C:' ? `CD0:${guard === NO_GUARD && entry ? 'u' : '-'}` : '?');
+        stack.push(hasValue(offset, '') ? `CD0:${guard === NO_GUARD && entry ? 'u' : '-'}` : '?');
       } else if (op === 0x1c) { // SHR(shift, value)
         const shift = pop();
         const value = pop();
         if (value === undefined) break;
-        stack.push(shift === 'C:e0' && value.startsWith('CD0:') ? 'S' + value.slice(3) : '?');
+        stack.push(hasValue(shift, 'e0') && value.startsWith('CD0:') ? 'S' + value.slice(3) : '?');
       } else if (op === 0x04) { // DIV(a, b)
         const a = pop();
         const b = pop();
         if (b === undefined) break;
         // The quotient already fits in 32 bits: it is the selector, with or without a mask.
-        stack.push(a.startsWith('CD0:') && b === TWO_POW_224 ? 'S' + a.slice(3) : '?');
+        stack.push(a.startsWith('CD0:') && hasValue(b, TWO_POW_224.slice(2)) ? 'S' + a.slice(3) : '?');
       } else if (op === 0x0a) { // EXP(base, exponent): fold 2 ** 0xe0, the divisor at low runs
         const base = pop();
         const exponent = pop();
         if (exponent === undefined) break;
-        stack.push(base === 'C:2' && exponent === 'C:e0' ? TWO_POW_224 : '?');
+        stack.push(hasValue(base, '2') && hasValue(exponent, 'e0') ? TWO_POW_224 : '?');
       } else if (op === 0x16) { // AND
         const a = pop();
         const b = pop();
         if (b === undefined) break;
-        const masked = (x, y) => isSelector(x) && y === 'C:ffffffff';
+        const masked = (x, y) => isSelector(x) && hasValue(y, 'ffffffff');
         stack.push(masked(a, b) ? a : masked(b, a) ? b : '?');
       } else if (op === 0x14 || op === 0x03) { // EQ, SUB
         const a = pop();
@@ -600,7 +611,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         let cond = pop();
         if (cond === undefined) break;
         const target = jumpTarget(dest);
-        if (cond.startsWith('C:')) {
+        if (isConst(cond)) {
           // A constant condition decides the jump: it is a JUMP, or no jump at all. Either way
           // it is not a conditional jump, so the path's entry state is kept, as for JUMP.
           if (constValue(cond) === '') { k += 1; continue; }

@@ -40,7 +40,12 @@ Until the first npm release, depend on a pinned commit:
 ```
 
 npm runs `prepare`, which builds the package, for git dependencies, so `lib/` is
-built on install. After the first publish, use a semver range instead. The package
+built on install. npm 12 refuses git dependencies by default (`EALLOWGIT`, "Fetching
+packages of type "git" have been disabled"); allow them for your own dependencies with
+`allow-git=root` in the project's `.npmrc`, or `npm install --allow-git=root`. npm 12
+then warns that `@vinu/registry`'s `prepare` script is not approved; `lib/` is still
+built, because npm runs `prepare` when it packs the git dependency. npm 11 needs no
+setting. After the first publish, use a semver range instead. The package
 is ESM only (`.mjs` with `.d.mts`), `sideEffects: false`, and works with
 `moduleResolution: "bundler"`, `"node16"` or `"nodenext"`. VinuSwap-Frontend uses
 `bundler`.
