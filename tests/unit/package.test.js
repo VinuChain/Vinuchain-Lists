@@ -183,8 +183,11 @@ describe('@vinu/registry package', function () {
     return '0x' + flat.map(p => (typeof p === 'string' ? p : p.label ? '5b' : '61' + offsets[p.to].toString(16).padStart(4, '0'))).join('');
   }
   const sel = name => keccak256(Buffer.from(`${name}()`)).slice(2, 10);
-  // PUSH1 0 CALLDATALOAD PUSH1 0xe0 SHR: the calldata selector on top of the stack.
-  const SELECTOR = '6000' + '35' + '60e0' + '1c';
+  // solc's dispatcher guard, PUSH1 4 CALLDATASIZE LT PUSH1 0 JUMPI: short calldata jumps away
+  // (to offset 0, not a JUMPDEST, so that side ends); cases count only after it.
+  const GUARD = '6004' + '36' + '10' + '6000' + '57';
+  // The guard, then PUSH1 0 CALLDATALOAD PUSH1 0xe0 SHR: the calldata selector on top of the stack.
+  const SELECTOR = GUARD + '6000' + '35' + '60e0' + '1c';
   const REVERT = '6000' + '80' + 'fd';
   // DUP1 PUSH4 sel EQ PUSH2 dest JUMPI (legacy codegen's case)
   const cases = (names, to = 'body') => names.map(n => ['80', '63' + (n.length === 8 ? n : sel(n)), '14', { to }, '57']);
@@ -250,7 +253,7 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors(asm(SELECTOR, '63cc7a262e', '03', { to: 'body' }, '57', '00', BODY))]).to.deep.equal(['cc7a262e']);
       // Unoptimized via-IR: PUSH2 ret PUSH0 CALLDATALOAD PUSH2 helper JUMP; helper: SHR SWAP1 JUMP.
       const helper = asm(
-        { to: 'ret' }, '5f', '35', { to: 'helper' }, '56',
+        GUARD, { to: 'ret' }, '5f', '35', { to: 'helper' }, '56',
         { label: 'helper' }, '60e0', '1c', '90', '56',
         { label: 'ret' }, '63cc7a262e', '03', { to: 'body' }, '57', '00', BODY
       );
@@ -264,19 +267,19 @@ describe('@vinu/registry package', function () {
     });
 
     it('reads the pre-0.5 selector extraction (DIV by 2**224, AND 0xffffffff)', () => {
-      const old = '6000' + '35' + '7c' + '01' + '00'.repeat(28) + '90' + '04' + '63ffffffff' + '16';
+      const old = GUARD + '6000' + '35' + '7c' + '01' + '00'.repeat(28) + '90' + '04' + '63ffffffff' + '16';
       expect([...pv.dispatchedSelectors(asm(old, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
     });
 
     it('reads an unmasked DIV and a 2 ** 0xe0 divisor built with EXP (Codex WH-AI R7-2, Opus R7-1)', () => {
       // byzantium-era: PUSH1 0 CALLDATALOAD PUSH29 0x01<28 zero bytes> SWAP1 DIV, no AND mask.
-      const div = '6000' + '35' + '7c' + '01' + '00'.repeat(28) + '90' + '04';
+      const div = GUARD + '6000' + '35' + '7c' + '01' + '00'.repeat(28) + '90' + '04';
       expect([...pv.dispatchedSelectors(asm(div, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
       // Low optimizer runs: PUSH1 0xe0 PUSH1 2 EXP PUSH1 0 CALLDATALOAD DIV.
-      const exp = '60e0' + '6002' + '0a' + '6000' + '35' + '04';
+      const exp = GUARD + '60e0' + '6002' + '0a' + '6000' + '35' + '04';
       expect([...pv.dispatchedSelectors(asm(exp, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
       // EXP of anything else is not the divisor.
-      const exp3 = '60e0' + '6003' + '0a' + '6000' + '35' + '04';
+      const exp3 = GUARD + '60e0' + '6003' + '0a' + '6000' + '35' + '04';
       expect([...pv.dispatchedSelectors(asm(exp3, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal([]);
     });
 
@@ -290,13 +293,70 @@ describe('@vinu/registry package', function () {
     });
 
     it('counts a case only when its jump lands on a JUMPDEST (Codex WH-AI R7-5)', () => {
-      // A destination that is not an instruction boundary-JUMPDEST: offset 1 is CALLDATALOAD's operand area.
+      // A destination that is not a JUMPDEST: offset 1 is the immediate byte of the first PUSH1 0.
       expect([...pv.dispatchedSelectors(asm(SELECTOR, '80', '63cc7a262e', '14', '610001', '57', REVERT))]).to.deep.equal([]);
-      // A 0x5b byte inside push data (PUSH1 0x5b at offset 6, data byte at offset 7) is not a JUMPDEST.
-      expect(SELECTOR.length / 2).to.equal(6);
-      expect([...pv.dispatchedSelectors(asm(SELECTOR, '605b', '50', '80', '63cc7a262e', '14', '610007', '57', REVERT))]).to.deep.equal([]);
+      // A 0x5b byte inside push data (PUSH1 0x5b right after SELECTOR; its data byte) is not a JUMPDEST.
+      const dataByte = (SELECTOR.length / 2 + 1).toString(16).padStart(4, '0');
+      expect([...pv.dispatchedSelectors(asm(SELECTOR, '605b', '50', '80', '63cc7a262e', '14', '61' + dataByte, '57', REVERT))]).to.deep.equal([]);
       // The same case with a real JUMPDEST counts.
       expect([...pv.dispatchedSelectors(asm(SELECTOR, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
+    });
+
+    it('does not count a case whose matched side only reverts (Codex WH-AI R8 F1, Opus R8-1)', () => {
+      // solc 0.8.24 via-IR, optimizer 200: fallback() { require(uint32(msg.sig) != 0); }
+      expect([...pv.dispatchedSelectors('0x34600e575f3560e01c15600e57005b5f80fd')]).to.deep.equal([]);
+      // require(uint32(msg.sig) != 0xcc7a262e) in a fallback reached on short calldata,
+      // next to a real dispatcher: only the real function counts.
+      const reject = asm(
+        '6004', '36', '10', { to: 'fallback' }, '57', '6000', '35', '60e0', '1c', cases(['f']), { label: 'fallback' }, '50',
+        '6000', '35', '60e0', '1c', '63cc7a262e', '14', { to: 'revert' }, '57', '00', { label: 'revert' }, '6000', '80', 'fd', BODY
+      );
+      expect([...pv.dispatchedSelectors(reject)]).to.deep.equal([sel('f')]);
+      // A revert with error data (MSTORE, then REVERT, after a constant JUMP) is still only a revert.
+      const withData = asm(SELECTOR, '63cc7a262e', '14', { to: 'r' }, '57', '00', { label: 'r' }, '6001', '6000', '52', { to: 'r2' }, '56', { label: 'r2' }, '6020', '6000', 'fd');
+      expect([...pv.dispatchedSelectors(withData)]).to.deep.equal([]);
+      // A matched side that writes storage, or branches, is not only a revert.
+      const writes = asm(SELECTOR, '63cc7a262e', '14', { to: 'w' }, '57', '00', { label: 'w' }, '6009', '6000', '55', '00');
+      expect([...pv.dispatchedSelectors(writes)]).to.deep.equal(['cc7a262e']);
+      // SUB form: the fall-through is the matched side, and a revert there rejects.
+      const subReject = asm(SELECTOR, '63cc7a262e', '03', { to: 'ok' }, '57', '6000', '80', 'fd', { label: 'ok' }, '00');
+      expect([...pv.dispatchedSelectors(subReject)]).to.deep.equal([]);
+    });
+
+    it('counts cases only behind the calldatasize >= 4 guard: fallback code never counts (Opus R8-1, Codex R8 F1)', () => {
+      const extract = '6000' + '35' + '60e0' + '1c';
+      const setOnMatch = ['63cc7a262e', '14', { to: 'set' }, '57', '00', { label: 'set' }, '6009', '6000', '55', '00'];
+      // fallback() { if (uint32(msg.sig) == 0xcc7a262e) v = 9; } with no functions: no guard.
+      expect([...pv.dispatchedSelectors(asm(extract, setOnMatch))]).to.deep.equal([]);
+      // The same fallback on the short side of the guard (jumped to), next to a real function.
+      const legacy = asm('6004', '36', '10', { to: 'fb' }, '57', extract, cases(['f']), REVERT, { label: 'fb' }, extract, setOnMatch, BODY);
+      expect([...pv.dispatchedSelectors(legacy)]).to.deep.equal([sel('f')]);
+      // via-IR places the fallback first: PUSH1 4 CALLDATASIZE LT ISZERO PUSH dispatcher JUMPI, then the fallback.
+      const viaIr = asm('6004', '36', '10', '15', { to: 'disp' }, '57', extract, setOnMatch, { label: 'disp' }, extract, cases(['f']), REVERT, BODY);
+      expect([...pv.dispatchedSelectors(viaIr)]).to.deep.equal([sel('f')]);
+      // The guard's other forms: GT(4, CALLDATASIZE) for short, GT(CALLDATASIZE, 3) and LT(3, CALLDATASIZE) for long.
+      expect([...pv.dispatchedSelectors(asm('36', '6004', '11', '6000', '57', extract, cases(['f']), REVERT, BODY))]).to.deep.equal([sel('f')]);
+      expect([...pv.dispatchedSelectors(asm('6003', '36', '11', { to: 'd' }, '57', '00', { label: 'd' }, extract, cases(['f']), REVERT, BODY))]).to.deep.equal([sel('f')]);
+      expect([...pv.dispatchedSelectors(asm('36', '6003', '10', { to: 'd' }, '57', '00', { label: 'd' }, extract, cases(['f']), REVERT, BODY))]).to.deep.equal([sel('f')]);
+      // A comparison of calldatasize with anything else is not the guard.
+      expect([...pv.dispatchedSelectors(asm('6005', '36', '10', '6000', '57', extract, cases(['f']), REVERT, BODY))]).to.deep.equal([]);
+    });
+
+    it('ends a path whose selector was popped, keeps a mismatch-jumping case with a bad target, and allows a deep stack (Terra R8)', () => {
+      // After the dispatcher's last case, POP drops the selector; the fallback that re-reads
+      // msg.sig is not followed.
+      expect([...pv.dispatchedSelectors('0x' + GUARD + '60003560e01c8063deadbeef146028575060003560e01c63cafebabe14602857005b00')]).to.deep.equal(['deadbeef']);
+      // SUB case jumping on a mismatch to an invalid target: its fall-through still matches.
+      expect([...pv.dispatchedSelectors('0x' + GUARD + '60003560e01c8063deadbeef0360015700')]).to.deep.equal(['deadbeef']);
+      // 65 and 600 stack items before the dispatcher (the EVM allows 1024).
+      for (const n of [65, 600]) {
+        const deep = '0x' + '6001'.repeat(n) + GUARD + '60003560e01c8063deadbeef1461' + (n * 2 + 25).toString(16).padStart(4, '0') + '57005b00';
+        expect([...pv.dispatchedSelectors(deep)], String(n)).to.deep.equal(['deadbeef']);
+      }
+      // Codex R8 F2's shape: 65 pushes popped again before the dispatcher.
+      const code = n => '0x' + '5f'.repeat(n) + '50'.repeat(n) + GUARD + '60003560e01c8063cc7a262e1460' + (24 + n * 2).toString(16) + '57005b00';
+      expect([...pv.dispatchedSelectors(code(64))]).to.deep.equal(['cc7a262e']);
+      expect([...pv.dispatchedSelectors(code(65))]).to.deep.equal(['cc7a262e']);
     });
 
     it('does not count a body that re-reads msg.sig (Codex WH-AI R7-1, Opus R7-3)', () => {

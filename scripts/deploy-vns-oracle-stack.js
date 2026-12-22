@@ -211,15 +211,16 @@ function mergeInfoContract(row, patch) {
   return next;
 }
 
+/** Throws unless `chainId` is an integer: the chain id the run verified it is talking to. */
+function assertChainId(chainId, name) {
+  if (!Number.isInteger(chainId)) throw new Error(`${name}: chainId must be the verified target chain id`);
+}
+
 /**
  * Writes row `name` for a contract on `chainId` (the chain the run verified it is
  * talking to). A new row gets every field the contract schema requires, chainId
  * included; an existing row is updated with mergeInfoContract.
  */
-function assertChainId(chainId, name) {
-  if (!Number.isInteger(chainId)) throw new Error(`${name}: chainId must be the verified target chain id`);
-}
-
 function upsertInfoContract(info, chainId, name, patch) {
   assertChainId(chainId, name);
   const index = info.contracts.findIndex((contract) => contract.name === name);

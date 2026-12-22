@@ -217,16 +217,30 @@ function checkVinuswap(model) {
  * targets `CALLDATALOAD(0) / 2**224` (the divisor pushed or built as `2 ** 0xe0`,
  * optionally masked with `0xffffffff`). A selector counts only when that value is
  * compared with a constant of at most 4 bytes (EQ, SUB, or ISZERO for 0x00000000)
- * and the result decides a JUMPI to a valid JUMPDEST.
+ * and the result decides a JUMPI. The side of the JUMPI where the selector matched
+ * must be reachable (for a case that jumps on a match, the target must be a valid
+ * JUMPDEST; a case that jumps on a mismatch matches on its fall-through, whatever
+ * its target), and it must not merely revert (a case that only reverts rejects the
+ * selector rather than implementing it; so a function whose whole body is an
+ * unconditional revert, if the optimizer shares that revert, reads as missing).
  *
- * Dispatch state is tracked per branch: the side of that JUMPI where the selector
- * matched is a function body, and the path ends there, so nothing a body does
- * (`x == 0xcc7a262e`, or `uint32(msg.sig) == 0xcc7a262e` extracting the selector
- * again) can count. The other side continues the dispatcher. Once the selector
- * exists, a path also continues only through dispatcher instructions (stack ops,
- * comparisons, jumps); the first other one is the fallback, and the path ends.
- * Code that is never jumped to (a factory's embedded child creation code, the
- * metadata) is never reached.
+ * Dispatch state is tracked per branch: the matched side of a case is a function
+ * body, and the path ends there, so nothing a body does (`x == 0xcc7a262e`, or
+ * `uint32(msg.sig) == 0xcc7a262e` extracting the selector again) can count. The
+ * other side continues the dispatcher. Once the selector exists, a path continues
+ * only through dispatcher instructions (stack ops, comparisons, jumps) and while
+ * the selector is still on the stack; the first other instruction, or the selector
+ * being popped, is the fallback, and the path ends there.
+ *
+ * Cases count only behind solc's dispatcher guard, on the side where calldata has
+ * at least 4 bytes (`PUSH1 4 CALLDATASIZE LT` jumping away, or via-IR's
+ * `... LT ISZERO` jumping in, in any of their LT/GT forms). Fallback code, which
+ * solc puts on the short side or, in a contract with no functions, emits with no
+ * guard at all, never counts, whatever it does with `msg.sig`. So a contract that
+ * dispatches only from its fallback (OpenZeppelin's TransparentUpgradeableProxy
+ * admin functions) reads as having none. Code that is never jumped to (a factory's
+ * embedded child creation code, the metadata) is never reached, and a path that
+ * would overflow the EVM's 1024-item stack halts as the EVM would.
  *
  * A missing selector means no dispatcher branch on it was found, which for solc
  * output means the contract has no such function; a dispatcher built some other way
@@ -264,6 +278,11 @@ const isDispatchOp = (op) => DISPATCH_OPS.has(op) || (op >= 0x60 && op <= 0x9f);
 
 const constValue = (token) => (token.startsWith('C:') ? token.slice(2) : null);
 const TWO_POW_224 = 'C:1' + '0'.repeat(56);
+const EVM_STACK_LIMIT = 1024;
+// Opcodes with an effect beyond the stack and memory: storage, transient storage,
+// logs, calls and creates. Code that runs one of these does not "only revert".
+const EFFECTFUL = new Set([0x55, 0x5d, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xf0, 0xf1, 0xf2, 0xf4, 0xf5, 0xfa]);
+const isSelector = (token) => token.startsWith('S@');
 const isSelectorConst = (token) => {
   const v = constValue(token);
   return v !== null && v.length <= 8;
@@ -292,8 +311,47 @@ function decodeOps(code) {
 function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   const { ops, indexAt } = decodeOps(code);
   const selectors = new Set();
+  // Whether the code from instruction `start` only reverts: it reaches REVERT or
+  // INVALID through side-effect-free instructions and constant jumps, with no branch,
+  // storage write, call, log, STOP or RETURN on the way.
+  const onlyReverts = (start) => {
+    let k = start;
+    let stack = [];
+    for (let n = 0; n < 256 && k < ops.length; n += 1) {
+      const [op, immediate] = ops[k];
+      if (op === 0xfd || op === 0xfe) return true;
+      if (op === 0x5f || (op >= 0x60 && op <= 0x7f)) {
+        stack.push('C:' + (op === 0x5f ? '' : immediate.replace(/^0+/, '')));
+      } else if (op >= 0x80 && op <= 0x8f) {
+        const n2 = op - 0x7f;
+        stack.push(stack.length >= n2 ? stack[stack.length - n2] : '?');
+      } else if (op >= 0x90 && op <= 0x9f) {
+        const n2 = op - 0x8f;
+        if (stack.length < n2 + 1) stack = [...Array(n2 + 1 - stack.length).fill('?'), ...stack];
+        const top = stack.length - 1;
+        [stack[top], stack[top - n2]] = [stack[top - n2], stack[top]];
+      } else if (op === 0x56) {
+        const target = jumpTarget(stack.pop() || '');
+        if (target === null) return false;
+        k = target;
+        continue;
+      } else if (op === 0x5b) {
+        // JUMPDEST: nothing
+      } else if (STACK_EFFECT[op] && !EFFECTFUL.has(op)) {
+        const [pops, pushes] = STACK_EFFECT[op];
+        stack.length = Math.max(0, stack.length - pops);
+        for (let m = 0; m < pushes; m += 1) stack.push('?');
+      } else {
+        return false;
+      }
+      k += 1;
+    }
+    return false;
+  };
   const seen = new Set();
-  const work = [[0, []]];
+  // [instruction index, abstract stack, whether this path has had the selector,
+  //  whether it is on the calldatasize >= 4 side of solc's dispatcher guard]
+  const work = [[0, [], false, false]];
   let steps = 0;
   const jumpTarget = (token) => {
     const v = constValue(token);
@@ -302,10 +360,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     return index !== undefined && ops[index][0] === 0x5b ? index : null;
   };
   while (work.length) {
-    let [k, stack] = work.pop();
+    let [k, stack, had, long] = work.pop();
     for (;;) {
-      if (k >= ops.length || stack.length > 64) break;
-      const key = k + '|' + stack.join(',');
+      if (k >= ops.length || stack.length > EVM_STACK_LIMIT) break;
+      const key = k + '|' + (had ? 1 : 0) + (long ? 1 : 0) + '|' + stack.join(',');
       if (seen.has(key)) break;
       seen.add(key);
       steps += 1;
@@ -313,7 +371,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         throw new Error(`dispatcher analysis exceeded ${budget} steps (incomplete, not a missing selector)`);
       }
       const [op, immediate] = ops[k];
-      const hasSelector = stack.includes('S');
+      // The selector, or a pending comparison of it, is dispatcher state.
+      const hasSelector = stack.some((t) => isSelector(t) || t.startsWith('Q:'));
+      if (hasSelector) had = true;
+      else if (had) break; // the selector was popped: the fallback
       if (hasSelector && !isDispatchOp(op)) break;
       const pop = () => (stack.length ? stack.pop() : undefined);
       if (op === 0x5f || (op >= 0x60 && op <= 0x7f)) {
@@ -338,21 +399,32 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         continue;
       }
       stack = [...stack];
-      if (op === 0x35) { // CALLDATALOAD
+      if (op === 0x36) { // CALLDATASIZE
+        stack.push('CDS');
+      } else if (op === 0x10 || op === 0x11) { // LT(a, b) = a < b, GT(a, b) = a > b
+        const a = pop();
+        const b = pop();
+        if (b === undefined) break;
+        // The dispatcher guard: G:s is non-zero on short calldata, G:l on calldata of 4+ bytes.
+        const lt = op === 0x10;
+        if ((lt && a === 'CDS' && b === 'C:4') || (!lt && a === 'C:4' && b === 'CDS')) stack.push('G:s');
+        else if ((lt && a === 'C:3' && b === 'CDS') || (!lt && a === 'CDS' && b === 'C:3')) stack.push('G:l');
+        else stack.push('?');
+      } else if (op === 0x35) { // CALLDATALOAD
         const offset = pop();
         if (offset === undefined) break;
-        stack.push(offset === 'C:' ? 'CD0' : '?');
+        stack.push(offset === 'C:' ? `CD0@${k}` : '?');
       } else if (op === 0x1c) { // SHR(shift, value)
         const shift = pop();
         const value = pop();
         if (value === undefined) break;
-        stack.push(shift === 'C:e0' && value === 'CD0' ? 'S' : '?');
+        stack.push(shift === 'C:e0' && value.startsWith('CD0@') ? 'S' + value.slice(3) : '?');
       } else if (op === 0x04) { // DIV(a, b)
         const a = pop();
         const b = pop();
         if (b === undefined) break;
         // The quotient already fits in 32 bits: it is the selector, with or without a mask.
-        stack.push(a === 'CD0' && b === TWO_POW_224 ? 'S' : '?');
+        stack.push(a.startsWith('CD0@') && b === TWO_POW_224 ? 'S' + a.slice(3) : '?');
       } else if (op === 0x0a) { // EXP(base, exponent): fold 2 ** 0xe0, the divisor at low runs
         const base = pop();
         const exponent = pop();
@@ -362,25 +434,29 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         const a = pop();
         const b = pop();
         if (b === undefined) break;
-        const masked = (x, y) => x === 'S' && y === 'C:ffffffff';
-        stack.push(masked(a, b) || masked(b, a) ? 'S' : '?');
+        const masked = (x, y) => isSelector(x) && y === 'C:ffffffff';
+        stack.push(masked(a, b) ? a : masked(b, a) ? b : '?');
       } else if (op === 0x14 || op === 0x03) { // EQ, SUB
         const a = pop();
         const b = pop();
         if (b === undefined) break;
-        // Q:<selector>:<polarity>: `e` is non-zero when the selector equals it (EQ),
-        // `n` is non-zero when it differs (SUB).
+        // Q:<selector>:<polarity>:<site>: `e` is non-zero when the selector equals it
+        // (EQ), `n` is non-zero when it differs (SUB); site is the CALLDATALOAD offset.
         const polarity = op === 0x14 ? 'e' : 'n';
-        const compares = (x, y) => x === 'S' && isSelectorConst(y);
-        if (compares(a, b)) stack.push(`Q:${constValue(b).padStart(8, '0')}:${polarity}`);
-        else if (compares(b, a)) stack.push(`Q:${constValue(a).padStart(8, '0')}:${polarity}`);
+        const compares = (x, y) => isSelector(x) && isSelectorConst(y);
+        const q = (x, c) => `Q:${constValue(c).padStart(8, '0')}:${polarity}:${x.slice(2)}`;
+        if (compares(a, b)) stack.push(q(a, b));
+        else if (compares(b, a)) stack.push(q(b, a));
         else stack.push('?');
       } else if (op === 0x15) { // ISZERO
         const a = pop();
         if (a === undefined) break;
-        if (a === 'S') stack.push('Q:00000000:e'); // the optimizer's test for selector 0x00000000
-        else if (a.startsWith('Q:')) stack.push(a.slice(0, -1) + (a.endsWith(':e') ? 'n' : 'e'));
-        else stack.push('?');
+        if (a === 'G:s' || a === 'G:l') stack.push(a === 'G:s' ? 'G:l' : 'G:s');
+        else if (isSelector(a)) stack.push(`Q:00000000:e:${a.slice(2)}`); // the optimizer's test for 0x00000000
+        else if (a.startsWith('Q:')) {
+          const [, sel, polarity, site] = a.split(':');
+          stack.push(`Q:${sel}:${polarity === 'e' ? 'n' : 'e'}:${site}`);
+        } else stack.push('?');
       } else if (op === 0x56) { // JUMP
         const target = jumpTarget(pop() || '');
         if (target === null) break;
@@ -391,19 +467,32 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         const cond = pop();
         if (cond === undefined) break;
         const target = jumpTarget(dest);
-        if (cond.startsWith('Q:')) {
-          // A dispatcher case. Only a real jump counts; the matched side is a function
-          // body and is not followed, the other side continues the dispatcher.
-          if (target === null) break;
-          selectors.add(cond.slice(2, 10));
-          if (cond.endsWith(':e')) {
-            k += 1; // jump = match: continue with the fall-through
-            continue;
-          }
-          k = target; // jump = no match: the fall-through is the matched body
+        if (cond === 'G:s' || cond === 'G:l') {
+          // The guard: the jump side is short calldata for G:s, 4+ bytes for G:l.
+          if (target !== null) work.push([target, stack, had, cond === 'G:l']);
+          long = cond === 'G:s';
+          k += 1;
           continue;
         }
-        if (target !== null) work.push([target, stack]);
+        if (cond.startsWith('Q:')) {
+          // Only the function dispatcher, behind the guard, has cases; a comparison of the
+          // selector on short calldata or with no guard is fallback code, and the path ends.
+          if (!long) break;
+          // A dispatcher case. The matched side is a function body and is not followed;
+          // the other side continues the dispatcher. An invalid jump halts.
+          const [, sel, polarity] = cond.split(':');
+          if (polarity === 'e') {
+            // jump = match, which must be reachable and must not just revert
+            if (target !== null && !onlyReverts(target)) selectors.add(sel);
+            k += 1; // the fall-through (no match) continues
+            continue;
+          }
+          if (!onlyReverts(k + 1)) selectors.add(sel); // jump = no match: the fall-through matched
+          if (target === null) break;
+          k = target;
+          continue;
+        }
+        if (target !== null) work.push([target, stack, had, long]);
       } else if (STACK_EFFECT[op]) {
         const [pops, pushes] = STACK_EFFECT[op];
         if (stack.length < pops) break;
