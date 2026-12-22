@@ -464,6 +464,14 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors('0x5f6000575f3560e01c63cc7a262e14601357005b00')]).to.deep.equal(['cc7a262e']);
       expect([...pv.dispatchedSelectors('0x60016005575b5f3560e01c63cc7a262e14601557005b00')]).to.deep.equal(['cc7a262e']);
       expect([...pv.dispatchedSelectors('0x346000575f3560e01c63cc7a262e14601357005b00')]).to.deep.equal([]);
+      // A condition computed from constants is folded and decides its JUMPI: PUSH1 1 ISZERO never
+      // jumps, PUSH0 ISZERO always does (Codex WH-AI R14 F1).
+      expect([...pv.dispatchedSelectors('0x600161000757005b5f3560e01c60011561001557005b806326121ff01461002257005b00')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x60043610601d575f3560e01c600115601357005b63cc7a262e14601d575b00')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x60043610601c575f3560e01c5f15601257005b63cc7a262e14601c575b00')]).to.deep.equal(['cc7a262e']);
+      // Documented limit: CALLVALUE tested twice takes either side each time, so f()'s second case,
+      // reachable only if the two tests disagree, counts (Codex WH-AI R14 F3).
+      expect([...pv.dispatchedSelectors('0x6004361061003057345f3560e01c8161001e57806326121ff01461ffff575b8161003057806326121ff01461003057005b00')]).to.deep.equal(['26121ff0']);
       expect([...pv.dispatchedSelectors('0x600436106024575f3560e01c806401000000009011601957005b6326121ff014602457005b00')]).to.deep.equal([]);
       // solc 0.4.17, optimizer 200: contract C { uint v; function f() public { v = 1; } }. No
       // guard; the selector (DIV by a pushed 2 ** 224, masked) is extracted first thing (Opus R9-1).

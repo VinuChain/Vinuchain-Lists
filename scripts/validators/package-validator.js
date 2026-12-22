@@ -258,7 +258,9 @@ function checkVinuswap(model) {
  * having those functions; and a contract that dispatches only from its fallback
  * behind a guard's short side, or after a branch (OpenZeppelin's
  * TransparentUpgradeableProxy admin functions), reads as having none, unless its
- * fallback has the dispatcher shape just described. Code that is
+ * fallback has the dispatcher shape just described. An unknown condition (CALLVALUE,
+ * storage) takes either side independently each time it is tested, so a case reachable
+ * only under contradictory outcomes of the same value can count. Code that is
  * never jumped to (a factory's embedded child creation code, the metadata) is never
  * reached, and a path that would overflow the EVM's 1024-item stack halts as the EVM
  * would.
@@ -347,6 +349,25 @@ const isWideConst = (token) => {
 };
 const ALL_SELECTORS = rangeTest(0, SELECTOR_MAX);
 
+// The constant result of ISZERO, LT, GT, EQ, SUB or AND on constant operands (a is the
+// top of the stack), or null when an operand is not a constant or the op is another.
+const WORD = 1n << 256n;
+function foldConstants(op, stack) {
+  const n = op === 0x15 ? 1 : [0x10, 0x11, 0x14, 0x03, 0x16].includes(op) ? 2 : 0;
+  if (!n || stack.length < n) return null;
+  const operands = stack.slice(-n).reverse().map(constValue);
+  if (operands.some((v) => v === null)) return null;
+  const [a, b] = operands.map((v) => BigInt('0x' + (v || '0')));
+  let x;
+  if (op === 0x15) x = a === 0n ? 1n : 0n;
+  else if (op === 0x10) x = a < b ? 1n : 0n;
+  else if (op === 0x11) x = a > b ? 1n : 0n;
+  else if (op === 0x14) x = a === b ? 1n : 0n;
+  else if (op === 0x03) x = (((a - b) % WORD) + WORD) % WORD;
+  else x = a & b;
+  return 'C:' + (x === 0n ? '' : x.toString(16));
+}
+
 function decodeOps(code) {
   const hex = String(code || '').toLowerCase().replace(/^0x/, '');
   const ops = [];
@@ -390,9 +411,11 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       if (k >= ops.length || stack.length > EVM_STACK_LIMIT) break;
       // A state is visited again only when this path rules out fewer selectors than every
       // earlier visit did: it then continues with what all of them rule out (their
-      // intersection), so a case counts when some path reaching here could match it. Each
-      // revisit shrinks the stored set, which keeps the work linear in the cases, not
-      // exponential in the subsets of failed cases.
+      // intersection). Within this abstraction (an unknown condition takes either side,
+      // independently of any other test of the same value), a case counts when some
+      // abstract path reaching here could match it, exactly as with one state per exclusion
+      // set. Each revisit shrinks the stored set, so a state runs at most once per selector
+      // ruled out, plus once: no longer exponential in the subsets of failed cases.
       const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' + stack.join(',');
       const prior = seen.get(key);
       if (prior !== undefined) {
@@ -435,6 +458,15 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         continue;
       }
       stack = [...stack];
+      // Comparisons of constants are folded, so a condition built from them (PUSH1 1 ISZERO)
+      // decides its JUMPI instead of reading as unknown.
+      const folded = foldConstants(op, stack);
+      if (folded !== null) {
+        stack.length -= op === 0x15 ? 1 : 2;
+        stack.push(folded);
+        k += 1;
+        continue;
+      }
       if (op === 0x36) { // CALLDATASIZE
         stack.push('CDS');
       } else if (op === 0x10 || op === 0x11) { // LT(a, b) = a < b, GT(a, b) = a > b
