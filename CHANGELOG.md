@@ -19,32 +19,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional `generation` on contract entries (`current` when omitted, `legacy-YYYY-MM`
   for superseded deployments). The legacy-2024-09 and legacy-2024-06 VinuSwap factory,
   router, position manager, quoter and descriptor are now listed, with code hashes.
-- `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address
-  pairs, strict ABI parsing) and `npm run validate:package:live` (read-only comparison
-  with VinuChain mainnet: `eth_chainId`, `eth_getCode`/codeHash, Controller
-  `defaultTickSpacing`, and the function selectors of each mainnet contract row's ABI against
-  its deployed dispatcher; testnet rows and ABIs with no mainnet row, such as `VinuSwapPool`,
-  `TieredDiscount` and `WETH9`, are not compared). The selector check is a heuristic built on
-  a small abstract interpreter: it follows the code's control flow from offset 0, tracks the
-  calldata selector (`CALLDATALOAD(0) >> 224`, or the pre-Constantinople `DIV` by `2**224`,
-  pushed or built with `EXP`, masked or not), and counts a selector only where that value is
-  compared with it (`EQ`, `SUB`, or `ISZERO` for `0x00000000`) and the result decides a jump
-  whose matched side is reachable. A case counts behind solc's `calldatasize >= 4` dispatcher
-  guard (or the `CALLDATASIZE ISZERO` form of some pre-0.4.18 versions), on its long side; the
-  first guard on a path decides it, so a fallback on the short side stays short even if it tests
-  the length again. With no guard, a case counts only when the selector was read first thing,
-  before any branch (the pre-0.4.18 dispatcher). The matched side of a case is a function body
-  and is not followed, so a comparison in a body (including one that re-reads `msg.sig`), in a
-  fallback beside real functions, or in code that is never jumped to (a factory's embedded child
-  code) does not count; a function whose body only reverts counts like any other. Known limits:
-  a contract with no functions whose fallback compares `msg.sig` the way a dispatcher does (a
-  payable one reading it first thing, or one that tests the length itself) reads as having those
-  functions; a contract that dispatches only from its fallback (OpenZeppelin's
-  TransparentUpgradeableProxy admin functions) reads as having none; and a function the optimizer
-  compiles away (solc 0.8.28 via-IR drops a revert-only function into the fallback's revert)
-  reads as missing. An analysis that exceeds its step budget
-  is reported as "selector check incomplete", never as missing functions. A proxy is checked
-  against its shell and EIP-1967 implementation together.
+- `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address pairs,
+  strict ABI parsing) and `npm run validate:package:live` (read-only comparison with VinuChain
+  mainnet: `eth_chainId`, `eth_getCode`/codeHash, Controller `defaultTickSpacing`, and the
+  function selectors of each mainnet contract row's ABI against its deployed dispatcher; testnet
+  rows and ABIs with no mainnet row, such as `VinuSwapPool`, `TieredDiscount` and `WETH9`, are
+  not compared). The selector check is a heuristic built on a small abstract interpreter: it
+  follows the code's control flow from offset 0, tracks the calldata selector (`CALLDATALOAD(0)
+  >> 224`, or the pre-Constantinople `DIV` by `2**224`, pushed or built with `EXP`, masked or
+  not), and counts a selector only where that value is compared with it (`EQ`, `SUB`, or for
+  `0x00000000` `ISZERO` or the selector itself as the jump condition, as via-IR's optimizer
+  emits) and the result decides a jump whose matched side is reachable. A case counts behind
+  solc's `calldatasize >= 4` dispatcher guard, on its long side (or, for the `CALLDATASIZE
+  ISZERO` test solc before 0.4.18 emits when a contract has more than 5 functions or a fallback,
+  on its non-empty side, which includes 1 to 3 bytes); the first guard on a path decides it, so
+  a fallback on the short side stays short even if it tests the length again, and a side that
+  contradicts an earlier length test (the same guard twice) is dropped as unreachable. With no
+  guard, a case counts only when the selector was read first thing, before any branch (solc
+  before 0.4.18 emits no guard for 5 or fewer functions and no fallback). The matched side of a
+  case is a function body and is not followed, so a comparison in a body (including one that
+  re-reads `msg.sig`), in a fallback beside real functions, or in code that is never jumped to
+  (a factory's embedded child code) does not count; a function whose body only reverts counts
+  like any other. Known limits: a contract with no functions whose fallback compares `msg.sig`
+  the way a dispatcher does (a payable one reading it first thing, or one that tests the length
+  itself) reads as having those functions; a contract that dispatches only from its fallback
+  (OpenZeppelin's TransparentUpgradeableProxy admin functions) reads as having none, unless its
+  fallback has the dispatcher shape just described; and a function the optimizer compiles away
+  (solc 0.8.28 via-IR drops a revert-only function into the fallback's revert) reads as missing.
+  An analysis that exceeds its step budget is reported as "selector check incomplete", never as
+  missing functions. A proxy is checked against its shell and EIP-1967 implementation together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`

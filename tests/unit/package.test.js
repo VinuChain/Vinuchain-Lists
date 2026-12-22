@@ -283,7 +283,12 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors(asm(exp3, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal([]);
     });
 
-    it('reads the zero selector tested with ISZERO (Codex WH-AI R7-3, Opus R7-4)', () => {
+    it('reads the zero selector tested with ISZERO, or used directly as the jump condition (Codex WH-AI R7-3, R10 F2, Opus R7-4)', () => {
+      // solc 0.8.24 via-IR, optimizer 200: function blockHashAddendsInexpansible(uint256) (selector
+      // 0x00000000) beside a payable fallback. The selector itself decides the JUMPI: non-zero
+      // jumps to the fallback, zero falls through to the function.
+      const viaIrZero = '0x60808060405260043610156014575b60095f55005b5f3560e01c600e573460355760203660031901126035576020906004358152f35b5f80fd';
+      expect([...pv.dispatchedSelectors(viaIrZero)]).to.deep.equal(['00000000']);
       // DUP1 ISZERO PUSH2 body JUMPI: the optimizer's case for selector 0x00000000.
       const code = asm(SELECTOR, '80', '15', { to: 'body' }, '57', cases(['cc7a262e']), REVERT, BODY);
       expect([...pv.dispatchedSelectors(code)].sort()).to.deep.equal(['00000000', 'cc7a262e']);
@@ -302,14 +307,16 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors(asm(SELECTOR, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
     });
 
-    it('counts a function whose body only reverts, and never a fallback that rejects a selector (Opus R9-3, Codex WH-AI R8 F1)', () => {
+    it('counts a function whose body only reverts, and not a rejecting fallback beside real functions or behind a callvalue branch (Opus R9-3, Codex WH-AI R8 F1)', () => {
       // solc 0.8.24 via-IR, optimizer 200: fallback() { require(uint32(msg.sig) != 0); } with no
       // functions. The selector is read after the callvalue branch, with no guard: fallback code.
       expect([...pv.dispatchedSelectors('0x34600e575f3560e01c15600e57005b5f80fd')]).to.deep.equal([]);
       // require(uint32(msg.sig) != 0xcc7a262e) in a fallback reached on short calldata,
       // next to a real dispatcher: only the real function counts.
       const reject = asm(
-        '6004', '36', '10', { to: 'fallback' }, '57', '6000', '35', '60e0', '1c', cases(['f']), { label: 'fallback' }, '50',
+        // The dispatcher's leftover selector is popped before the label, so the short side
+        // reaches the fallback's comparison with a valid stack (Codex WH-AI R10 F3).
+        '6004', '36', '10', { to: 'fallback' }, '57', '6000', '35', '60e0', '1c', cases(['f']), '50', { label: 'fallback' },
         '6000', '35', '60e0', '1c', '63cc7a262e', '14', { to: 'revert' }, '57', '00', { label: 'revert' }, '6000', '80', 'fd', BODY
       );
       expect([...pv.dispatchedSelectors(reject)]).to.deep.equal([sel('f')]);
@@ -365,9 +372,15 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors(asm('6005', '36', '10', '6000', '57', extract, cases(['f']), REVERT, BODY))]).to.deep.equal([]);
       // solc 0.4.17, optimizer 200: contract C { uint v; function f() public { v = 1; } }. No
       // guard; the selector (DIV by a pushed 2 ** 224, masked) is extracted first thing (Opus R9-1).
+      // The same guard twice: the second one's short side contradicts the first one's long
+      // side, so the code behind it cannot run (Codex WH-AI R10 F1).
+      expect([...pv.dispatchedSelectors('0x60043610600e57600436106010575b005b5f3560e01c6351dc718914602057005b00')]).to.deep.equal([]);
+      // ... while the long side of a repeated guard still reaches the dispatcher.
+      expect([...pv.dispatchedSelectors(asm(GUARD, '6004', '36', '10', '6000', '57', extract, cases(['f']), REVERT, BODY))]).to.deep.equal([sel('f')]);
       const solc0417 = asm('606060405263ffffffff7c0100000000000000000000000000000000000000000000000000000000600035041663', sel('f'), '81', '14', { to: 'f' }, '57', REVERT, { label: 'f' }, '00');
       expect([...pv.dispatchedSelectors(solc0417)]).to.deep.equal([sel('f')]);
-      // solc 0.4.17 with more functions guards with CALLDATASIZE ISZERO, jumping to the fallback
+      // solc before 0.4.18 guards with CALLDATASIZE ISZERO when a contract has more than 5 functions
+      // or a fallback (ContractCompiler.cpp, `interfaceFunctions.size() > 5 || fallback`), jumping to the fallback
       // on empty calldata; the fallback it jumps to stays short.
       const isZeroGuard = asm('6060604052', '36', '15', { to: 'fb' }, '57', '63ffffffff7c0100000000000000000000000000000000000000000000000000000000600035041663', sel('f'), '81', '14', { to: 'f' }, '57', REVERT, { label: 'fb' }, extract, setOnMatch, { label: 'f' }, '00');
       expect([...pv.dispatchedSelectors(isZeroGuard)]).to.deep.equal([sel('f')]);

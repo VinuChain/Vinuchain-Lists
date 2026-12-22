@@ -216,7 +216,8 @@ function checkVinuswap(model) {
  * one value: the calldata selector, `CALLDATALOAD(0) >> 224`, or on pre-Constantinople
  * targets `CALLDATALOAD(0) / 2**224` (the divisor pushed or built as `2 ** 0xe0`,
  * optionally masked with `0xffffffff`). A selector counts only when that value is
- * compared with a constant of at most 4 bytes (EQ, SUB, or ISZERO for 0x00000000)
+ * compared with a constant of at most 4 bytes (EQ, SUB, or for 0x00000000 ISZERO or the
+ * selector itself as a jump condition, as via-IR's optimizer emits)
  * and the result decides a JUMPI. The side of the JUMPI where the selector matched
  * must be reachable: for a case that jumps on a match, the target must be a valid
  * JUMPDEST; a case that jumps on a mismatch matches on its fall-through, whatever
@@ -233,20 +234,25 @@ function checkVinuswap(model) {
  *
  * Where cases count. solc 0.4.18 and later guard the dispatcher with a
  * `calldatasize >= 4` test (`PUSH1 4 CALLDATASIZE LT` jumping away, or via-IR's
- * `... LT ISZERO` jumping in, in any of their LT/GT forms; some earlier versions test
- * `CALLDATASIZE ISZERO` instead, which counts the same way). The first such guard on a
+ * `... LT ISZERO` jumping in, in any of their LT/GT forms). Before 0.4.18, solc tests
+ * `CALLDATASIZE ISZERO` instead when the contract has more than 5 functions or a
+ * fallback, and emits no guard otherwise; that test's short side is empty calldata
+ * only, so its long side takes 1 to 3 bytes too. The first such guard on a
  * path decides it for good: cases count only on its 4-bytes-or-more side, and the
  * short side, where solc puts the fallback, stays short even if the fallback tests
- * the length again. Before 0.4.18 solc could also emit no guard and extract the
- * selector first thing, so on a path with no guard a case counts only when its selector was
- * extracted before the path took any conditional jump. Anything else (the selector
+ * the length again. Each length test also narrows the calldata lengths a path allows,
+ * and a side that contradicts an earlier test (the same guard twice) is dropped as
+ * unreachable. With no guard (solc before 0.4.18, 5 or fewer functions and no
+ * fallback), the selector is extracted first thing, so on a path with no guard a case
+ * counts only when its selector was extracted before the path took any conditional jump. Anything else (the selector
  * read after a branch with no guard, such as a fallback behind a `callvalue` check)
  * is fallback code and does not count. Limits, both ways: a contract with no
  * functions whose fallback compares `msg.sig` the way a dispatcher does (a payable
  * one reading it first thing, or one that tests the length itself first) reads as
  * having those functions; and a contract that dispatches only from its fallback
  * behind a guard's short side, or after a branch (OpenZeppelin's
- * TransparentUpgradeableProxy admin functions), reads as having none. Code that is
+ * TransparentUpgradeableProxy admin functions), reads as having none, unless its
+ * fallback has the dispatcher shape just described. Code that is
  * never jumped to (a factory's embedded child creation code, the metadata) is never
  * reached, and a path that would overflow the EVM's 1024-item stack halts as the EVM
  * would.
@@ -294,6 +300,20 @@ const EVM_STACK_LIMIT = 1024;
 const NO_GUARD = 0;
 const LONG = 1;
 const SHORT = 2;
+// Calldata-length tests: `G:<lo>-<hi>` is non-zero exactly when lo <= calldatasize <= hi
+// (hi `x` for no bound). solc's guards are `G:0-3` (CALLDATASIZE < 4), `G:4-x` (its ISZERO,
+// or 3 < CALLDATASIZE) and `G:0-0` (CALLDATASIZE ISZERO, some pre-0.4.18 versions).
+const NO_BOUND = Infinity;
+const lengthTest = (lo, hi) => `G:${lo}-${hi === NO_BOUND ? 'x' : hi}`;
+const parseLengthTest = (token) => {
+  const [lo, hi] = token.slice(2).split('-');
+  return [Number(lo), hi === 'x' ? NO_BOUND : Number(hi)];
+};
+// The complement of a prefix [0, hi] or suffix [lo, no bound] range.
+const negateLengthTest = (token) => {
+  const [lo, hi] = parseLengthTest(token);
+  return lo === 0 ? lengthTest(hi + 1, NO_BOUND) : lengthTest(0, lo - 1);
+};
 // Selector tokens carry a mark: `u` when the selector was extracted on a path with no
 // guard and no conditional jump yet (the pre-0.4.18 dispatcher entry), `-` otherwise.
 const isSelector = (token) => token.startsWith('S:');
@@ -327,8 +347,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   const selectors = new Set();
   const seen = new Set();
   // [instruction index, abstract stack, whether this path has had the selector,
-  //  its guard state, whether it has taken no conditional jump yet]
-  const work = [[0, [], false, NO_GUARD, true]];
+  //  its guard state, whether it has taken no conditional jump yet, and the calldata
+  //  lengths [lo, hi] its length tests so far allow]
+  const work = [[0, [], false, NO_GUARD, true, 0, NO_BOUND]];
   let steps = 0;
   const jumpTarget = (token) => {
     const v = constValue(token);
@@ -337,10 +358,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     return index !== undefined && ops[index][0] === 0x5b ? index : null;
   };
   while (work.length) {
-    let [k, stack, had, guard, entry] = work.pop();
+    let [k, stack, had, guard, entry, lo, hi] = work.pop();
     for (;;) {
       if (k >= ops.length || stack.length > EVM_STACK_LIMIT) break;
-      const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + stack.join(',');
+      const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + stack.join(',');
       if (seen.has(key)) break;
       seen.add(key);
       steps += 1;
@@ -382,10 +403,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         const a = pop();
         const b = pop();
         if (b === undefined) break;
-        // The dispatcher guard: G:s is non-zero on short calldata, G:l on calldata of 4+ bytes.
+        // The dispatcher guard's comparisons of calldatasize with 4 (or 3).
         const lt = op === 0x10;
-        if ((lt && a === 'CDS' && b === 'C:4') || (!lt && a === 'C:4' && b === 'CDS')) stack.push('G:s');
-        else if ((lt && a === 'C:3' && b === 'CDS') || (!lt && a === 'CDS' && b === 'C:3')) stack.push('G:l');
+        if ((lt && a === 'CDS' && b === 'C:4') || (!lt && a === 'C:4' && b === 'CDS')) stack.push(lengthTest(0, 3));
+        else if ((lt && a === 'C:3' && b === 'CDS') || (!lt && a === 'CDS' && b === 'C:3')) stack.push(lengthTest(4, NO_BOUND));
         else stack.push('?');
       } else if (op === 0x35) { // CALLDATALOAD
         const offset = pop();
@@ -428,8 +449,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       } else if (op === 0x15) { // ISZERO
         const a = pop();
         if (a === undefined) break;
-        if (a === 'G:s' || a === 'G:l') stack.push(a === 'G:s' ? 'G:l' : 'G:s');
-        else if (a === 'CDS') stack.push('G:s'); // pre-0.4.18's guard: no calldata at all
+        if (a.startsWith('G:')) stack.push(negateLengthTest(a));
+        else if (a === 'CDS') stack.push(lengthTest(0, 0)); // pre-0.4.18's guard: no calldata at all
         else if (isSelector(a)) stack.push(`Q:00000000:e:${a.slice(2)}`); // the optimizer's test for 0x00000000
         else if (a.startsWith('Q:')) {
           const [, sel, polarity, mark] = a.split(':');
@@ -442,21 +463,34 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         continue;
       } else if (op === 0x57) { // JUMPI
         const dest = pop();
-        const cond = pop();
+        let cond = pop();
         if (cond === undefined) break;
         const target = jumpTarget(dest);
-        if (cond === 'G:s' || cond === 'G:l') {
-          // The guard: the jump side is short calldata for G:s, 4+ bytes for G:l. Only
-          // the first guard on a path decides; a later one (a fallback testing the length
-          // again) leaves both sides as they were.
-          const jumpLong = guard === NO_GUARD ? (cond === 'G:l' ? LONG : SHORT) : guard;
-          const fallLong = guard === NO_GUARD ? (cond === 'G:l' ? SHORT : LONG) : guard;
-          if (target !== null) work.push([target, stack, had, jumpLong, false]);
-          guard = fallLong;
+        if (cond.startsWith('G:')) {
+          // A length test. Each side narrows the lengths the path allows, and a side that
+          // contradicts an earlier test (the same guard twice) cannot run and is dropped.
+          // Only the first guard on a path decides which side is the dispatcher's (the one
+          // with no upper bound); a later one (a fallback testing the length again) leaves
+          // the guard state as it was.
+          const side = (test) => {
+            const [tlo, thi] = parseLengthTest(test);
+            const nlo = Math.max(lo, tlo);
+            const nhi = Math.min(hi, thi);
+            if (nlo > nhi) return null;
+            return [guard === NO_GUARD ? (thi === NO_BOUND ? LONG : SHORT) : guard, nlo, nhi];
+          };
+          const jump = side(cond);
+          const fall = side(negateLengthTest(cond));
+          if (target !== null && jump) work.push([target, stack, had, jump[0], false, jump[1], jump[2]]);
+          if (!fall) break;
+          [guard, lo, hi] = fall;
           entry = false;
           k += 1;
           continue;
         }
+        // via-IR's optimizer tests the zero selector by jumping on the selector itself:
+        // non-zero (a mismatch) jumps, zero falls through to the function.
+        if (isSelector(cond)) cond = `Q:00000000:n:${cond.slice(2)}`;
         if (cond.startsWith('Q:')) {
           // Only the function dispatcher has cases: behind the guard, or, with no guard,
           // on a selector extracted at the pre-0.4.18 entry. Anything else is fallback
@@ -476,7 +510,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
           k = target;
           continue;
         }
-        if (target !== null) work.push([target, stack, had, guard, false]);
+        if (target !== null) work.push([target, stack, had, guard, false, lo, hi]);
         entry = false;
       } else if (STACK_EFFECT[op]) {
         const [pops, pushes] = STACK_EFFECT[op];
