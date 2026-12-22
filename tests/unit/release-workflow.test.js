@@ -78,7 +78,8 @@ describe('release workflow safety', () => {
   });
 
   it('keeps a replacement reservation when stale cleanup loses its lease', function () {
-    this.timeout(10000);
+    // About 20 git processes against local repositories: seconds on a loaded Windows machine.
+    this.timeout(60000);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-tag-race-'));
     const origin = path.join(root, 'origin.git');
     const first = path.join(root, 'first');

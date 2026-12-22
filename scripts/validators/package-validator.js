@@ -267,7 +267,8 @@ function checkVinuswap(model) {
  * paths. A case that depends on it can then count although it is unreachable, and a
  * function reads as missing when the widened value is the selector's shift or the constant
  * it is compared with (a shift counted down by a loop of more than WIDEN_AFTER
- * iterations). Code that is
+ * iterations). A jump whose destination is unknown (computed from unknown values, or
+ * widened) ends the path, so cases behind it read as missing. Code that is
  * never jumped to (a factory's embedded child creation code, the metadata) is never
  * reached, and a path that would overflow the EVM's 1024-item stack halts as the EVM
  * would.
@@ -313,7 +314,9 @@ const isDispatchOp = (op) => DISPATCH_OPS.has(op) || (op >= 0x60 && op <= 0x9f);
 // Constants: `C:<hex>` was pushed by the code, `K:<hex>` was computed from constants (see
 // foldConstants). Both are the same value everywhere except widening, where only a pushed
 // jump destination (a return address) tells call sites apart; a computed one is data, such
-// as a loop counter that happens to equal a JUMPDEST offset. Hex has no leading zeros.
+// as a loop counter that happens to equal a JUMPDEST offset. An AND that leaves an operand
+// unchanged keeps its token, so a masked internal-function address stays pushed. Hex has
+// no leading zeros.
 const isConst = (token) => token.startsWith('C:') || token.startsWith('K:');
 const constValue = (token) => (isConst(token) ? token.slice(2) : null);
 const hasValue = (token, hex) => constValue(token) === hex;
@@ -381,6 +384,15 @@ function foldConstants(op, stack) {
   if (!n || stack.length < n) return null;
   const operands = stack.slice(-n).reverse().map(constValue);
   if (operands.some((v) => v === null)) return null;
+  // AND that leaves an operand unchanged (legacy solc masks an internal function's pushed
+  // address with 0xffffffff) keeps that operand, so a pushed jump destination stays pushed.
+  if (op === 0x16) {
+    const [ta, tb] = stack.slice(-2).reverse();
+    const a = BigInt('0x' + (operands[0] || '0'));
+    const b = BigInt('0x' + (operands[1] || '0'));
+    if ((a & b) === a) return ta;
+    if ((a & b) === b) return tb;
+  }
   const [a, b] = operands.map((v) => BigInt('0x' + (v || '0')));
   let x;
   if (op === 0x15) x = a === 0n ? 1n : 0n;
@@ -474,7 +486,6 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       // The guard's short side never becomes long again and has no cases, so nothing
       // reached only from it can count: it is not followed.
       if (guard === SHORT) break;
-      if (ops[k][0] === 0x5b) stack = widen(k, stack);
       // A state is visited again only when this path rules out fewer selectors than every
       // earlier visit did: it then continues with what all of them rule out (their
       // intersection). Within this abstraction (an unknown condition takes either side,
@@ -482,15 +493,30 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       // abstract path reaching here could match it, exactly as with one state per exclusion
       // set. Each revisit shrinks the stored set, so a state runs at most once per selector
       // ruled out, plus once: no longer exponential in the subsets of failed cases.
-      const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' + stack.join(',');
-      const prior = seen.get(key);
-      if (prior !== undefined) {
-        const mine = new Set(excl ? excl.split(',') : []);
-        const common = prior.filter((v) => mine.has(v));
-        if (common.length === prior.length) break; // nothing new reachable from here
-        excl = common.join(',');
-        seen.set(key, common);
-      } else seen.set(key, excl ? excl.split(',') : []);
+      // Constants are keyed by value: a pushed and a computed one are the same state unless
+      // the value is a jump destination, where provenance matters to widening.
+      const visit = (stackNow) => {
+        const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' +
+          stackNow.map((t) => (isConst(t) && jumpTarget(t) === null ? 'C:' + constValue(t) : t)).join(',');
+        const prior = seen.get(key);
+        if (prior !== undefined) {
+          const mine = new Set(excl ? excl.split(',') : []);
+          const common = prior.filter((v) => mine.has(v));
+          if (common.length === prior.length) return false; // nothing new reachable from here
+          excl = common.join(',');
+          seen.set(key, common);
+        } else seen.set(key, excl ? excl.split(',') : []);
+        return true;
+      };
+      if (ops[k][0] === 0x5b) {
+        // An arrival already covered ends here, before it can count as a change for
+        // widening; a widened stack is then a state of its own.
+        if (!visit(stack)) break;
+        const widened = widen(k, stack);
+        const same = widened.every((t, i) => t === stack[i]);
+        stack = widened;
+        if (!same && !visit(stack)) break;
+      } else if (!visit(stack)) break;
       // A step costs more on a deep stack: each state keeps its whole stack (up to 1024
       // items) in its key, so the budget bounds memory as well as time.
       steps += 1 + (stack.length >> 4);
