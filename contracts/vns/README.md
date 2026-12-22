@@ -51,6 +51,19 @@ require an explicit emergency flag. The script preflights the target oracle
 chain ID, VinuSwap pricing chain ID, oracle identity, signer ownership, answer
 bounds, and expected max age before any send.
 
+For read-only health checks, run `npm run vns:oracle:check`
+(`scripts/check-vns-oracle.js`). `VinuUsdOracle` does **not** implement
+Chainlink AggregatorV3's `latestRoundData()` (`0xfeaf968c`) or
+`latestTimestamp()` (`0x8205bf6a`); freshness checks must use the contract's
+own getters:
+
+* `latestAnswer()` (`0x50d25bcd`) — reverts with `StaleAnswer(updatedAt, maxAge)` if stale
+* `latestStoredAnswer()` (`0x98920d46`)
+* `updatedAt()` (`0x7519ab50`) — Unix timestamp of the last accepted update
+* `maxAge()` (`0x687043c5`) — staleness window in seconds
+* `decimals()` (`0x313ce567`)
+* `source()` (`0x67e828bf`)
+
 The active testnet registrar controller now points at `VinuUsdOracle` through a
 fresh `ExponentialPremiumPriceOracle`; the legacy `DummyOracle` stack is kept
 only as provenance. Public registration should remain disabled on

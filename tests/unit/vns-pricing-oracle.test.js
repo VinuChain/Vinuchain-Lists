@@ -360,3 +360,115 @@ describe('computeSteppedAnswers recovery helper', () => {
     );
   });
 });
+
+describe('VNS oracle health check script', () => {
+  const { id } = require('ethers');
+  const {
+    ORACLE_SELECTORS,
+    evaluateOracleHealth,
+  } = require('../../scripts/check-vns-oracle');
+
+  it('pins the actual VinuUsdOracle selectors and avoids AggregatorV3 getters', () => {
+    const oracleAbi = abi('contracts/vns/VinuUsdOracle_abi.json');
+    const fnNames = names(oracleAbi.filter(item => item.type === 'function'));
+
+    expect(fnNames).to.include('updatedAt');
+    expect(fnNames).to.include('maxAge');
+    expect(fnNames).to.include('latestAnswer');
+    expect(fnNames).to.include('latestStoredAnswer');
+    expect(fnNames).to.include('decimals');
+    expect(fnNames).to.include('source');
+    expect(fnNames).to.not.include('latestRoundData');
+    expect(fnNames).to.not.include('latestTimestamp');
+
+    expect(ORACLE_SELECTORS.latestAnswer).to.equal(id('latestAnswer()').slice(0, 10));
+    expect(ORACLE_SELECTORS.latestStoredAnswer).to.equal(
+      id('latestStoredAnswer()').slice(0, 10),
+    );
+    expect(ORACLE_SELECTORS.updatedAt).to.equal(id('updatedAt()').slice(0, 10));
+    expect(ORACLE_SELECTORS.maxAge).to.equal(id('maxAge()').slice(0, 10));
+    expect(ORACLE_SELECTORS.decimals).to.equal(id('decimals()').slice(0, 10));
+    expect(ORACLE_SELECTORS.source).to.equal(id('source()').slice(0, 10));
+
+    const pkg = JSON.parse(read('package.json'));
+    expect(pkg.scripts['vns:oracle:check']).to.equal('node scripts/check-vns-oracle.js');
+  });
+
+  it('passes when the oracle answer is fresh and consistent', () => {
+    const result = evaluateOracleHealth({
+      answer: 25867n,
+      storedAnswer: 25867n,
+      updatedAt: 1_797_939_812n,
+      maxAge: 86_400n,
+      decimals: 8,
+      source: 'coingecko+v3-spot',
+      nowSeconds: 1_797_953_556,
+      recordedMaxAgeSeconds: 86_400n,
+    });
+
+    expect(result.ok).to.equal(true);
+    expect(result.isFresh).to.equal(true);
+    expect(result.formattedUsd).to.equal('0.00025867');
+    expect(result.ageSeconds).to.equal(13_744);
+    expect(result.remainingSeconds).to.equal(72_656);
+    expect(result.errors).to.deep.equal([]);
+    expect(result.warnings).to.deep.equal([]);
+  });
+
+  it('fails when the answer is stale, mismatched, zero, or in the future', () => {
+    const stale = evaluateOracleHealth({
+      answer: 25867n,
+      storedAnswer: 25867n,
+      updatedAt: 1_000n,
+      maxAge: 3_600n,
+      decimals: 8,
+      source: 'coingecko',
+      nowSeconds: 5_000,
+    });
+    expect(stale.ok).to.equal(false);
+    expect(stale.isFresh).to.equal(false);
+    expect(stale.errors.join(' ')).to.match(/stale/i);
+
+    const mismatched = evaluateOracleHealth({
+      answer: 25867n,
+      storedAnswer: 25000n,
+      updatedAt: 1_000n,
+      maxAge: 3_600n,
+      decimals: 8,
+      source: 'coingecko',
+      nowSeconds: 1_500,
+    });
+    expect(mismatched.ok).to.equal(false);
+    expect(mismatched.errors.join(' ')).to.match(/latestStoredAnswer/);
+
+    const future = evaluateOracleHealth({
+      answer: 0n,
+      storedAnswer: 0n,
+      updatedAt: 2_000n,
+      maxAge: 3_600n,
+      decimals: 8,
+      source: 'coingecko',
+      nowSeconds: 1_000,
+    });
+    expect(future.ok).to.equal(false);
+    expect(future.errors.join(' ')).to.match(/must be > 0/);
+    expect(future.errors.join(' ')).to.match(/in the future/);
+  });
+
+  it('warns when on-chain maxAge diverges from recorded deployment metadata', () => {
+    const result = evaluateOracleHealth({
+      answer: 25867n,
+      storedAnswer: 25867n,
+      updatedAt: 1_000n,
+      maxAge: 43_200n,
+      decimals: 8,
+      source: 'coingecko',
+      nowSeconds: 1_500,
+      recordedMaxAgeSeconds: 86_400n,
+    });
+
+    expect(result.ok).to.equal(true);
+    expect(result.warnings).to.have.lengthOf(1);
+    expect(result.warnings[0]).to.match(/differs from recorded deployment maxAge/);
+  });
+});
