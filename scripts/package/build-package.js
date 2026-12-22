@@ -281,7 +281,7 @@ export const feeTiers = ${lit(v.feeTiers)} as const satisfies readonly FeeTier[]
  * Fee tiers with a recorded positive default tick spacing in a generation (default: current). That
  * default is what Controller.createStandardPool uses for a new pool; standard creation also needs the
  * Controller's default fee manager to be set, and the owner-only createPool takes an explicit spacing
- * for any fee. For a legacy generation the registry records no defaults, so this is empty: unknown,
+ * for any fee the factory accepts (below 1000000). For a legacy generation the registry records no defaults, so this is empty: unknown,
  * not a statement that the fee is disabled there.
  */
 export function getFeeTiers(generation: Generation = 'current'): readonly FeeTier[] {

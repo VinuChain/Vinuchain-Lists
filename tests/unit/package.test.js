@@ -268,6 +268,55 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors(asm(old, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
     });
 
+    it('reads an unmasked DIV and a 2 ** 0xe0 divisor built with EXP (Codex WH-AI R7-2, Opus R7-1)', () => {
+      // byzantium-era: PUSH1 0 CALLDATALOAD PUSH29 0x01<28 zero bytes> SWAP1 DIV, no AND mask.
+      const div = '6000' + '35' + '7c' + '01' + '00'.repeat(28) + '90' + '04';
+      expect([...pv.dispatchedSelectors(asm(div, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
+      // Low optimizer runs: PUSH1 0xe0 PUSH1 2 EXP PUSH1 0 CALLDATALOAD DIV.
+      const exp = '60e0' + '6002' + '0a' + '6000' + '35' + '04';
+      expect([...pv.dispatchedSelectors(asm(exp, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
+      // EXP of anything else is not the divisor.
+      const exp3 = '60e0' + '6003' + '0a' + '6000' + '35' + '04';
+      expect([...pv.dispatchedSelectors(asm(exp3, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal([]);
+    });
+
+    it('reads the zero selector tested with ISZERO (Codex WH-AI R7-3, Opus R7-4)', () => {
+      // DUP1 ISZERO PUSH2 body JUMPI: the optimizer's case for selector 0x00000000.
+      const code = asm(SELECTOR, '80', '15', { to: 'body' }, '57', cases(['cc7a262e']), REVERT, BODY);
+      expect([...pv.dispatchedSelectors(code)].sort()).to.deep.equal(['00000000', 'cc7a262e']);
+      // ISZERO(EQ ...) flips the case: the jump is the no-match side.
+      const flipped = asm(SELECTOR, '80', '63cc7a262e', '14', '15', { to: 'next' }, '57', '00', { label: 'next' }, cases(['a']), REVERT, BODY);
+      expect([...pv.dispatchedSelectors(flipped)].sort()).to.deep.equal(['cc7a262e', sel('a')].sort());
+    });
+
+    it('counts a case only when its jump lands on a JUMPDEST (Codex WH-AI R7-5)', () => {
+      // A destination that is not an instruction boundary-JUMPDEST: offset 1 is CALLDATALOAD's operand area.
+      expect([...pv.dispatchedSelectors(asm(SELECTOR, '80', '63cc7a262e', '14', '610001', '57', REVERT))]).to.deep.equal([]);
+      // A 0x5b byte inside push data (PUSH1 0x5b at offset 6, data byte at offset 7) is not a JUMPDEST.
+      expect(SELECTOR.length / 2).to.equal(6);
+      expect([...pv.dispatchedSelectors(asm(SELECTOR, '605b', '50', '80', '63cc7a262e', '14', '610007', '57', REVERT))]).to.deep.equal([]);
+      // The same case with a real JUMPDEST counts.
+      expect([...pv.dispatchedSelectors(asm(SELECTOR, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
+    });
+
+    it('does not count a body that re-reads msg.sig (Codex WH-AI R7-1, Opus R7-3)', () => {
+      // via-IR inlines `uint32(msg.sig) == 0xcc7a262e` in same()'s body as a fresh extraction
+      // and comparison. The matched side of a dispatcher case is never followed.
+      const code = asm(
+        SELECTOR, cases(['same'], 'same'), REVERT,
+        { label: 'same' }, SELECTOR, '63cc7a262e', '14', { to: 'ret' }, '57', '00',
+        { label: 'ret' }, '00'
+      );
+      expect([...pv.dispatchedSelectors(code)]).to.deep.equal([sel('same')]);
+    });
+
+    it('throws instead of returning a partial set when over the step budget (Codex WH-AI R7-6, Opus R7-5)', () => {
+      const code = asm(SELECTOR, cases(['a', 'b', 'c']), REVERT, BODY);
+      expect(() => pv.dispatchedSelectors(code, 5)).to.throw('exceeded 5 steps');
+      expect(() => pv.selectorCoverage([], code, 5)).to.throw('incomplete');
+      expect([...pv.dispatchedSelectors(code)]).to.have.length(3);
+    });
+
     it('never reaches code that is not jumped to (a factory child, the metadata)', () => {
       const fn = name => ({ type: 'function', name, inputs: [], outputs: [], stateMutability: 'view' });
       const child = '6080604052' + SELECTOR + cases(['childOnly']).flat().map(p => (typeof p === 'string' ? p : '610000')).join('');
@@ -290,7 +339,7 @@ describe('@vinu/registry package', function () {
     const abi = ['a', 'b', 'c', 'd'].map(fn);
     const codeWith = names => asm(SELECTOR, cases(names), REVERT, BODY);
 
-    function run(contracts, codes, storage = {}) {
+    function run(contracts, codes, storage = {}, options = {}) {
       const fetchImpl = async (url, init) => {
         const { method, params } = JSON.parse(init.body);
         let result;
@@ -310,7 +359,7 @@ describe('@vinu/registry package', function () {
       };
       const warnings = [];
       return pv
-        .checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w) })
+        .checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w), ...options })
         .then(errors => ({ errors, warnings }));
     }
     const row = (address, code, extra = {}) => ({
@@ -347,6 +396,16 @@ describe('@vinu/registry package', function () {
       const storage = { [P]: '0x' + I.slice(2).padStart(64, '0') };
       const { errors, warnings } = await run([row(P, codes[P], { implCodeHash: keccak256(codes[I]) })], codes, storage);
       expect(errors).to.deep.equal([]);
+      expect(warnings).to.deep.equal([]);
+    });
+
+    it('reports an analysis over its step budget as incomplete, not as missing functions', async () => {
+      const A = '0x8888888888888888888888888888888888888888';
+      const codes = { [A]: codeWith(['a', 'b', 'c', 'd']) };
+      const { errors, warnings } = await run([row(A, codes[A])], codes, {}, { dispatchStepBudget: 3 });
+      expect(errors).to.have.length(1);
+      expect(errors[0]).to.include(A).and.include('selector check incomplete').and.include('exceeded 3 steps');
+      expect(errors[0]).to.not.include('matches only');
       expect(warnings).to.deep.equal([]);
     });
   });

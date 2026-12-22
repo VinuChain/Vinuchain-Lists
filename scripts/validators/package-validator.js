@@ -213,18 +213,25 @@ function checkVinuswap(model) {
  * The selectors the contract's function dispatcher branches on. Heuristic, but
  * driven by data flow rather than byte patterns: a small abstract interpreter runs
  * the code from offset 0 along constant jumps (both sides of every JUMPI), tracking
- * one value: the calldata selector, `CALLDATALOAD(0) >> 224` (or, in old solc,
- * `CALLDATALOAD(0) / 2**224 & 0xffffffff`). A selector counts only when that value
- * is compared (EQ or SUB) with a constant of at most 4 bytes and the result decides
- * a JUMPI. A function body compares its arguments, never the selector, so
- * `x == 0xcc7a262e` in a body does not count; code that is never jumped to (a
- * factory's embedded child creation code, the metadata) is never reached.
+ * one value: the calldata selector, `CALLDATALOAD(0) >> 224`, or on pre-Constantinople
+ * targets `CALLDATALOAD(0) / 2**224` (the divisor pushed or built as `2 ** 0xe0`,
+ * optionally masked with `0xffffffff`). A selector counts only when that value is
+ * compared with a constant of at most 4 bytes (EQ, SUB, or ISZERO for 0x00000000)
+ * and the result decides a JUMPI to a valid JUMPDEST.
  *
- * Once the selector exists, a path continues only through the instructions a
- * dispatcher uses (stack ops, comparisons, jumps); the first other instruction
- * is a function body or the fallback, and the path ends there. A missing selector
- * means no dispatcher branch on it was found, which for solc output means the
- * contract has no such function; a dispatcher built some other way would miss.
+ * Dispatch state is tracked per branch: the side of that JUMPI where the selector
+ * matched is a function body, and the path ends there, so nothing a body does
+ * (`x == 0xcc7a262e`, or `uint32(msg.sig) == 0xcc7a262e` extracting the selector
+ * again) can count. The other side continues the dispatcher. Once the selector
+ * exists, a path also continues only through dispatcher instructions (stack ops,
+ * comparisons, jumps); the first other one is the fallback, and the path ends.
+ * Code that is never jumped to (a factory's embedded child creation code, the
+ * metadata) is never reached.
+ *
+ * A missing selector means no dispatcher branch on it was found, which for solc
+ * output means the contract has no such function; a dispatcher built some other way
+ * (a computed jump table, Vyper) would miss. If the analysis exceeds its step budget
+ * it throws instead of returning a partial set.
  */
 const DISPATCH_STEP_BUDGET = 2000000;
 
@@ -256,6 +263,7 @@ const DISPATCH_OPS = new Set([0x03, 0x04, 0x10, 0x11, 0x14, 0x15, 0x16, 0x1c, 0x
 const isDispatchOp = (op) => DISPATCH_OPS.has(op) || (op >= 0x60 && op <= 0x9f);
 
 const constValue = (token) => (token.startsWith('C:') ? token.slice(2) : null);
+const TWO_POW_224 = 'C:1' + '0'.repeat(56);
 const isSelectorConst = (token) => {
   const v = constValue(token);
   return v !== null && v.length <= 8;
@@ -281,7 +289,7 @@ function decodeOps(code) {
   return { ops, indexAt };
 }
 
-function dispatchedSelectors(code) {
+function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   const { ops, indexAt } = decodeOps(code);
   const selectors = new Set();
   const seen = new Set();
@@ -293,7 +301,7 @@ function dispatchedSelectors(code) {
     const index = indexAt.get(parseInt(v || '0', 16));
     return index !== undefined && ops[index][0] === 0x5b ? index : null;
   };
-  while (work.length && steps < DISPATCH_STEP_BUDGET) {
+  while (work.length) {
     let [k, stack] = work.pop();
     for (;;) {
       if (k >= ops.length || stack.length > 64) break;
@@ -301,8 +309,11 @@ function dispatchedSelectors(code) {
       if (seen.has(key)) break;
       seen.add(key);
       steps += 1;
+      if (steps > budget) {
+        throw new Error(`dispatcher analysis exceeded ${budget} steps (incomplete, not a missing selector)`);
+      }
       const [op, immediate] = ops[k];
-      const hasSelector = stack.some((t) => t === 'S' || t === 'S0');
+      const hasSelector = stack.includes('S');
       if (hasSelector && !isDispatchOp(op)) break;
       const pop = () => (stack.length ? stack.pop() : undefined);
       if (op === 0x5f || (op >= 0x60 && op <= 0x7f)) {
@@ -340,25 +351,36 @@ function dispatchedSelectors(code) {
         const a = pop();
         const b = pop();
         if (b === undefined) break;
-        stack.push(a === 'CD0' && b === 'C:1' + '0'.repeat(56) ? 'S0' : '?');
+        // The quotient already fits in 32 bits: it is the selector, with or without a mask.
+        stack.push(a === 'CD0' && b === TWO_POW_224 ? 'S' : '?');
+      } else if (op === 0x0a) { // EXP(base, exponent): fold 2 ** 0xe0, the divisor at low runs
+        const base = pop();
+        const exponent = pop();
+        if (exponent === undefined) break;
+        stack.push(base === 'C:2' && exponent === 'C:e0' ? TWO_POW_224 : '?');
       } else if (op === 0x16) { // AND
         const a = pop();
         const b = pop();
         if (b === undefined) break;
-        const masked = (x, y) => (x === 'S0' || x === 'S') && y === 'C:ffffffff';
+        const masked = (x, y) => x === 'S' && y === 'C:ffffffff';
         stack.push(masked(a, b) || masked(b, a) ? 'S' : '?');
       } else if (op === 0x14 || op === 0x03) { // EQ, SUB
         const a = pop();
         const b = pop();
         if (b === undefined) break;
+        // Q:<selector>:<polarity>: `e` is non-zero when the selector equals it (EQ),
+        // `n` is non-zero when it differs (SUB).
+        const polarity = op === 0x14 ? 'e' : 'n';
         const compares = (x, y) => x === 'S' && isSelectorConst(y);
-        if (compares(a, b)) stack.push('Q:' + constValue(b).padStart(8, '0'));
-        else if (compares(b, a)) stack.push('Q:' + constValue(a).padStart(8, '0'));
+        if (compares(a, b)) stack.push(`Q:${constValue(b).padStart(8, '0')}:${polarity}`);
+        else if (compares(b, a)) stack.push(`Q:${constValue(a).padStart(8, '0')}:${polarity}`);
         else stack.push('?');
       } else if (op === 0x15) { // ISZERO
         const a = pop();
         if (a === undefined) break;
-        stack.push(a.startsWith('Q:') ? a : '?');
+        if (a === 'S') stack.push('Q:00000000:e'); // the optimizer's test for selector 0x00000000
+        else if (a.startsWith('Q:')) stack.push(a.slice(0, -1) + (a.endsWith(':e') ? 'n' : 'e'));
+        else stack.push('?');
       } else if (op === 0x56) { // JUMP
         const target = jumpTarget(pop() || '');
         if (target === null) break;
@@ -368,8 +390,19 @@ function dispatchedSelectors(code) {
         const dest = pop();
         const cond = pop();
         if (cond === undefined) break;
-        if (cond.startsWith('Q:')) selectors.add(cond.slice(2));
         const target = jumpTarget(dest);
+        if (cond.startsWith('Q:')) {
+          // A dispatcher case. Only a real jump counts; the matched side is a function
+          // body and is not followed, the other side continues the dispatcher.
+          if (target === null) break;
+          selectors.add(cond.slice(2, 10));
+          if (cond.endsWith(':e')) {
+            k += 1; // jump = match: continue with the fall-through
+            continue;
+          }
+          k = target; // jump = no match: the fall-through is the matched body
+          continue;
+        }
         if (target !== null) work.push([target, stack]);
       } else if (STACK_EFFECT[op]) {
         const [pops, pushes] = STACK_EFFECT[op];
@@ -392,11 +425,11 @@ function dispatchedSelectors(code) {
  * such branch was found, which for solc output means the contract has no such
  * function, but a dispatcher shape the scan does not recognise would also miss.
  */
-function selectorCoverage(abi, code) {
+function selectorCoverage(abi, code, budget = DISPATCH_STEP_BUDGET) {
   // A list of codes is one contract seen through several bytecodes (a proxy shell and
   // its implementation): a call reaches whichever dispatcher handles the selector.
   const words = new Set();
-  for (const c of Array.isArray(code) ? code : [code]) for (const w of dispatchedSelectors(c)) words.add(w);
+  for (const c of Array.isArray(code) ? code : [code]) for (const w of dispatchedSelectors(c, budget)) words.add(w);
   const present = [];
   const missing = [];
   for (const entry of abi) {
@@ -476,7 +509,13 @@ async function checkRegistryLive(model, options = {}) {
         codes.push(await onchain.getCode(url, impl, fetchImpl, timeoutMs));
       }
     }
-    const coverage = selectorCoverage(abi, codes);
+    let coverage;
+    try {
+      coverage = selectorCoverage(abi, codes, options.dispatchStepBudget);
+    } catch (e) {
+      errors.push(`${slug}/${contract.name} ${contract.address}: selector check incomplete: ${e.message}`);
+      continue;
+    }
     const { present, missing, total } = coverage;
     const verdict = classifyCoverage(coverage);
     const label = `${slug}/${contract.name} ${contract.address}: ${contract.artifact}_abi.json`;

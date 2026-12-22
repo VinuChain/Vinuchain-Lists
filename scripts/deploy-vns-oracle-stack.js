@@ -216,8 +216,12 @@ function mergeInfoContract(row, patch) {
  * talking to). A new row gets every field the contract schema requires, chainId
  * included; an existing row is updated with mergeInfoContract.
  */
-function upsertInfoContract(info, chainId, name, patch) {
+function assertChainId(chainId, name) {
   if (!Number.isInteger(chainId)) throw new Error(`${name}: chainId must be the verified target chain id`);
+}
+
+function upsertInfoContract(info, chainId, name, patch) {
+  assertChainId(chainId, name);
   const index = info.contracts.findIndex((contract) => contract.name === name);
   if (index === -1) {
     info.contracts.push(mergeInfoContract({ name }, { ...patch, chainId }));
@@ -226,7 +230,9 @@ function upsertInfoContract(info, chainId, name, patch) {
   }
 }
 
+/** Renames row `from` to `to` (or writes `to` if `from` is absent); chainId as for upsertInfoContract. */
 function renameInfoContract(info, chainId, from, to, patch) {
+  assertChainId(chainId, to);
   const index = info.contracts.findIndex((contract) => contract.name === from);
   if (index !== -1) {
     info.contracts[index] = mergeInfoContract({ ...info.contracts[index], name: to }, { ...patch, chainId });

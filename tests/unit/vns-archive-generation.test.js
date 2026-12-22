@@ -178,5 +178,13 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
 
   it('refuses to write a row without the verified chain id', () => {
     expect(() => upsertInfoContract({ contracts: [] }, undefined, 'X', archive(A, 'X'))).to.throw('chainId');
+    // Both branches of renameInfoContract (an existing row, and a missing one) need it too,
+    // and refuse before changing anything.
+    const existing = { contracts: [{ name: 'Old', chainId: 206, address: A }] };
+    const before = JSON.stringify(existing);
+    expect(() => renameInfoContract(existing, undefined, 'Old', 'New', archive(A, 'New'))).to.throw('chainId');
+    expect(() => renameInfoContract(existing, '206', 'Old', 'New', archive(A, 'New'))).to.throw('chainId');
+    expect(JSON.stringify(existing)).to.equal(before);
+    expect(() => renameInfoContract({ contracts: [] }, undefined, 'Old', 'New', archive(A, 'New'))).to.throw('chainId');
   });
 });

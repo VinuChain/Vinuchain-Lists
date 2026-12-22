@@ -26,11 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its deployed dispatcher; testnet rows and ABIs with no mainnet row, such as `VinuSwapPool`,
   `TieredDiscount` and `WETH9`, are not compared). The selector check is a heuristic built on
   a small abstract interpreter: it follows the code's control flow from offset 0, tracks the
-  calldata selector (`CALLDATALOAD(0) >> 224`, or the pre-0.5 `DIV`/`AND` form), and counts a
-  selector only where that value is compared with it and the result decides a jump. A
-  comparison in a function body, or code that is never jumped to (a factory's embedded child
-  code), does not count. A proxy is checked against its shell and EIP-1967 implementation
-  together.
+  calldata selector (`CALLDATALOAD(0) >> 224`, or the pre-Constantinople `DIV` by `2**224`,
+  pushed or built with `EXP`, masked or not), and counts a selector only where that value is
+  compared with it (`EQ`, `SUB`, or `ISZERO` for `0x00000000`) and the result decides a jump to
+  a valid `JUMPDEST`. The matched side of a case is a function body and is not followed, so a
+  comparison in a body (including one that re-reads `msg.sig`), or code that is never jumped to
+  (a factory's embedded child code), does not count. An analysis that exceeds its step budget
+  is reported as "selector check incomplete", never as missing functions. A proxy is checked
+  against its shell and EIP-1967 implementation together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`
