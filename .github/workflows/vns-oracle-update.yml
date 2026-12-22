@@ -21,6 +21,11 @@ on:
         required: true
         default: false
         type: boolean
+      step_recovery:
+        description: 'Step through >maxChangeBps drift in multiple <=20% txs (manual recovery only; never active on schedule)'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: vns-oracle-update
@@ -107,6 +112,7 @@ jobs:
         if: github.event_name == 'schedule' || inputs.mode == 'send'
         env:
           VNS_ORACLE_PRIVATE_KEY: ${{ secrets.VNS_ORACLE_PRIVATE_KEY }}
+          VNS_ORACLE_STEP_RECOVERY: ${{ github.event_name == 'workflow_dispatch' && inputs.step_recovery == true && '1' || '0' }}
         run: npm run vns:oracle:update
 
       - name: Report failure (deduped GH issue)
