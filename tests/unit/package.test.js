@@ -458,6 +458,12 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors('0x600436106022575f3560e01c8064010000000014601857005b63cc7a262e146022575b00')]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x60043610601b575f3560e01c5f601157005b63cc7a262e14601b575b00')]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x60043610601c575f3560e01c6001601257005b63cc7a262e14601c575b00')]).to.deep.equal(['cc7a262e']);
+      // With no guard, a jump on a constant before the selector is read is not a conditional jump
+      // (zero: no jump; non-zero: a JUMP), so the unguarded entry still counts; a jump on CALLVALUE
+      // before it is one, and the entry no longer counts (Terra R14).
+      expect([...pv.dispatchedSelectors('0x5f6000575f3560e01c63cc7a262e14601357005b00')]).to.deep.equal(['cc7a262e']);
+      expect([...pv.dispatchedSelectors('0x60016005575b5f3560e01c63cc7a262e14601557005b00')]).to.deep.equal(['cc7a262e']);
+      expect([...pv.dispatchedSelectors('0x346000575f3560e01c63cc7a262e14601357005b00')]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x600436106024575f3560e01c806401000000009011601957005b6326121ff014602457005b00')]).to.deep.equal([]);
       // solc 0.4.17, optimizer 200: contract C { uint v; function f() public { v = 1; } }. No
       // guard; the selector (DIV by a pushed 2 ** 224, masked) is extracted first thing (Opus R9-1).

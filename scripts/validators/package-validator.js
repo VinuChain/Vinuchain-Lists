@@ -248,7 +248,8 @@ function checkVinuswap(model) {
  * likewise narrow the selector values a path allows, and a case outside them, or a
  * direct zero-selector test after zero was ruled out, does not count. With no guard (solc before 0.4.18, 5 or fewer functions and no
  * fallback), the selector is extracted first thing, so on a path with no guard a case
- * counts only when its selector was extracted before the path took any conditional jump. Anything else (the selector
+ * counts only when its selector was extracted before the path took any conditional jump (a JUMPI on
+ * a constant is not one: it is a JUMP, or no jump). Anything else (the selector
  * read after a branch with no guard, such as a fallback behind a `callvalue` check)
  * is fallback code and does not count. Limits, both ways: a contract with no
  * functions whose fallback compares `msg.sig` the way a dispatcher does (a payable
@@ -520,7 +521,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         if (cond === undefined) break;
         const target = jumpTarget(dest);
         if (cond.startsWith('C:')) {
-          // A constant condition decides the jump: it is a JUMP, or no jump at all.
+          // A constant condition decides the jump: it is a JUMP, or no jump at all. Either way
+          // it is not a conditional jump, so the path's entry state is kept, as for JUMP.
           if (constValue(cond) === '') { k += 1; continue; }
           if (target === null) break;
           k = target;
