@@ -44,8 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   re-reads `msg.sig`), in a fallback beside real functions, or in code that is never jumped to
   (a factory's embedded child code) does not count; a function whose body only reverts counts
   like any other. Known limits: a contract with no functions whose fallback compares `msg.sig`
-  the way a dispatcher does (a payable one reading it first thing, or one that tests the length
-  itself) reads as having those functions; a contract that dispatches only from its fallback
+  the way a dispatcher does (a payable one reading it first thing, one that tests the length
+  itself, or one in a contract with `receive()`, whose own empty-calldata check acts as the
+  guard) reads as having those functions; a contract that dispatches only from its fallback
   (OpenZeppelin's TransparentUpgradeableProxy admin functions) reads as having none, unless its
   fallback has the dispatcher shape just described; and a function the optimizer compiles away
   (solc 0.8.28 via-IR drops a revert-only function into the fallback's revert) reads as missing.

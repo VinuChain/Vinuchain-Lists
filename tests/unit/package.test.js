@@ -361,6 +361,10 @@ describe('@vinu/registry package', function () {
       // 200: fallback() { require(msg.data.length >= 4); if (uint32(msg.sig) == 0xcc7a262e) v = 9; }
       // (Codex WH-AI R9 F1; Terra R9 1 is the `if (msg.data.length < 4) return;` form).
       expect([...pv.dispatchedSelectors('0x346020576004361060205763cc7a262e5f3560e01c14601a57005b60095f55005b5f80fd')]).to.deep.equal(['cc7a262e']);
+      // ... and a functionless contract with receive(): solc's own `CALLDATASIZE ISZERO` check for
+      // receive() is the first guard, so the fallback's require(uint32(msg.sig) != 0) counts.
+      // solc 0.8.24 via-IR, optimizer 200 (Opus R11-3).
+      expect([...pv.dispatchedSelectors('0x3615601b57346017575f3560e01c1560175760085f55005b5f80fd5b60075f5500fe')]).to.deep.equal(['00000000']);
       // The same fallback on the short side of the guard (jumped to), next to a real function.
       const legacy = asm('6004', '36', '10', { to: 'fb' }, '57', extract, cases(['f']), REVERT, { label: 'fb' }, extract, setOnMatch, BODY);
       expect([...pv.dispatchedSelectors(legacy)]).to.deep.equal([sel('f')]);
@@ -388,6 +392,14 @@ describe('@vinu/registry package', function () {
       // (Codex WH-AI R11 F1).
       expect([...pv.dispatchedSelectors('0x3615600c5760043610600e575b005b5f3560e01c63cc7a262e14601e57005b60015f5260205ff3')]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x3615600c5760043610600e575b005b5f3560e01c63cc7a260014601e57005b60015f5260205ff3')]).to.deep.equal(['cc7a2600']);
+      // The same padding rule after CALLDATASIZE ISZERO and a later `< 4` test, the path Opus R11-1
+      // found: a selector ending in a non-zero byte cannot match on 1 to 3 bytes.
+      expect([...pv.dispatchedSelectors('0x3615610022576004361015610022575f3560e01c8063aabbccdd0361002057005b005b00')]).to.deep.equal([]);
+      // The first guard decides: solc 0.8.24, optimizer 200, `function f()` beside
+      // fallback() { if (msg.data.length != 0) { if (uint32(msg.sig) == 0xcc7a262e) v = 9; } }.
+      // The fallback sits on the guard's short side; its own CALLDATASIZE ISZERO test must not
+      // make that side long again (Opus R11-2).
+      expect([...pv.dispatchedSelectors('0x6080604052348015600e575f80fd5b50600436106026575f3560e01c806326121ff0146040575b3615603e575f3560e01c63cc7a262e03603e5760095f555b005b603e60015f5556fe')]).to.deep.equal([sel('f')]);
       // A selector test that rules zero out (GT(1, sel) jumping away) leaves no zero selector
       // for a later direct-selector JUMPI; GT(0, sel), which is never true, does not (Codex WH-AI R11 F2).
       expect([...pv.dispatchedSelectors('0x60043610601e575f3560e01c80600111601e57601e5760015f5260205ff35b00')]).to.deep.equal([]);

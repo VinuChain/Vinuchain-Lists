@@ -252,7 +252,8 @@ function checkVinuswap(model) {
  * read after a branch with no guard, such as a fallback behind a `callvalue` check)
  * is fallback code and does not count. Limits, both ways: a contract with no
  * functions whose fallback compares `msg.sig` the way a dispatcher does (a payable
- * one reading it first thing, or one that tests the length itself first) reads as
+ * one reading it first thing, one that tests the length itself first, or one in a
+ * contract with `receive()`, whose own empty-calldata check acts as the guard) reads as
  * having those functions; and a contract that dispatches only from its fallback
  * behind a guard's short side, or after a branch (OpenZeppelin's
  * TransparentUpgradeableProxy admin functions), reads as having none, unless its
