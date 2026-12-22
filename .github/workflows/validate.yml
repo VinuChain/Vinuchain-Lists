@@ -119,7 +119,8 @@ jobs:
         run: npm run validate:onchain
 
       # Same RPC, package view: chain metadata, multicall3, blacklisted
-      # tokens/pools and the Controller's live fee-tier tick spacings.
+      # tokens/pools, the Controller's live fee-tier tick spacings, and every
+      # contract ABI's function selectors against its deployed bytecode.
       - name: Run package live check
         run: npm run validate:package:live
 

@@ -205,22 +205,51 @@ function checkVinuswap(model) {
 }
 
 /**
- * Which of an ABI's function selectors appear in deployed bytecode. solc dispatches
- * with PUSH4 <selector>, or a shorter PUSH when the selector has leading zero bytes,
- * so the selector is matched with those bytes stripped. A heuristic: a selector can
- * appear by chance, so this proves absence, not presence.
+ * Every 1- to 4-byte PUSH immediate in deployed bytecode, left-padded to 4 bytes.
+ * Walks the opcodes, so push data is never read as an opcode and a selector is only
+ * found where the code actually pushes it. solc's dispatcher pushes each selector
+ * with the shortest PUSH that fits (PUSH3 for 0x00115269), hence the padding. The
+ * trailing metadata may decode as junk pushes; that adds noise to the set but cannot
+ * hide a selector the dispatcher pushes.
+ */
+function pushedWords(code) {
+  const hex = String(code || '').toLowerCase().replace(/^0x/, '');
+  const words = new Set();
+  for (let i = 0; i + 2 <= hex.length; ) {
+    const op = parseInt(hex.slice(i, i + 2), 16);
+    i += 2;
+    if (op >= 0x60 && op <= 0x7f) {
+      const n = op - 0x5f;
+      if (n <= 4 && i + n * 2 <= hex.length) words.add(hex.slice(i, i + n * 2).padStart(8, '0'));
+      i += n * 2;
+    }
+  }
+  return words;
+}
+
+/**
+ * Which of an ABI's function selectors the deployed bytecode pushes. A selector can
+ * still be pushed by chance, so a missing one is proof of absence; a present one is
+ * strong evidence, not proof.
  */
 function selectorCoverage(abi, code) {
-  const hex = String(code || '').toLowerCase().replace(/^0x/, '');
+  const words = pushedWords(code);
   const present = [];
   const missing = [];
   for (const entry of abi) {
     if (entry.type !== 'function') continue;
     const fn = Fragment.from(entry);
     const selector = keccakId(fn.format('sighash')).slice(2, 10);
-    (hex.includes(selector.replace(/^(00)+/, '')) ? present : missing).push(fn.name);
+    (words.has(selector) ? present : missing).push(fn.name);
   }
   return { present, missing, total: present.length + missing.length };
+}
+
+/** 'error': under half the ABI's functions are deployed (wrong ABI or address); 'warn': some are missing. */
+function classifyCoverage({ present, missing, total }) {
+  if (!total) return 'ok';
+  if (present.length * 2 < total) return 'error';
+  return missing.length ? 'warn' : 'ok';
 }
 
 function checkRegistry(model, root) {
@@ -279,11 +308,13 @@ async function checkRegistryLive(model, options = {}) {
       await pace();
     }
     const code = target ? await onchain.getCode(url, target, fetchImpl, timeoutMs) : '0x';
-    const { present, missing, total } = selectorCoverage(abi, code);
+    const coverage = selectorCoverage(abi, code);
+    const { present, missing, total } = coverage;
+    const verdict = classifyCoverage(coverage);
     const label = `${slug}/${contract.name} ${contract.address}: ${contract.artifact}_abi.json`;
-    if (total && present.length * 2 < total) {
+    if (verdict === 'error') {
       errors.push(`${label} matches only ${present.length}/${total} function selectors in the deployed bytecode (wrong ABI or wrong address)`);
-    } else if (missing.length) {
+    } else if (verdict === 'warn') {
       warn(`${label} has ${missing.length}/${total} functions not in the deployed bytecode: ${missing.join(', ')}`);
     } else if (total) {
       log(`ok   ${slug}/${contract.name} ABI ${present.length}/${total} selectors`);
@@ -330,4 +361,6 @@ module.exports = {
   checkVinuswap,
   exportedAddresses,
   selectorCoverage,
+  classifyCoverage,
+  pushedWords,
 };

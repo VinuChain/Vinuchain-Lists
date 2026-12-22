@@ -185,6 +185,86 @@ describe('@vinu/registry package', function () {
     it('reports every function missing for empty code', () => {
       expect(pv.selectorCoverage(abi, '0x').present).to.deep.equal([]);
     });
+
+    it('reads push data as data, not as opcodes or misaligned hex', () => {
+      // PUSH5 0x63cc7a262e...: the selector bytes sit inside a longer push, so they are not a PUSH4.
+      expect(pv.pushedWords('0x6463cc7a262e00').has('cc7a262e')).to.equal(false);
+      // A selector straddling two instructions (odd nibble offset) is not pushed.
+      expect(pv.selectorCoverage(abi, '0x' + '0' + '63cc7a262e' + '0').present).to.deep.equal([]);
+      expect(pv.pushedWords('0x6001').has('00000001')).to.equal(true);
+    });
+
+    it('classifies coverage: under half is an error, exactly half a warning', () => {
+      expect(pv.classifyCoverage({ present: ['a'], missing: ['b', 'c'], total: 3 })).to.equal('error');
+      expect(pv.classifyCoverage({ present: ['a'], missing: ['b'], total: 2 })).to.equal('warn');
+      expect(pv.classifyCoverage({ present: ['a', 'b'], missing: [], total: 2 })).to.equal('ok');
+      expect(pv.classifyCoverage({ present: [], missing: [], total: 0 })).to.equal('ok');
+    });
+  });
+
+  describe('live ABI check against a fake RPC', () => {
+    const fn = name => ({ type: 'function', name, inputs: [], outputs: [], stateMutability: 'view' });
+    const abi = ['a', 'b', 'c', 'd'].map(fn);
+    const sel = name => keccak256(Buffer.from(`${name}()`)).slice(2, 10);
+    const codeWith = names => '0x' + names.map(n => `63${sel(n)}14`).join('') + '00';
+
+    function run(contracts, codes, storage = {}) {
+      const fetchImpl = async (url, init) => {
+        const { method, params } = JSON.parse(init.body);
+        let result;
+        if (method === 'eth_chainId') result = '0xcf';
+        else if (method === 'eth_blockNumber') result = '0x1';
+        else if (method === 'eth_getCode') result = codes[params[0].toLowerCase()] || '0x';
+        else if (method === 'eth_getStorageAt') result = storage[params[0].toLowerCase()] || '0x' + '0'.repeat(64);
+        else throw new Error(`unexpected ${method}`);
+        return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+      };
+      const model = {
+        chains: [{ id: 207, rpcUrls: ['https://fake.invalid'], contracts: {} }],
+        projects: { t: { contracts } },
+        abis: { t: { X: abi } },
+        blacklistedTokens: [],
+        vinuswap: { chainId: 0, poolBlacklist: [] },
+      };
+      const warnings = [];
+      return pv
+        .checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w) })
+        .then(errors => ({ errors, warnings }));
+    }
+    const row = (address, code, extra = {}) => ({
+      name: 'X', artifact: 'X', chainId: 207, address, codeHash: keccak256(code), ...extra,
+    });
+
+    it('errors below half, warns at exactly half, passes when complete', async () => {
+      const A = '0x1111111111111111111111111111111111111111';
+      const B = '0x2222222222222222222222222222222222222222';
+      const C = '0x3333333333333333333333333333333333333333';
+      const codes = { [A]: codeWith(['a']), [B]: codeWith(['a', 'b']), [C]: codeWith(['a', 'b', 'c', 'd']) };
+      const { errors, warnings } = await run([row(A, codes[A]), row(B, codes[B]), row(C, codes[C])], codes);
+      expect(errors).to.have.length(1);
+      expect(errors[0]).to.include(A).and.include('matches only 1/4');
+      expect(warnings).to.have.length(1);
+      expect(warnings[0]).to.include(B).and.include('2/4 functions not in the deployed bytecode: c, d');
+    });
+
+    it('checks a proxy against its EIP-1967 implementation code', async () => {
+      const P = '0x4444444444444444444444444444444444444444';
+      const I = '0x5555555555555555555555555555555555555555';
+      const codes = { [P]: '0x6000', [I]: codeWith(['a', 'b', 'c', 'd']) };
+      const storage = { [P]: '0x' + I.slice(2).padStart(64, '0') };
+      const { errors, warnings } = await run([row(P, codes[P], { implCodeHash: keccak256(codes[I]) })], codes, storage);
+      expect(errors).to.deep.equal([]);
+      expect(warnings).to.deep.equal([]);
+    });
+  });
+
+  describe('legacyGeneration', () => {
+    it('tags by the UTC deployment month', () => {
+      const { legacyGeneration } = require('../../scripts/package/load-registry');
+      expect(legacyGeneration(1779036566)).to.equal('legacy-2026-05'); // VNS block 1461402
+      expect(legacyGeneration(Date.UTC(2024, 8, 30, 23, 59, 59) / 1000)).to.equal('legacy-2024-09');
+      expect(() => legacyGeneration(0)).to.throw('invalid block timestamp');
+    });
   });
 
   describe('lowerCamel export names', () => {

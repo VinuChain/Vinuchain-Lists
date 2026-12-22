@@ -17,6 +17,7 @@ const {
   resolveVnsOraclePrice,
   toOracleAnswer,
 } = require('./update-vns-oracle');
+const { legacyGeneration } = require('./package/load-registry');
 
 const DEPLOYMENT_PATH = path.join(__dirname, '../contracts/vns/deployment-testnet.json');
 const INFO_PATH = path.join(__dirname, '../contracts/vns/info.json');
@@ -210,6 +211,30 @@ function renameInfoContract(info, from, to, patch) {
   } else {
     upsertInfoContract(info, to, patch);
   }
+}
+
+/**
+ * Generation for an archived Legacy or Previous row: the month its contract was
+ * deployed, from the deployment record's block or transaction. Falls back to the
+ * generation the row already has; never guesses, because a wrong or missing tag
+ * would export a superseded contract as `current`.
+ */
+async function archivedGeneration(provider, record, info, rowName) {
+  let blockNumber = record && record.blockNumber;
+  if (blockNumber == null && record && record.transactionHash) {
+    const receipt = await provider.getTransactionReceipt(record.transactionHash);
+    blockNumber = receipt && receipt.blockNumber;
+  }
+  if (blockNumber != null) {
+    const block = await provider.getBlock(blockNumber);
+    if (!block) throw new Error(`${rowName}: block ${blockNumber} not found`);
+    return legacyGeneration(block.timestamp);
+  }
+  const row = info.contracts.find((contract) => contract.name === rowName);
+  if (row && row.generation) return row.generation;
+  throw new Error(
+    `${rowName}: cannot date the archived contract (no blockNumber or transactionHash in deployment-testnet.json and no generation in info.json)`,
+  );
 }
 
 async function deploy(name, args, signer) {
@@ -690,6 +715,7 @@ async function main() {
 
   renameInfoContract(info, 'DummyOracle', 'LegacyDummyOracle', {
     artifact: 'DummyOracle',
+    generation: await archivedGeneration(provider, contracts.LegacyDummyOracle, info, 'LegacyDummyOracle'),
     address: contracts.LegacyDummyOracle.address,
     type: 'oracle',
     description:
@@ -698,6 +724,7 @@ async function main() {
   if (isOracleStackRedeploy) {
     upsertInfoContract(info, 'PreviousVinuUsdOracle', {
       artifact: 'VinuUsdOracle',
+      generation: await archivedGeneration(provider, previousActive.VinuUsdOracle, info, 'PreviousVinuUsdOracle'),
       address: previousActive.VinuUsdOracle.address,
       type: 'oracle',
       description:
@@ -705,6 +732,7 @@ async function main() {
     });
     upsertInfoContract(info, 'PreviousExponentialPremiumPriceOracle', {
       artifact: 'ExponentialPremiumPriceOracle',
+      generation: await archivedGeneration(provider, previousActive.ExponentialPremiumPriceOracle, info, 'PreviousExponentialPremiumPriceOracle'),
       address: previousActive.ExponentialPremiumPriceOracle.address,
       type: 'oracle',
       description:
@@ -712,6 +740,7 @@ async function main() {
     });
     upsertInfoContract(info, 'PreviousVNSRegistrarController', {
       artifact: 'ETHRegistrarController',
+      generation: await archivedGeneration(provider, previousActive.VNSRegistrarController, info, 'PreviousVNSRegistrarController'),
       address: previousActive.VNSRegistrarController.address,
       type: 'controller',
       description:
@@ -719,6 +748,7 @@ async function main() {
     });
     upsertInfoContract(info, 'PreviousVNSBulkRenewal', {
       artifact: 'StaticBulkRenewal',
+      generation: await archivedGeneration(provider, previousActive.VNSBulkRenewal, info, 'PreviousVNSBulkRenewal'),
       address: previousActive.VNSBulkRenewal.address,
       type: 'helper',
       description:
@@ -733,6 +763,7 @@ async function main() {
   });
   upsertInfoContract(info, 'LegacyExponentialPremiumPriceOracle', {
     artifact: 'ExponentialPremiumPriceOracle',
+    generation: await archivedGeneration(provider, contracts.LegacyExponentialPremiumPriceOracle, info, 'LegacyExponentialPremiumPriceOracle'),
     address: contracts.LegacyExponentialPremiumPriceOracle.address,
     type: 'oracle',
     description:
@@ -746,6 +777,7 @@ async function main() {
   });
   upsertInfoContract(info, 'LegacyVNSRegistrarController', {
     artifact: 'ETHRegistrarController',
+    generation: await archivedGeneration(provider, contracts.LegacyVNSRegistrarController, info, 'LegacyVNSRegistrarController'),
     address: contracts.LegacyVNSRegistrarController.address,
     type: 'controller',
     description:
@@ -760,6 +792,7 @@ async function main() {
   });
   upsertInfoContract(info, 'LegacyVNSBulkRenewal', {
     artifact: 'StaticBulkRenewal',
+    generation: await archivedGeneration(provider, contracts.LegacyVNSBulkRenewal, info, 'LegacyVNSBulkRenewal'),
     address: contracts.LegacyVNSBulkRenewal.address,
     type: 'helper',
     description:

@@ -174,4 +174,11 @@ function loadRegistry(root = ROOT) {
   };
 }
 
-module.exports = { loadRegistry, coingeckoIdFromUrl, feeLabel, ROOT, CURRENT };
+/** The `legacy-YYYY-MM` generation for a contract deployed at a block timestamp (seconds, UTC). */
+function legacyGeneration(timestampSeconds) {
+  const t = Number(timestampSeconds);
+  if (!Number.isFinite(t) || t <= 0) throw new Error(`invalid block timestamp ${timestampSeconds}`);
+  return `legacy-${new Date(t * 1000).toISOString().slice(0, 7)}`;
+}
+
+module.exports = { loadRegistry, coingeckoIdFromUrl, feeLabel, legacyGeneration, ROOT, CURRENT };

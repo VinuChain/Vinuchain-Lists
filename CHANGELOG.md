@@ -34,7 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bytecode has every `VinuEarnInitializable` selector and none of `BasePool`'s). They moved
   to `contracts/vinuearn`, and the ten pools the VinuFinance Controller has whitelisted
   (`getProposal` action 2, executed, `poolWhitelisted`) replace them, each with its code hash.
-
+- `contracts/vinuchain/NodeDriverAuth`: the ABI and source described an undeployed
+  time-locked version (17 of 34 functions absent on chain). They are replaced with the
+  deployed version, whose compiled runtime bytecode equals the code at `0xD100ae…0000`
+  apart from the metadata hash.
+- `scripts/deploy-vns-oracle-stack.js` writes `generation` on every Legacy and Previous
+  row, dated from the archived contract's deployment block.
 - Package renamed from `vinuchain-lists` to `@vinu/registry`; the published files no
   longer include `scripts/` or the VNS hardhat project (`contracts/vns/source`,
   `contracts/vns/abis`).

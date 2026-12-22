@@ -18,7 +18,7 @@
       "address": "0xD100ae0000000000000000000000000000000000",
       "type": "system",
       "chainId": 207,
-      "description": "Owner-controlled governance contract for network administration — queues and executes time-locked migrations, network rule updates, epoch advances, and nonce increments",
+      "description": "Owner-controlled network administration via NodeDriver — migrate or upgrade code, copy contract code, update network rules and version, advance epochs, increment nonces",
       "codeHash": "0x697a57bb41f56573acb3a2fa00676e9dc7a8b5a5c17a2ddbe56a8a2bada481c5"
     },
     {

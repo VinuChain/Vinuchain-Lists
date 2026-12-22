@@ -126,7 +126,7 @@ npm run build              # Generate the @vinu/registry package into lib/
 npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs)
 npm run validate:package:live  # ...and compare it with VinuChain mainnet (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
-npm test                   # Run all 354 tests (320 mocha + 34 hardhat)
+npm test                   # Run all tests (mocha + hardhat)
 npm run test:unit          # Run unit tests only
 npm run test:security      # Run security tests only
 npm run test:integration   # Run integration tests only
@@ -176,10 +176,10 @@ vinuchain-lists/
 │       ├── solidity-validator.js# Solidity security patterns
 │       └── logo-validator.js   # Logo file validation
 │
-└── tests/                      # Comprehensive test suite (320 mocha + 34 hardhat)
-    ├── unit/                   # Unit tests (248 tests)
-    ├── integration/            # Integration tests (8 tests)
-    └── security/               # Security tests (64 tests)
+└── tests/                      # Test suite (mocha + hardhat)
+    ├── unit/                   # Unit tests
+    ├── integration/            # Integration tests
+    └── security/               # Security tests
 ```
 ---
 
@@ -422,11 +422,11 @@ published with:
   `name`, `decimals`, `logoURI`) suitable for direct consumption by wallets and
   DEX frontends;
 - `vinuchain-lists-registry-<tag>.tar.gz` — the full `tokens/`, `contracts/`,
-  and `schemas/` tree;
+  `schemas/` and `registry/` tree;
 - `SHA256SUMS` — checksums for both artifacts.
 
 Releases are cut **automatically**: any push to `main` that changes `tokens/`,
-`contracts/`, or `schemas/` publishes a new patch version, gated on `npm run
+`contracts/`, `schemas/` or `registry/` publishes a new patch version, gated on `npm run
 validate` and the on-chain cross-check. A release therefore never lags `main` by
 more than one CI run — which matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
@@ -631,7 +631,7 @@ if it points elsewhere). Consumers that read `main` pick it up automatically.
 ### Review Process
 
 1. **Automated Validation** - GitHub Actions runs validation script
-2. **Security Checks** - 72 security tests verify submission safety
+2. **Security Checks** - the security test suite verifies submission safety
 3. **Manual Review** - Maintainers verify legitimacy
 4. **Approval** - Merged if all checks pass
 
