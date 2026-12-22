@@ -319,6 +319,8 @@ const parseLengthTest = (token) => {
 // rules values out). A path carries the selector values its tests allow.
 const SELECTOR_MAX = 0xffffffff;
 const rangeTest = (lo, hi) => `R:${lo}-${hi}`;
+// A test no selector passes (sel < 0, or sel > 0xffffffff). Negating it gives the full range.
+const NO_SELECTOR = rangeTest(SELECTOR_MAX + 1, SELECTOR_MAX);
 const parseRangeTest = (token) => token.slice(2).split('-').map(Number);
 const negateRangeTest = (token) => {
   const [lo, hi] = parseRangeTest(token);
@@ -426,13 +428,13 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         else if (isSelector(a) && isSelectorConst(b)) {
           // LT(sel, c): sel < c; GT(sel, c): sel > c.
           const c = parseInt(constValue(b) || '0', 16);
-          if (lt) stack.push(c === 0 ? '?' : rangeTest(0, c - 1));
-          else stack.push(c === SELECTOR_MAX ? '?' : rangeTest(c + 1, SELECTOR_MAX));
+          if (lt) stack.push(c === 0 ? NO_SELECTOR : rangeTest(0, c - 1));
+          else stack.push(c === SELECTOR_MAX ? NO_SELECTOR : rangeTest(c + 1, SELECTOR_MAX));
         } else if (isSelectorConst(a) && isSelector(b)) {
           // LT(c, sel): sel > c; GT(c, sel): sel < c.
           const c = parseInt(constValue(a) || '0', 16);
-          if (lt) stack.push(c === SELECTOR_MAX ? '?' : rangeTest(c + 1, SELECTOR_MAX));
-          else stack.push(c === 0 ? '?' : rangeTest(0, c - 1));
+          if (lt) stack.push(c === SELECTOR_MAX ? NO_SELECTOR : rangeTest(c + 1, SELECTOR_MAX));
+          else stack.push(c === 0 ? NO_SELECTOR : rangeTest(0, c - 1));
         } else stack.push('?');
       } else if (op === 0x35) { // CALLDATALOAD
         const offset = pop();

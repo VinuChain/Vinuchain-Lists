@@ -404,6 +404,11 @@ describe('@vinu/registry package', function () {
       // for a later direct-selector JUMPI; GT(0, sel), which is never true, does not (Codex WH-AI R11 F2).
       expect([...pv.dispatchedSelectors('0x60043610601e575f3560e01c80600111601e57601e5760015f5260205ff35b00')]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x60043610601e575f3560e01c80600011601e57601e5760015f5260205ff35b00')]).to.deep.equal(['00000000']);
+      // A range test no selector passes (sel < 0, sel > 0xffffffff) never takes its jump, so a case
+      // behind that jump is unreachable; negated with ISZERO it always jumps (Terra R12).
+      expect([...pv.dispatchedSelectors('0x5f3560e01c805f9010600d57005b63cc7a262e14601857005b00')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x5f3560e01c8063ffffffff9011601157005b63cc7a262e14601c57005b00')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x5f3560e01c805f901015600e57005b63cc7a262e14601957005b00')]).to.deep.equal(['cc7a262e']);
       // solc 0.4.17, optimizer 200: contract C { uint v; function f() public { v = 1; } }. No
       // guard; the selector (DIV by a pushed 2 ** 224, masked) is extracted first thing (Opus R9-1).
       const solc0417 = asm('606060405263ffffffff7c0100000000000000000000000000000000000000000000000000000000600035041663', sel('f'), '81', '14', { to: 'f' }, '57', REVERT, { label: 'f' }, '00');
