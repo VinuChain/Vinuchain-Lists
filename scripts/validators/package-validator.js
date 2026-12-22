@@ -216,9 +216,9 @@ function checkVinuswap(model) {
  * a misaligned offset) and keeps a 1- to 4-byte PUSH immediate only when it is one
  * dispatcher case: the selector compared with the calldata selector already on the
  * stack, and the result feeding a conditional jump to a constant destination:
- *   `DUPn|SHR|JUMPDEST|JUMPI PUSHn sel EQ|SUB PUSHm dest JUMPI` (legacy codegen's `DUP1 ... EQ`;
+ *   `DUPn|SHR|JUMPDEST|JUMPI|POP PUSHn sel EQ|SUB PUSHm dest JUMPI` (legacy codegen's `DUP1 ... EQ`;
  *     via-IR's `DUP2 ... EQ`, a last case straight after `SHR` or after the previous
- *     case's `JUMPI`, or a `SUB` that jumps away
+ *     case's `JUMPI` or `JUMPI POP`, or a `SUB` that jumps away
  *     when the selector differs), or
  *   `PUSHn sel DUP2 EQ PUSHm dest JUMPI`.
  * solc pushes each selector with the shortest
@@ -229,11 +229,12 @@ function checkVinuswap(model) {
  *
  * The walk stops where the outer contract's code ends: at the first instruction-
  * aligned INVALID (0xfe) that is followed by the trailing metadata (0xa264 /
- * 0xa265) or by another contract's prologue (`PUSH1|PUSH2 <ptr> PUSH1 0x40 MSTORE`).
+ * 0xa265) or by another contract's prologue (`PUSH1|PUSH2 <ptr> [DUP1...] PUSH1 0x40 MSTORE`;
+ * optimized via-IR code has a DUP1 there).
  * solc appends the creation code of contracts it deploys (a factory's pools) after
  * that INVALID, and their dispatchers must not count for the outer contract.
  */
-const CODE_END_AFTER_INVALID = /^(a26[45]|60[0-9a-f]{2}604052|61[0-9a-f]{4}604052)/;
+const CODE_END_AFTER_INVALID = /^(a26[45]|60[0-9a-f]{2}(?:80)*604052|61[0-9a-f]{4}(?:80)*604052)/;
 
 function dispatchedSelectors(code) {
   const hex = String(code || '').toLowerCase().replace(/^0x/, '');
@@ -253,6 +254,7 @@ function dispatchedSelectors(code) {
   const SUB = 0x03;
   const EQ = 0x14;
   const SHR = 0x1c;
+  const POP = 0x50;
   const JUMPI = 0x57;
   const JUMPDEST = 0x5b;
   const DUP2 = 0x81;
@@ -260,7 +262,8 @@ function dispatchedSelectors(code) {
   // `PUSHm dest JUMPI` at k: a conditional jump to a constant destination.
   const jumpsOn = k => at(k) >= 0x60 && at(k) <= 0x62 && at(k + 1) === JUMPI;
   // What leaves the calldata selector on top of the stack just before a case's PUSH.
-  const selectorOnTop = op => (op >= 0x80 && op <= 0x8f) || op === SHR || op === JUMPDEST || op === JUMPI;
+  const selectorOnTop = op =>
+    (op >= 0x80 && op <= 0x8f) || op === SHR || op === JUMPDEST || op === JUMPI || op === POP;
   const selectors = new Set();
   for (let k = 0; k < ops.length; k++) {
     const [op, immediate] = ops[k];

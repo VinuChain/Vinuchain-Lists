@@ -322,6 +322,19 @@ describe('@vinu/registry package', function () {
       expect(cov.missing).to.deep.equal(['childOnly']);
     });
 
+    it("stops at an optimized via-IR child's prologue (PUSH1 0x80 DUP1 PUSH1 0x40 MSTORE) (Opus R6-1)", () => {
+      const code = '0x6080' + '80' + '604052' + dispatch(['parent']) + 'fe' + '6080' + '80' + '604052' + dispatch(['childOnly']);
+      const cov = pv.selectorCoverage([fn('parent'), fn('childOnly')], code);
+      expect(cov.present).to.deep.equal(['parent']);
+      expect(cov.missing).to.deep.equal(['childOnly']);
+    });
+
+    it("counts a via-IR case that follows the previous case's JUMPI POP", () => {
+      // DUP2 PUSH4 parent EQ PUSH1 JUMPI POP PUSH4 second EQ PUSH1 JUMPI
+      const code = '0x81' + `63${sel('parent')}14` + '60b2' + '57' + '50' + `63${sel('second')}14` + '602f' + '57';
+      expect(pv.selectorCoverage([fn('parent'), fn('second')], code).present).to.deep.equal(['parent', 'second']);
+    });
+
     it('stops at the trailing metadata, and keeps scanning past an in-code INVALID', () => {
       // An assert-style INVALID followed by ordinary code does not end the scan.
       const code = '0x6080604052' + dispatch(['a']) + 'fe5b' + dispatch(['b']) + 'fe' + 'a264' + dispatch(['c']);
