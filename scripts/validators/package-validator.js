@@ -473,8 +473,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       }
       stack = [...stack];
       // Comparisons of constants are folded, so a condition built from them (PUSH1 1 ISZERO)
-      // decides its JUMPI instead of reading as unknown.
-      const folded = foldConstants(op, stack);
+      // decides its JUMPI instead of reading as unknown. SUB is folded only in dispatcher
+      // code (the selector on the stack): elsewhere a countdown loop would make every value
+      // of its counter a new state. The other folds give 0 or 1, or only shrink a value.
+      const folded = op === 0x03 && !hasSelector ? null : foldConstants(op, stack);
       if (folded !== null) {
         stack.length -= op === 0x15 ? 1 : 2;
         stack.push(folded);
