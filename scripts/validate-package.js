@@ -29,7 +29,10 @@ async function main() {
 
   if (!live) return;
   console.log('\nLive checks against VinuChain mainnet (207):');
-  const liveErrors = await checkRegistryLive(loadRegistry(ROOT), { log: line => console.log(line) });
+  const liveErrors = await checkRegistryLive(loadRegistry(ROOT), {
+    log: line => console.log(line),
+    warn: line => console.warn(`WARN ${line}`),
+  });
   if (liveErrors.length) {
     liveErrors.forEach(e => console.error(`FAIL ${e}`));
     console.error(`\n${liveErrors.length} live package check(s) failed.`);

@@ -163,6 +163,30 @@ describe('@vinu/registry package', function () {
     });
   });
 
+  describe('ABI selector coverage', () => {
+    const abi = [
+      { type: 'function', name: 'stakedToken', inputs: [], outputs: [{ type: 'address' }], stateMutability: 'view' },
+      { type: 'function', name: 'rewardToken', inputs: [], outputs: [{ type: 'address' }], stateMutability: 'view' },
+      // selector 0x00115269: solc pushes it with PUSH3, so the leading zero byte is absent
+      { type: 'function', name: 'forceTokenSnapshotCheck', inputs: [{ type: 'address' }], outputs: [], stateMutability: 'nonpayable' },
+      { type: 'event', name: 'Deposit', inputs: [{ type: 'address', indexed: true }], anonymous: false },
+    ];
+
+    it('finds PUSH4 and zero-led PUSH3 selectors and ignores events', () => {
+      // 0x63 = PUSH4, 0x62 = PUSH3; cc7a262e = stakedToken(), 115269 = forceTokenSnapshotCheck(address)
+      const code = '0x6080' + '63cc7a262e' + '14' + '62115269' + '14';
+      expect(pv.selectorCoverage(abi, code)).to.deep.equal({
+        present: ['stakedToken', 'forceTokenSnapshotCheck'],
+        missing: ['rewardToken'],
+        total: 3,
+      });
+    });
+
+    it('reports every function missing for empty code', () => {
+      expect(pv.selectorCoverage(abi, '0x').present).to.deep.equal([]);
+    });
+  });
+
   describe('lowerCamel export names', () => {
     it('handles leading acronyms', () => {
       expect(lowerCamel('VinuSwapFactory')).to.equal('vinuSwapFactory');
@@ -237,7 +261,13 @@ describe('@vinu/registry package', function () {
       expect(lib.getContract('vinuswap', 'SwapRouter', { generation: 'legacy-2024-06' }).address).to.equal(
         '0xdd9fE9159221f02FE24d0D325D865220714E19f9'
       );
-      expect(lib.getContracts('vinufinance', { chainId: 207 }).filter(c => c.name === 'BasePool')).to.have.length(4);
+      expect(lib.getContracts('vinufinance', { chainId: 207 }).filter(c => c.name === 'BasePool')).to.have.length(10);
+      expect(lib.getContracts('vinuearn', { chainId: 207 }).map(c => c.address)).to.deep.equal([
+        '0x00257663EB5ed175603a20694bA6086f01e4D103',
+        '0xf4a51C250E49fA480EB9Cf216E8A58d4326e91bc',
+        '0x26397f13411555a90c1B7bB9a9DeF814BfE2Ba3B',
+        '0xF26c65dC348336c49517C54A16c9d112A4307315'
+      ]);
       expect(lib.isBlacklistedPool('0x2a37ad012f5b6638f58445ca596d778ce4d1bc6f')).to.equal(true);
       expect(lib.isBlacklistedPool('0x2a37ad012f5b6638f58445ca596d778ce4d1bc6f', 206)).to.equal(false);
     });

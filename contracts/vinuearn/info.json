@@ -1,0 +1,47 @@
+{
+  "name": "VinuEarn",
+  "website": "https://vinuswap.org/earn",
+  "description": "VinuEarn single-token staking pools on VinuChain — stake one token, earn another at a fixed reward rate until the pool ends",
+  "contact": "hello@vinuchain.com",
+  "security": "hello@vinuchain.com",
+  "contracts": [
+    {
+      "name": "VinuEarnInitializable",
+      "address": "0x00257663EB5ed175603a20694bA6086f01e4D103",
+      "type": "staking",
+      "chainId": 207,
+      "description": "VinuEarn staking pool — stake WVC, earn VINU. Rewards ended 2024-11-17 (bonusEndTime); withdrawals stay open.",
+      "codeHash": "0x838f8f4d0795b201d0a8c8b3fc28c86dce0f456343a94c996afeb96fae381265"
+    },
+    {
+      "name": "VinuEarnInitializable",
+      "address": "0xf4a51C250E49fA480EB9Cf216E8A58d4326e91bc",
+      "type": "staking",
+      "chainId": 207,
+      "description": "VinuEarn staking pool — stake VINU, earn WVC. Rewards ended 2024-11-17 (bonusEndTime); withdrawals stay open.",
+      "codeHash": "0x838f8f4d0795b201d0a8c8b3fc28c86dce0f456343a94c996afeb96fae381265"
+    },
+    {
+      "name": "VinuEarnInitializable",
+      "address": "0x26397f13411555a90c1B7bB9a9DeF814BfE2Ba3B",
+      "type": "staking",
+      "chainId": 207,
+      "description": "VinuEarn staking pool — stake VINU, earn WVC. Rewards ended 2024-07-28 (bonusEndTime); withdrawals stay open.",
+      "codeHash": "0x838f8f4d0795b201d0a8c8b3fc28c86dce0f456343a94c996afeb96fae381265"
+    },
+    {
+      "name": "VinuEarnInitializable",
+      "address": "0xF26c65dC348336c49517C54A16c9d112A4307315",
+      "type": "staking",
+      "chainId": 207,
+      "description": "VinuEarn staking pool — stake WVC, earn VINU. Rewards ended 2024-07-28 (bonusEndTime); withdrawals stay open.",
+      "codeHash": "0x838f8f4d0795b201d0a8c8b3fc28c86dce0f456343a94c996afeb96fae381265"
+    }
+  ],
+  "social": {
+    "github": "https://github.com/VinuChain/VinuEarn",
+    "twitter": "https://x.com/vinuchain",
+    "telegram": "https://t.me/vinuchain",
+    "discord": "https://discord.gg/vinu"
+  }
+}

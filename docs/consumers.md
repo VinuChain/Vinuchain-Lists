@@ -64,7 +64,7 @@ files that import from `@/config` do not change in the same PR.
 | `oldContractOverrides` | `vinuswapDeployments['legacy-2024-06']` | Its `controller` (`0x4bC4…4E76`) has no registry entry. `PoolInfo` does not read it anyway. |
 | `poolOverrides[1]` inline `factory`/`router`/`positionManager`/`quoter` | `vinuswapDeployments['legacy-2024-09']` | The pool addresses and `minLiquidity` stay in the frontend: pools are not registry facts yet. |
 | `poolBlacklist` | `poolBlacklist.map(p => p.address.toLowerCase())` or `isBlacklistedPool` | |
-| `earnPoolAddresses` | `getContracts('vinufinance', { chainId: 207 }).filter(c => c.name === 'BasePool').map(c => c.address)` | Same four addresses, same order. |
+| `earnPoolAddresses` | `getContracts('vinuearn', { chainId: 207 }).map(c => c.address)` | Same four VinuEarn staking pools, same order. These were listed as VinuFinance `BasePool` rows before this package; the bytecode carries every `VinuEarnInitializable` selector and no `BasePool` selector, so they now live in `contracts/vinuearn`. |
 | `EXPLORER_BASE`, `explorerTxBase` | `vinuchain.blockExplorers.default.url` (+ `/tx/`) | |
 | `contractAddresses` (re-exported from `src/common/registry.ts`) | `vinuswapAddresses` | Same keys: `controller`, `factory`, `router`, `positionDescriptor`, `positionManager`, `quoter`. |
 
@@ -84,6 +84,7 @@ files that import from `@/config` do not change in the same PR.
 | `src/features/lend/constants.ts` | `WVC`, `MULTICALL3` | `tokensBySymbol[207].WVC.address`, `vinuchain.contracts.multicall3.address`. `DEPLOYMENT_BLOCK` stays. |
 | `src/features/lend/services/backendInfo.ts` | `COINGECKO_IDS_BY_TOKEN` | `getToken(207, address)?.coingeckoId` |
 | `src/components/earnInfo/earnInfo.tsx` | `https://vinuexplorer.org/address/` | `vinuchain.blockExplorers.default.url` |
+| `src/features/lend` pool discovery (`getPools`) | whitelisted pools from Controller `getProposal` | Keep the on-chain discovery. `getContracts('vinufinance').filter(c => c.name === 'BasePool')` lists the 10 pools whitelisted at the time of this release; governance can whitelist more at any time. |
 
 ### ABIs
 
@@ -92,9 +93,10 @@ files that import from `@/config` do not change in the same PR.
 | `src/abi/controller.json` | `controllerAbi` from `@vinu/registry/abis/vinuswap` | Ready. All 4 frontend entries are in the registry ABI. |
 | `src/abi/vinuswap.json` | `vinuSwapPoolAbi` from `@vinu/registry/abis/vinuswap` | Ready. All 8 entries are in the registry ABI. |
 | `src/features/lend/abis.json` `IMultiClaimAbi`, `IEmergencyWithdrawalAbi` | `multiClaimAbi`, `emergencyWithdrawalAbi` from `@vinu/registry/abis/vinufinance` | Ready. Same function and event set. |
-| `src/features/lend/abis.json` `IPoolAbi`, `IControllerAbi` | `basePoolAbi`, `controllerAbi` from `@vinu/registry/abis/vinufinance` | **Blocked.** The frontend `IPoolAbi` has 6 functions the registry `BasePool_abi.json` lacks (`claimedLpShares`, `flushPendingRevenue`, `getCurrentLpShares`, `pendingRevenue`, `pendingRewardDebt`, `retryPendingReward`), and the registry has 4 the frontend lacks (`forceRewardUpdate`, `lastRewardTimestamp`, `pause`, `unpause`). `IControllerAbi` has `requestTokenDistributionExact` and the registry does not, and its `requestTokenDistribution` returns `uint256 amount` where the registry's declares no output. Check both against the deployed VinuFinance contracts, fix whichever side is wrong in a registry PR, and only then swap. |
+| `src/features/lend/abis.json` `IControllerAbi` | `controllerAbi` from `@vinu/registry/abis/vinufinance` | **Remove one entry first.** The frontend adds `requestTokenDistributionExact`, which is not in the deployed Controller `0x17bA…216f` (selector `0xcf532244` absent from its bytecode), and declares `requestTokenDistribution` returning `uint256` where the deployed source returns nothing. The registry ABI matches all 40 deployed selectors. |
+| `src/features/lend/abis.json` `IPoolAbi` | `basePoolAbi` from `@vinu/registry/abis/vinufinance` | **Remove six entries first.** `claimedLpShares`, `flushPendingRevenue`, `getCurrentLpShares`, `pendingRevenue`, `pendingRewardDebt` and `retryPendingReward` come from the unreleased BasePool in VinuFinance-Backend; none is in the 10 deployed pools' bytecode, so a call reverts (`getLoanStates` with `includeClaimedLpShares`). The registry ABI matches all 22 deployed selectors. When the new BasePool ships, add it to the registry and swap then. |
 | `src/abi/erc20.json`, lend `IErc20Abi`, `IMulticall3Abi` | `erc20Abi`, `multicall3Abi` from `viem` | Not registry facts: these are standard interfaces. |
-| `src/abi/earn.json` | — | Stays. VinuEarn's staking pools are not in the registry yet. |
+| `src/abi/earn.json` | `vinuEarnInitializableAbi` from `@vinu/registry/abis/vinuearn` | Ready. All 10 frontend functions are in the registry ABI with the same signatures. `userInfo` returns two named outputs instead of one `tuple(amount, rewardDebt)`; the encoding is identical and `result.amount` still works in ethers. |
 
 Until the frontend migrates, `npm run registry:sync` keeps working: it reads
 `contracts/vinuswap/info.json` by name with a last-wins map and no `generation`

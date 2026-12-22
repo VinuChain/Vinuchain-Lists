@@ -10,7 +10,10 @@
  * VinuChain mainnet (chain 207). Every contract, the chain's multicall3 and the
  * blacklisted tokens and pools must have code, pinned codeHashes must match
  * eth_getCode, every listed RPC must answer eth_chainId 207, and the current
- * Controller's defaultTickSpacing must agree with the current fee tiers.
+ * Controller's defaultTickSpacing must agree with the current fee tiers, and each
+ * contract's ABI must describe its deployed bytecode: fewer than half of the ABI's
+ * function selectors in the code is an error (wrong ABI or wrong address); any
+ * missing selector is a warning.
  * Testnet (206) entries are covered by `npm run validate:onchain` and skipped here.
  */
 
@@ -201,6 +204,25 @@ function checkVinuswap(model) {
   return errors;
 }
 
+/**
+ * Which of an ABI's function selectors appear in deployed bytecode. solc dispatches
+ * with PUSH4 <selector>, or a shorter PUSH when the selector has leading zero bytes,
+ * so the selector is matched with those bytes stripped. A heuristic: a selector can
+ * appear by chance, so this proves absence, not presence.
+ */
+function selectorCoverage(abi, code) {
+  const hex = String(code || '').toLowerCase().replace(/^0x/, '');
+  const present = [];
+  const missing = [];
+  for (const entry of abi) {
+    if (entry.type !== 'function') continue;
+    const fn = Fragment.from(entry);
+    const selector = keccakId(fn.format('sighash')).slice(2, 10);
+    (hex.includes(selector.replace(/^(00)+/, '')) ? present : missing).push(fn.name);
+  }
+  return { present, missing, total: present.length + missing.length };
+}
+
 function checkRegistry(model, root) {
   return [
     ...checkSchemas(root),
@@ -222,6 +244,7 @@ async function checkRegistryLive(model, options = {}) {
   const paceMs = options.paceMs === undefined ? Number(process.env.PACKAGE_LIVE_PACE_MS || 250) : options.paceMs;
   const pace = () => new Promise(resolve => setTimeout(resolve, paceMs));
   const log = options.log || (() => {});
+  const warn = options.warn || (line => log(`WARN ${line}`));
   const errors = [];
   const mainnet = model.chains.find(c => c.id === MAINNET);
   if (!mainnet) return [`registry/chains.json has no chain ${MAINNET}`];
@@ -247,6 +270,24 @@ async function checkRegistryLive(model, options = {}) {
     const result = await onchain.checkContractCode(url, contract, slug, fetchImpl, timeoutMs);
     errors.push(...result.errors);
     if (!result.errors.length) log(`ok   ${slug}/${contract.name} ${contract.address}`);
+    const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
+    if (!abi || result.errors.length) continue;
+    await pace();
+    let target = contract.address;
+    if (contract.implCodeHash) {
+      target = await onchain.readEip1967Impl(url, contract.address, fetchImpl, timeoutMs);
+      await pace();
+    }
+    const code = target ? await onchain.getCode(url, target, fetchImpl, timeoutMs) : '0x';
+    const { present, missing, total } = selectorCoverage(abi, code);
+    const label = `${slug}/${contract.name} ${contract.address}: ${contract.artifact}_abi.json`;
+    if (total && present.length * 2 < total) {
+      errors.push(`${label} matches only ${present.length}/${total} function selectors in the deployed bytecode (wrong ABI or wrong address)`);
+    } else if (missing.length) {
+      warn(`${label} has ${missing.length}/${total} functions not in the deployed bytecode: ${missing.join(', ')}`);
+    } else if (total) {
+      log(`ok   ${slug}/${contract.name} ABI ${present.length}/${total} selectors`);
+    }
   }
 
   const mustHaveCode = [
@@ -288,4 +329,5 @@ module.exports = {
   checkAbis,
   checkVinuswap,
   exportedAddresses,
+  selectorCoverage,
 };

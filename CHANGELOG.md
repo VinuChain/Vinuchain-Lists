@@ -22,11 +22,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address
   pairs, strict ABI parsing) and `npm run validate:package:live` (read-only comparison
   with VinuChain mainnet: `eth_chainId`, `eth_getCode`/codeHash, Controller
-  `defaultTickSpacing`).
+  `defaultTickSpacing`, and every ABI's function selectors against the deployed bytecode).
+- `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`
+  source and ABI from VinuChain/VinuEarn.
 - `docs/consumers.md`: migration map for VinuSwap-Frontend.
 - Manual `publish-npm.yml` workflow (dry run by default).
 
 ### Changed
+
+- `contracts/vinufinance`: the four `BasePool` rows were VinuEarn staking pools (their
+  bytecode has every `VinuEarnInitializable` selector and none of `BasePool`'s). They moved
+  to `contracts/vinuearn`, and the ten pools the VinuFinance Controller has whitelisted
+  (`getProposal` action 2, executed, `poolWhitelisted`) replace them, each with its code hash.
 
 - Package renamed from `vinuchain-lists` to `@vinu/registry`; the published files no
   longer include `scripts/` or the VNS hardhat project (`contracts/vns/source`,
