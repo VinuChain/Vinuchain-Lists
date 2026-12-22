@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address
   pairs, strict ABI parsing) and `npm run validate:package:live` (read-only comparison
   with VinuChain mainnet: `eth_chainId`, `eth_getCode`/codeHash, Controller
-  `defaultTickSpacing`, and every ABI's function selectors against the deployed bytecode).
+  `defaultTickSpacing`, and the function selectors of each mainnet contract row's ABI against
+  its deployed bytecode; testnet rows and ABIs with no mainnet row, such as `VinuSwapPool`,
+  `TieredDiscount` and `WETH9`, are not compared).
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`
   source and ABI from VinuChain/VinuEarn.
 - `docs/consumers.md`: migration map for VinuSwap-Frontend.

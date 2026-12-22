@@ -17,7 +17,7 @@ import {
 import { vinuSwapFactoryAbi } from '@vinu/registry/abis/vinuswap';
 import { basePoolAbi } from '@vinu/registry/abis/vinufinance';
 import { vinuEarnInitializableAbi } from '@vinu/registry/abis/vinuearn';
-import { vinuearnContracts } from '@vinu/registry/contracts';
+import { requireContract, vinuearnContracts } from '@vinu/registry/contracts';
 import { tokens } from '@vinu/registry/tokens';
 
 // Addresses keep their literal type.
@@ -41,6 +41,8 @@ const stake: FunctionName<typeof vinuEarnInitializableAbi> = 'stakedToken';
 // @ts-expect-error VinuEarn pools are not VinuFinance lending pools
 const notEarn: FunctionName<typeof vinuEarnInitializableAbi> = 'getPoolInfo';
 const earnPool: '0x00257663EB5ed175603a20694bA6086f01e4D103' = vinuearnContracts[0].address;
+// requireContract is non-optional: no undefined check needed under strict.
+const controllerAddress: Address = requireContract('vinufinance', 'Controller').address;
 
 // Chain metadata is a literal, viem-shaped object.
 const chainId: 207 = vinuchain.id;
@@ -59,6 +61,6 @@ getTickSpacing(2500, 'legacy-1999-01');
 const tokenCount: number = tokens.length;
 
 export {
-  factory, asAddress, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, chainId, rpc, multicall,
+  factory, asAddress, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, chainId, rpc, multicall,
   wvcDecimals, status, firstFee, spacing, tokenCount,
 };

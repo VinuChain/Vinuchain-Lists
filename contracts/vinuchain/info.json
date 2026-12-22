@@ -34,6 +34,7 @@
       "address": "0x824B93dE7221cf8a35FBd29d5202f6eFa3A29C5D",
       "type": "staking",
       "chainId": 206,
+      "generation": "legacy-2024-04",
       "description": "Legacy testnet Quota/Payback EIP-1967 proxy kept for historical transactions. PaybackV2 switched active quota accounting to the non-proxy QuotaContractV2 entry on 2026-05-16.",
       "codeHash": "0x1e71c4a5b01c61a4b1a4afa98257a085e472bfc63a362efa77be9a23e714cdc9",
       "implCodeHash": "0x73711ebcc33887dd6ce29edfb3e1eaa97e72e5abde5510685246083e337d3b8d"
@@ -43,6 +44,7 @@
       "address": "0x0c8735bD6b3E90eaD4cdAB917474Cc6e8E58ce82",
       "type": "staking",
       "chainId": 206,
+      "generation": "legacy-2024-04",
       "description": "Historical verified pre-PaybackV2 Quota/Payback implementation behind the legacy testnet proxy. Active testnet payback now uses QuotaContractV2.",
       "codeHash": "0x73711ebcc33887dd6ce29edfb3e1eaa97e72e5abde5510685246083e337d3b8d"
     },

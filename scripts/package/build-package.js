@@ -236,6 +236,16 @@ export function getContract(
 ): RegistryContract | undefined {
   return getContracts(project, { chainId, generation }).find((c) => c.name === name);
 }
+
+/** Like \`getContract\`, but throws when the registry has no such row, so callers get a non-optional contract. */
+export function requireContract(project: ProjectSlug, name: string, filter: ContractFilter = {}): RegistryContract {
+  const contract = getContract(project, name, filter);
+  if (!contract) {
+    const { chainId = 207, generation = 'current' } = filter;
+    throw new Error(\`@vinu/registry: no \${project} contract \${name} on chain \${chainId} (\${generation})\`);
+  }
+  return contract;
+}
 `;
 }
 

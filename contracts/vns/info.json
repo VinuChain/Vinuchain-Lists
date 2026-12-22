@@ -100,11 +100,11 @@
     {
       "name": "VNSRegistrarController",
       "artifact": "ETHRegistrarController",
-      "address": "0x313b4C7CDe49a74983205c938f904b4a488bDb14",
+      "address": "0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695",
       "type": "controller",
       "chainId": 206,
-      "description": "Active patched ENS registrar controller that registers .vinu names, reads the real VinuUsdOracle-backed price oracle, and writes VNS reverse records.",
-      "codeHash": "0xabbcf8fdcfbd7bd195f909a627c0d6a7b2d98cc0a6b8855b4b9f276bd75e031f"
+      "description": "Active pause-enabled ENS registrar controller (F3 swap, 2026-05-21) that registers .vinu names, reads the VinuUsdOracle-backed price oracle, and writes VNS reverse records.",
+      "codeHash": "0xa4f6646b8042ad3009e765efa340211318fab7a52a532de6b28d6c9acd5c74cf"
     },
     {
       "name": "VNSBulkRenewal",
@@ -217,6 +217,16 @@
       "chainId": 206,
       "description": "Previous active VNS bulk renewal helper retained after the mutable USD-curve stack redeploy.",
       "codeHash": "0xc0c39a55b32a477578c648eb4324ea3a0c008cf938cf97e5cfe804d5637908b5"
+    },
+    {
+      "name": "RetiredVNSRegistrarController",
+      "artifact": "ETHRegistrarController",
+      "address": "0x313b4C7CDe49a74983205c938f904b4a488bDb14",
+      "type": "controller",
+      "chainId": 206,
+      "generation": "legacy-2026-05",
+      "description": "Pre-F3 VNS registrar controller without pause(), retired 2026-05-21 and de-authorised on the base registrar; kept for provenance.",
+      "codeHash": "0xabbcf8fdcfbd7bd195f909a627c0d6a7b2d98cc0a6b8855b4b9f276bd75e031f"
     }
   ],
   "social": {

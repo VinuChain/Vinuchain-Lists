@@ -11,9 +11,11 @@
  * blacklisted tokens and pools must have code, pinned codeHashes must match
  * eth_getCode, every listed RPC must answer eth_chainId 207, and the current
  * Controller's defaultTickSpacing must agree with the current fee tiers, and each
- * contract's ABI must describe its deployed bytecode: fewer than half of the ABI's
- * function selectors in the code is an error (wrong ABI or wrong address); any
- * missing selector is a warning.
+ * mainnet contract row's ABI must describe its deployed bytecode: fewer than half
+ * of the ABI's function selectors in the code's dispatcher is an error (wrong ABI
+ * or wrong address); any missing selector is a warning. This is heuristic
+ * evidence (see selectorCoverage), and only ABIs attached to a mainnet row are
+ * compared.
  * Testnet (206) entries are covered by `npm run validate:onchain` and skipped here.
  */
 
@@ -205,35 +207,50 @@ function checkVinuswap(model) {
 }
 
 /**
- * Every 1- to 4-byte PUSH immediate in deployed bytecode, left-padded to 4 bytes.
- * Walks the opcodes, so push data is never read as an opcode and a selector is only
- * found where the code actually pushes it. solc's dispatcher pushes each selector
- * with the shortest PUSH that fits (PUSH3 for 0x00115269), hence the padding. The
- * trailing metadata may decode as junk pushes; that adds noise to the set but cannot
- * hide a selector the dispatcher pushes.
+ * The selectors solc's function dispatcher compares the calldata selector with.
+ * Walks the opcodes (so push data is never read as an opcode and nothing is
+ * matched at a misaligned offset) and keeps a 1- to 4-byte PUSH immediate only
+ * when it feeds a comparison: `PUSHn sel EQ` or `PUSHn sel DUP2 EQ`. solc pushes
+ * each selector with the shortest PUSH that fits (PUSH3 for 0x00115269), so the
+ * immediate is left-padded to 4 bytes. Selectors the contract only *calls* (pushed
+ * to build calldata for another contract) are not dispatcher comparisons and are
+ * not counted.
  */
-function pushedWords(code) {
+function dispatchedSelectors(code) {
   const hex = String(code || '').toLowerCase().replace(/^0x/, '');
-  const words = new Set();
+  const ops = [];
   for (let i = 0; i + 2 <= hex.length; ) {
     const op = parseInt(hex.slice(i, i + 2), 16);
     i += 2;
+    let immediate = null;
     if (op >= 0x60 && op <= 0x7f) {
       const n = op - 0x5f;
-      if (n <= 4 && i + n * 2 <= hex.length) words.add(hex.slice(i, i + n * 2).padStart(8, '0'));
+      if (i + n * 2 <= hex.length) immediate = hex.slice(i, i + n * 2);
       i += n * 2;
     }
+    ops.push([op, immediate]);
   }
-  return words;
+  const EQ = 0x14;
+  const DUP2 = 0x81;
+  const selectors = new Set();
+  for (let k = 0; k < ops.length; k++) {
+    const [op, immediate] = ops[k];
+    if (op < 0x60 || op > 0x63 || immediate === null) continue; // PUSH1..PUSH4 only
+    const next = ops[k + 1] && ops[k + 1][0];
+    const after = ops[k + 2] && ops[k + 2][0];
+    if (next === EQ || (next === DUP2 && after === EQ)) selectors.add(immediate.padStart(8, '0'));
+  }
+  return selectors;
 }
 
 /**
- * Which of an ABI's function selectors the deployed bytecode pushes. A selector can
- * still be pushed by chance, so a missing one is proof of absence; a present one is
- * strong evidence, not proof.
+ * Which of an ABI's function selectors the deployed dispatcher handles. Heuristic
+ * evidence, not proof: a missing selector shows the deployed code has no such
+ * function; a present one means the code compares that selector, which in solc
+ * output is the function dispatcher.
  */
 function selectorCoverage(abi, code) {
-  const words = pushedWords(code);
+  const words = dispatchedSelectors(code);
   const present = [];
   const missing = [];
   for (const entry of abi) {
@@ -362,5 +379,5 @@ module.exports = {
   exportedAddresses,
   selectorCoverage,
   classifyCoverage,
-  pushedWords,
+  dispatchedSelectors,
 };

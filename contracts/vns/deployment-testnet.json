@@ -111,9 +111,10 @@
       "blockNumber": 1461416
     },
     "VNSRegistrarController": {
-      "address": "0x313b4C7CDe49a74983205c938f904b4a488bDb14",
-      "transactionHash": "0x9e2acfc4cd6facc86b661b406c739dfd19fa55c94a5b7cc4ebc5621f34758b35",
-      "blockNumber": 1462426
+      "address": "0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695",
+      "transactionHash": "0x4431bea3ae0d1245f311ec03de32674eb01a9d814277a1bb37515172d8db546e",
+      "blockNumber": 1465346,
+      "note": "Alias of ETHRegistrarController: the pause-enabled controller since the F3 swap (2026-05-21). The pre-F3 controller is PreviousETHRegistrarController_2026_05_18."
     },
     "VNSRegistry": {
       "address": "0x75a267fe2910BF96bA42924a67411E1091Be97C3",

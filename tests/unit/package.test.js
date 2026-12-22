@@ -187,11 +187,20 @@ describe('@vinu/registry package', function () {
     });
 
     it('reads push data as data, not as opcodes or misaligned hex', () => {
-      // PUSH5 0x63cc7a262e...: the selector bytes sit inside a longer push, so they are not a PUSH4.
-      expect(pv.pushedWords('0x6463cc7a262e00').has('cc7a262e')).to.equal(false);
-      // A selector straddling two instructions (odd nibble offset) is not pushed.
-      expect(pv.selectorCoverage(abi, '0x' + '0' + '63cc7a262e' + '0').present).to.deep.equal([]);
-      expect(pv.pushedWords('0x6001').has('00000001')).to.equal(true);
+      // PUSH5 0xacc7a262ef then EQ: stakedToken's bytes sit inside a wider, misaligned push.
+      expect(pv.selectorCoverage(abi, '0x64acc7a262ef14').present).to.deep.equal([]);
+      // PUSH4 0xff115269 is not forceTokenSnapshotCheck (0x00115269): widths must agree.
+      expect(pv.selectorCoverage(abi, '0x63ff11526914').present).to.deep.equal([]);
+      // A selector straddling two instructions (odd nibble offset) is not dispatched.
+      expect(pv.selectorCoverage(abi, '0x' + '0' + '63cc7a262e' + '14').present).to.deep.equal([]);
+    });
+
+    it('counts dispatcher comparisons only, not selectors the contract calls', () => {
+      // DUP1 PUSH4 sel EQ (solc dispatcher) and PUSH4 sel DUP2 EQ both count.
+      expect([...pv.dispatchedSelectors('0x8063cc7a262e14')]).to.deep.equal(['cc7a262e']);
+      expect([...pv.dispatchedSelectors('0x63cc7a262e8114')]).to.deep.equal(['cc7a262e']);
+      // PUSH4 sel PUSH1 0xe0 SHL builds calldata for an external call: not a function here.
+      expect(pv.selectorCoverage(abi, '0x63cc7a262e60e01b').present).to.deep.equal([]);
     });
 
     it('classifies coverage: under half is an error, exactly half a warning', () => {
@@ -350,6 +359,21 @@ describe('@vinu/registry package', function () {
       ]);
       expect(lib.isBlacklistedPool('0x2a37ad012f5b6638f58445ca596d778ce4d1bc6f')).to.equal(true);
       expect(lib.isBlacklistedPool('0x2a37ad012f5b6638f58445ca596d778ce4d1bc6f', 206)).to.equal(false);
+    });
+
+    it('keeps superseded deployments out of the current generation', () => {
+      // Testnet quota: only PaybackV2 is current; the 2024-04 proxy and implementation are legacy.
+      expect(lib.getContracts('vinuchain', { chainId: 206, generation: 'current' }).map(c => c.name)).to.deep.equal([
+        'QuotaContractV2',
+      ]);
+      // VNS: the pause-enabled controller is current; the pre-F3 one is legacy.
+      expect(lib.getContract('vns', 'VNSRegistrarController', { chainId: 206 }).address).to.equal(
+        '0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695'
+      );
+      expect(lib.getContract('vns', 'RetiredVNSRegistrarController', { chainId: 206 })).to.equal(undefined);
+      expect(
+        lib.getContract('vns', 'RetiredVNSRegistrarController', { chainId: 206, generation: 'legacy-2026-05' }).address
+      ).to.equal('0x313b4C7CDe49a74983205c938f904b4a488bDb14');
     });
 
     it('type-checks a consumer: const ABIs and literal addresses', () => {
