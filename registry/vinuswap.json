@@ -17,8 +17,8 @@
     },
     {
       "fee": 2500,
-      "tickSpacing": { "legacy-2024-09": 200, "legacy-2024-06": 200 },
-      "note": "Legacy factories only: the current Controller's defaultTickSpacing(factory, 2500) is 0, so createStandardPool reverts. Spacing observed from the legacy pools' tickSpacing()."
+      "tickSpacing": {},
+      "note": "Existing legacy pools only. The current Controller's defaultTickSpacing(factory, 2500) is 0, so createStandardPool reverts; the legacy factories set tick spacing per pool (200 and 60 both occur), so read tickSpacing() from the pool."
     },
     {
       "fee": 3000,

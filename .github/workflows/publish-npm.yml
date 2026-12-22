@@ -64,14 +64,19 @@ jobs:
             echo "::error::version must be semver without a leading v, got '${VERSION}'"
             exit 1
           fi
-          npm version "${VERSION}" --no-git-tag-version
+          npm version "${VERSION}" --no-git-tag-version --allow-same-version
+          # npm refuses to publish a prerelease without an explicit dist-tag.
+          case "${VERSION}" in
+            *-*) echo "NPM_TAG=next" >> "$GITHUB_ENV" ;;
+            *)   echo "NPM_TAG=latest" >> "$GITHUB_ENV" ;;
+          esac
 
       - name: Pack (dry run)
         if: ${{ inputs.dry_run }}
-        run: npm publish --dry-run
+        run: npm publish --dry-run --tag "${NPM_TAG}"
 
       - name: Publish
         if: ${{ !inputs.dry_run }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish
+        run: npm publish --tag "${NPM_TAG}"

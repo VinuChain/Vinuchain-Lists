@@ -224,10 +224,10 @@ describe('@vinu/registry package', function () {
 
     it('answers fee tiers and tick spacing per generation', () => {
       expect(lib.getFeeTiers().map(t => t.fee)).to.deep.equal([500, 3000, 10000]);
-      expect(lib.getFeeTiers('legacy-2024-06').map(t => t.fee)).to.deep.equal([2500]);
+      expect(lib.getFeeTiers('legacy-2024-06')).to.deep.equal([]);
       expect(lib.getTickSpacing(3000)).to.equal(60);
       expect(lib.getTickSpacing(2500)).to.equal(undefined);
-      expect(lib.getTickSpacing(2500, 'legacy-2024-09')).to.equal(200);
+      expect(lib.getTickSpacing(2500, 'legacy-2024-09')).to.equal(undefined);
       expect(lib.feeTiers.map(t => t.label)).to.deep.equal(['0.05%', '0.25%', '0.30%', '1.00%']);
     });
 

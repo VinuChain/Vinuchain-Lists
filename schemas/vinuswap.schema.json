@@ -34,8 +34,7 @@
           "fee": { "type": "integer", "minimum": 1, "maximum": 999999, "description": "Pool fee in hundredths of a basis point (500 = 0.05%)." },
           "tickSpacing": {
             "type": "object",
-            "description": "Tick spacing per contract generation. A generation that is absent cannot create pools at this fee.",
-            "minProperties": 1,
+            "description": "Tick spacing the generation's Controller assigns to NEW pools at this fee (defaultTickSpacing). A generation that is absent cannot create pools at this fee; {} means the tier only exists on already-deployed pools. Existing pools carry their own tickSpacing().",
             "propertyNames": { "$ref": "#/definitions/generation" },
             "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 16384 }
           },

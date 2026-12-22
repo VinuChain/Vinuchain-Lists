@@ -3,7 +3,7 @@
 /**
  * Builds the @vinu/registry npm package from the registry's JSON sources.
  *
- *   node scripts/package/build-package.js [--out <dir>]
+ *   node scripts/package/build-package.js
  *
  * 1. loads every source into one model (load-registry.js);
  * 2. refuses to continue if the model fails the off-chain package checks;
@@ -101,7 +101,10 @@ export interface FeeTier {
   /** Pool fee in hundredths of a basis point (500 = 0.05%). */
   readonly fee: number;
   readonly label: string;
-  /** Tick spacing per generation; a generation that is absent cannot create pools at this fee. */
+  /**
+   * Default tick spacing for NEW pools per generation (Controller.defaultTickSpacing); a generation
+   * that is absent cannot create pools at this fee. Existing pools: read pool.tickSpacing().
+   */
   readonly tickSpacing: { readonly [G in Generation]?: number };
 }
 
@@ -153,7 +156,7 @@ export function getChain(chainId: number): RegistryChain | undefined {
 function tokensModule(model) {
   const bySymbol = {};
   model.tokens.forEach((t, i) => {
-    (bySymbol[t.chainId] = bySymbol[t.chainId] || []).push(`    ${t.symbol}: tokens[${i}],`);
+    (bySymbol[t.chainId] = bySymbol[t.chainId] || []).push(`    ${JSON.stringify(t.symbol)}: tokens[${i}],`);
   });
   const bySymbolSrc = Object.entries(bySymbol)
     .map(([chainId, rows]) => `  ${chainId}: {\n${rows.join('\n')}\n  },`)
@@ -266,7 +269,10 @@ export function getFeeTiers(generation: Generation = 'current'): readonly FeeTie
   return (feeTiers as readonly FeeTier[]).filter((t) => t.tickSpacing[generation] !== undefined);
 }
 
-/** Tick spacing for a fee tier in a generation, or undefined when that generation does not support the fee. */
+/**
+ * Default tick spacing for a NEW pool at this fee in a generation, or undefined when that generation
+ * cannot create pools at the fee. For an existing pool, read its tickSpacing() on chain instead.
+ */
 export function getTickSpacing(fee: number, generation: Generation = 'current'): number | undefined {
   return (feeTiers as readonly FeeTier[]).find((t) => t.fee === fee)?.tickSpacing[generation];
 }
@@ -350,7 +356,8 @@ function compile(srcDir, outDir) {
   });
 }
 
-function buildPackage({ root = ROOT, srcDir, outDir } = {}) {
+// Always writes build/registry-ts and lib/ under root: both are deleted and recreated.
+function buildPackage({ root = ROOT } = {}) {
   const model = loadRegistry(root);
   const errors = checkRegistry(model, root);
   if (errors.length) {
@@ -358,18 +365,15 @@ function buildPackage({ root = ROOT, srcDir, outDir } = {}) {
     err.errors = errors;
     throw err;
   }
-  const src = srcDir || path.join(root, 'build', 'registry-ts');
-  const out = outDir || path.join(root, 'lib');
+  const src = path.join(root, 'build', 'registry-ts');
+  const out = path.join(root, 'lib');
   writeTree(src, generateSources(model));
   compile(src, out);
   return { model, srcDir: src, outDir: out };
 }
 
 function main() {
-  const args = process.argv.slice(2);
-  const outIndex = args.indexOf('--out');
-  const outDir = outIndex >= 0 ? path.resolve(args[outIndex + 1]) : undefined;
-  const { model, outDir: out } = buildPackage({ outDir });
+  const { model, outDir: out } = buildPackage();
   const contractCount = Object.values(model.projects).reduce((n, p) => n + p.contracts.length, 0);
   const abiCount = Object.values(model.abis).reduce((n, a) => n + Object.keys(a).length, 0);
   console.log(

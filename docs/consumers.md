@@ -39,7 +39,7 @@ Until the first npm release, depend on a pinned commit:
 "@vinu/registry": "github:VinuChain/Vinuchain-Lists#<commit-sha>"
 ```
 
-npm runs `prepack` (which runs `npm run build`) for git dependencies, so `lib/` is
+npm runs `prepare` (which runs `npm run build`) for git dependencies, so `lib/` is
 built on install. After the first publish, use a semver range instead. The package
 is ESM only (`.mjs` with `.d.mts`), `sideEffects: false`, and works with
 `moduleResolution: "bundler"`, `"node16"` or `"nodenext"`. VinuSwap-Frontend uses
@@ -58,9 +58,9 @@ files that import from `@/config` do not change in the same PR.
 |---|---|---|
 | `feeOptions` | `feeTiers.map(t => ({ value: t.fee, label: t.label }))` | Same four tiers and labels. |
 | `WVC_ADDRESS`, `VINU_ADDRESS`, `USDT_ADDRESS` | `tokensBySymbol[207].WVC.address.toLowerCase()` (and `VINU`, `USDT`) | The frontend keeps these lowercased. |
-| `humanReadableCoins` | `tokensBySymbol[207]` | Covers wvc, vinu, usdt, eth, btc. |
+| `humanReadableCoins` | `Object.fromEntries(Object.entries(tokensBySymbol[207]).map(([s, t]) => [s.toLowerCase(), t.address.toLowerCase()]))` | Keeps the lowercase-symbol → lowercase-address shape; covers wvc, vinu, usdt, eth, btc (plus the other registry tokens). |
 | `definedCoins` `address`/`decimals`/`symbol`/`coinGeckoId` | `tokens` (`coingeckoId`) | Keep frontend-only fields local: `icon`, `fallbackPriceUsd`, the native `VC` pseudo-token, and display names that differ from the registry (`'USD Tether'` vs `'USDT@VinuChain'`, `'Ethereum'`, `'Bitcoin'`, `'VINU'`). |
-| `tokenBlacklist`, `tokenBlacklistSet` | `blacklistedTokens`, `isBlacklistedToken(207, address)` | Same three addresses, now with symbol, name and reason. |
+| `tokenBlacklist`, `tokenBlacklistSet` | `blacklistedTokens.map(t => t.address.toLowerCase())` (callers in `coinInfo.ts`, `dynamicPools.ts` and `tokenList.tsx` expect lowercase strings), or `isBlacklistedToken(207, address)` | Same three addresses, now with symbol, name and reason. |
 | `oldContractOverrides` | `vinuswapDeployments['legacy-2024-06']` | Its `controller` (`0x4bC4…2E76`) has no registry entry. `PoolInfo` does not read it anyway. |
 | `poolOverrides[1]` inline `factory`/`router`/`positionManager`/`quoter` | `vinuswapDeployments['legacy-2024-09']` | The pool addresses and `minLiquidity` stay in the frontend: pools are not registry facts yet. |
 | `poolBlacklist` | `poolBlacklist.map(p => p.address.toLowerCase())` or `isBlacklistedPool` | |
@@ -73,10 +73,12 @@ files that import from `@/config` do not change in the same PR.
 | File | Constant | Replace with |
 |---|---|---|
 | `src/common/registry.ts` | `CONTRACT_NAME_BY_KEY`, `resolveContractAddresses`, `contractAddresses` | `vinuswapContractRoles`, `vinuswapAddresses`. Delete the file. |
-| `src/common/registryContracts.json` | vendored copy of `contracts/vinuswap/info.json` | Delete. |
+| `src/common/registryContracts.json` | vendored copy of `contracts/vinuswap/info.json` | Delete, but only after `scripts/sync-pool-snapshot.mjs` stops reading it (below). |
+| `scripts/sync-pool-snapshot.mjs` (`pools:sync`) | reads `registryContracts.json` and `src/abi/controller.json` from disk (`REGISTRY_PATH`, `ABI_PATH`) | `vinuswapAddresses.controller` and `controllerAbi` from `@vinu/registry/abis/vinuswap`. Migrate it before deleting either file. |
 | `src/common/tokenList.tsx` | `TOKENS_RELEASE_URL`, `TOKENS_RAW_BASE` and the runtime GitHub fetch, TTL and backoff cache behind `/api/tokens` | `tokens` (static import). Logos: `logoURI`, or copy `logoPath` files from the package into `public/` at build time. Trade-off: a newly listed token then reaches the app through a package bump rather than within 5 minutes. |
 | `src/common/createPairFees.ts` | `CREATE_PAIR_FEE_VALUES = [500, 3000, 10000]` | `getFeeTiers().map(t => t.fee)` |
-| `src/common/liquidityAmounts.ts` | `TICK_SPACINGS` from `vinuswap-sdk` | `getTickSpacing(fee, generation)`. The SDK's table has no per-generation spacing: 0.25% is 200 on the legacy factories and not supported on the current one. |
+| `src/common/createPairFees.ts` / `/createpair` | tick spacing for a new pool | `getTickSpacing(fee)`: the current Controller's default for new pools. |
+| `src/common/liquidityAmounts.ts` | `pool.tickSpacing()` reads and the `TICK_SPACINGS` override | Keep both. Existing pools must keep reading `tickSpacing()` on chain: legacy factories set it per pool (the 2024-06 0.25% pools use 200, except `0x3AefC7Ff49ad0CB62A71BFF3DA8444BA1eA7b9EA` at 60), so the registry has no legacy default to offer. |
 | `src/common/wanbridge.ts` | `VINUCHAIN_EVM_CHAIN` `chainId`/`name`/`currency`/`explorerUrl`/`rpcUrl` | `vinuchain.id`, `.name`, `.nativeCurrency.symbol`, `.blockExplorers.default.url`, `.rpcUrls.default.http[0]` |
 | `src/features/lend/constants.ts` | `LEND_CHAIN_INFO[207]` `CONTROLLER`, `MULTICLAIM`, `EMERGENCY_WITHDRAWAL` | `getContract('vinufinance', 'Controller' \| 'MultiClaim' \| 'EmergencyWithdrawal').address` |
 | `src/features/lend/constants.ts` | `WVC`, `MULTICALL3` | `tokensBySymbol[207].WVC.address`, `vinuchain.contracts.multicall3.address`. `DEPLOYMENT_BLOCK` stays. |

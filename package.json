@@ -82,7 +82,7 @@
     "build:marketplace": "node scripts/build-marketplace.js --out dist",
     "validate:marketplace": "node scripts/validate-marketplace.js",
     "build": "node scripts/package/build-package.js",
-    "prepack": "npm run build"
+    "prepare": "npm run build"
   },
   "repository": {
     "type": "git",
