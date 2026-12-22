@@ -504,12 +504,28 @@ describe('@vinu/registry package', function () {
         ['6002600404', true], ['6004600204', false], // DIV
         ['600260011c', true], ['600160011c', false], // SHR(shift, value)
       ]) expect(folds(test), test).to.deep.equal(jumps ? [sel('f')] : []);
-      // SUB is not folded outside dispatcher code, so a countdown loop before the selector
-      // converges instead of making each counter value a state (Opus R15-1): a bytecode loop, and
+      // A loop counter is widened to unknown at its loop head after a few visits, so a countdown
+      // loop converges instead of making each counter value a state (Opus R15-1): a bytecode loop, and
       // solc 0.8.24 via-IR, optimizer off, `f()` beside receive() { for (uint i = 100; i > 0; i--)
       // for (uint j = 100; j > 0; j--) { if (s[i] == j) v += j; } } (with `uint public v`).
       expect([...pv.dispatchedSelectors('0x5f5b6001900334600157505f3560e01c63cc7a262e14601a57005b00', 5000)]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x6080604052600436101561001d575b366101355761001b610299565b005b6100275f35610046565b806326121ff01461004157637c2efcba0361000e57610100565b61006e565b60e01c90565b60405190565b5f80fd5b5f80fd5b5f91031261006457565b610056565b5f0190565b3461009c5761007e36600461005a565b6100866101b5565b61008e61004c565b8061009881610069565b0390f35b610052565b1c90565b90565b6100b89060086100bd93026100a1565b6100a5565b90565b906100cb91546100a8565b90565b6100d85f806100c0565b90565b90565b6100e7906100db565b9052565b91906100fe905f602085019401906100de565b565b346101305761011036600461005a565b61012c61011b6100ce565b61012361004c565b918291826100eb565b0390f35b610052565b5f80fd5b90565b90565b61015361014e61015892610139565b61013c565b6100db565b90565b5f1b90565b9061016c5f199161015b565b9181191691161790565b61018a61018561018f926100db565b61013c565b6100db565b90565b90565b906101aa6101a56101b192610176565b610192565b8254610160565b9055565b6101c86101c2600161013f565b5f610195565b565b90565b6101e16101dc6101e6926101ca565b61013c565b6100db565b90565b634e487b7160e01b5f52601160045260245ffd5b610206906100db565b5f8114610214576001900390565b6101e9565b90565b61023061022b61023592610219565b61013c565b6100db565b90565b9061024290610176565b5f5260205260405f2090565b5f1c90565b61025f6102649161024e565b6100a5565b90565b6102719054610253565b90565b610283610289919392936100db565b926100db565b820180921161029457565b6101e9565b6102a360646101cd565b905b816102b86102b25f61021c565b916100db565b111561034d576102c860646101cd565b5b806102dc6102d65f61021c565b916100db565b111561033c57610317906102fa6102f560018690610238565b610267565b61030c610306836100db565b916100db565b1461031c575b6101fd565b6102c9565b6103376103318261032c5f610267565b610274565b5f610195565b610312565b5090610347906101fd565b906102a5565b905056fe', 20000)].sort()).to.deep.equal([sel('f'), '7c2efcba'].sort());
+      // Codex WH-AI R16 F1: solc 0.8.24 legacy, optimizer off, `f()` beside a fallback that rejects
+      // selectors below 256 and then loops `for { let i := 31 } iszero(shr(i, x)) { i := sub(i, 1) } {}`.
+      expect([...pv.dispatchedSelectors('0x608060405260043610601e575f3560e01c806326121ff014604957601f565b5b5f3560e01c6101008110156031575f80fd5b601f5b81811c6044576001810390506034565b805f55005b604f6051565b005b56fe', 5000)]).to.deep.equal(['26121ff0']);
+      // Codex WH-AI R16 F2: unoptimized Yul that computes the shift with SUB before extracting,
+      // `shr(sub(256, 32), calldataload(0))`, then `if sub(sel, 0x26121ff0) { revert(0, 0) }`.
+      expect([...pv.dispatchedSelectors('0x600436106025576326121ff05f356020610100031c03602157602a5f5260205ff35b5f80fd5b5f80fd')]).to.deep.equal(['26121ff0']);
+      // Codex WH-AI R16 N1: zero ruled out, then a length test; and the control where zero stays possible.
+      expect([...pv.dispatchedSelectors('0x361561ffff57600436105f3560e01c801561ffff578060ff901161ffff579061002457005b5f5b6001900361002656', 5000)]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x361561ffff57600436105f3560e01c8060ff901161ffff579061001e57005b1561002557005b00')]).to.deep.equal(['00000000']);
+      // The guard's short side is not followed: 6,000 instructions behind it fit a 3,000-step budget.
+      expect([...pv.dispatchedSelectors(asm('6004', '36', '10', { to: 'short' }, '57', '6000', '35', '60e0', '1c', cases(['f']), '00', BODY, { label: 'short' }, '5b'.repeat(6000), '00'), 3000)]).to.deep.equal([sel('f')]);
+      // Widening keeps jump destinations: a subroutine called from 10 sites returns to each, so the
+      // dispatcher after the calls is still reached.
+      const calls = [];
+      for (let i = 0; i < 10; i += 1) calls.push({ to: `r${i}` }, { to: 'sub' }, '56', { label: `r${i}` });
+      expect([...pv.dispatchedSelectors(asm(calls, SELECTOR, cases(['f']), '00', BODY, { label: 'sub' }, '56'))]).to.deep.equal([sel('f')]);
       // Documented limit: CALLVALUE tested twice takes either side each time, so f()'s second case,
       // reachable only if the two tests disagree, counts (Codex WH-AI R14 F3).
       expect([...pv.dispatchedSelectors('0x6004361061003057345f3560e01c8161001e57806326121ff01461ffff575b8161003057806326121ff01461003057005b00')]).to.deep.equal(['26121ff0']);

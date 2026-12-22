@@ -304,6 +304,9 @@ const isDispatchOp = (op) => DISPATCH_OPS.has(op) || (op >= 0x60 && op <= 0x9f);
 const constValue = (token) => (token.startsWith('C:') ? token.slice(2) : null);
 const TWO_POW_224 = 'C:1' + '0'.repeat(56);
 const EVM_STACK_LIMIT = 1024;
+// After this many visits to one JUMPDEST, a stack slot whose constant keeps changing (a
+// loop counter) reads as unknown, so loops converge. Jump destinations are kept.
+const WIDEN_AFTER = 8;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
 const LONG = 1;
@@ -419,10 +422,34 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     const index = indexAt.get(parseInt(v || '0', 16));
     return index !== undefined && ops[index][0] === 0x5b ? index : null;
   };
+  // Per JUMPDEST: how often it was reached and the stack it last had.
+  const loopHeads = new Map();
+  const widen = (k, stack) => {
+    const prior = loopHeads.get(k);
+    if (prior === undefined) {
+      loopHeads.set(k, { visits: 1, stack });
+      return stack;
+    }
+    prior.visits += 1;
+    let next = stack;
+    if (prior.visits > WIDEN_AFTER && prior.stack.length === stack.length) {
+      next = stack.map((t, i) => {
+        const before = prior.stack[i];
+        const changing = t !== before && t.startsWith('C:') && (before === '?' || before.startsWith('C:'));
+        return changing && jumpTarget(t) === null ? '?' : t;
+      });
+    }
+    prior.stack = next;
+    return next;
+  };
   while (work.length) {
     let [k, stack, had, guard, entry, lo, hi, slo, shi, excl] = work.pop();
     for (;;) {
       if (k >= ops.length || stack.length > EVM_STACK_LIMIT) break;
+      // The guard's short side never becomes long again and has no cases, so nothing
+      // reached only from it can count: it is not followed.
+      if (guard === SHORT) break;
+      if (ops[k][0] === 0x5b) stack = widen(k, stack);
       // A state is visited again only when this path rules out fewer selectors than every
       // earlier visit did: it then continues with what all of them rule out (their
       // intersection). Within this abstraction (an unknown condition takes either side,
@@ -473,10 +500,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       }
       stack = [...stack];
       // Comparisons of constants are folded, so a condition built from them (PUSH1 1 ISZERO)
-      // decides its JUMPI instead of reading as unknown. SUB is folded only in dispatcher
-      // code (the selector on the stack): elsewhere a countdown loop would make every value
-      // of its counter a new state. The other folds give 0 or 1, or only shrink a value.
-      const folded = op === 0x03 && !hasSelector ? null : foldConstants(op, stack);
+      // decides its JUMPI instead of reading as unknown. A loop counter they produce is
+      // widened to unknown at its loop head (see widen), so loops still converge.
+      const folded = foldConstants(op, stack);
       if (folded !== null) {
         stack.length -= op === 0x15 ? 1 : 2;
         stack.push(folded);
@@ -586,7 +612,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
             const [tlo, thi] = parseLengthTest(test);
             const nlo = Math.max(lo, tlo);
             const nhi = Math.min(hi, thi);
-            if (nlo > nhi || !selectorsRemain(slo, shi, excl, nhi)) return null;
+            // No selectorsRemain check is needed here: a side that leaves at most 3 bytes is a
+            // new short side, which is not followed, and a long side does not change which
+            // selectors are possible.
+            if (nlo > nhi) return null;
             return [guard === NO_GUARD ? (thi === NO_BOUND ? LONG : SHORT) : guard, nlo, nhi];
           };
           const jump = side(cond);
