@@ -232,46 +232,48 @@ function checkVinuswap(model) {
  * the selector is still on the stack; the first other instruction, or the selector
  * being popped, is the fallback, and the path ends there.
  *
- * Where cases count. solc 0.4.18 and later guard the dispatcher with a
- * `calldatasize >= 4` test (`PUSH1 4 CALLDATASIZE LT` jumping away, or via-IR's
- * `... LT ISZERO` jumping in, in any of their LT/GT forms). Before 0.4.18, solc tests
- * `CALLDATASIZE ISZERO` instead when the contract has more than 5 functions or a
- * fallback, and emits no guard otherwise; that test's short side is empty calldata
- * only, so its long side takes 1 to 3 bytes too. The first such guard on a
- * path decides it for good: cases count only on its long side, and the
- * short side, where solc puts the fallback, stays short even if the fallback tests
- * the length again. Each length test also narrows the calldata lengths a path allows,
- * and a side that contradicts an earlier test (the same guard twice) is dropped as
- * unreachable. On a side that allows at most 3 bytes, CALLDATALOAD pads the missing
- * selector bytes with zeros, so only a constant with those low bytes zero can match.
- * Comparisons of the selector with a constant by LT or GT (solc's binary-search splits)
- * likewise narrow the selector values a path allows, and a case outside them, or a
- * direct zero-selector test after zero was ruled out, does not count. With no guard (solc before 0.4.18, 5 or fewer functions and no
- * fallback), the selector is extracted first thing, so on a path with no guard a case
- * counts only when its selector was extracted before the path took any conditional jump (a JUMPI on
- * a constant is not one: it is a JUMP, or no jump). Anything else (the selector
- * read after a branch with no guard, such as a fallback behind a `callvalue` check)
- * is fallback code and does not count. Limits, both ways: a contract with no
- * functions whose fallback compares `msg.sig` the way a dispatcher does (a payable
- * one reading it first thing, one that tests the length itself first, or one in a
- * contract with `receive()`, whose own empty-calldata check acts as the guard) reads as
- * having those functions; and a contract that dispatches only from its fallback
- * behind a guard's short side, or after a branch (OpenZeppelin's
- * TransparentUpgradeableProxy admin functions), reads as having none, unless its
- * fallback has the dispatcher shape just described. An unknown condition (CALLVALUE,
- * storage, or a widened constant, below) takes either side independently each time it is
- * tested, so a case reachable only under contradictory outcomes of the same value can
- * count. A constant that changes more than WIDEN_AFTER times at one jump destination in
- * one context reads as unknown there: a loop counter, counting every entry to the loop (so
- * an inner loop of 10 run 10 times widens), or a value reaching it by many different
- * paths. A case that depends on it can then count although it is unreachable, and a
- * function reads as missing when the widened value is any constant the dispatcher depends
- * on: the selector's shift, mask or calldata offset, the guard's bound, or the constant it
- * is compared with (a shift counted down by a loop of more than WIDEN_AFTER iterations). A jump whose destination is unknown (computed from unknown values, or
- * widened) ends the path, so cases behind it read as missing. Code that is
- * never jumped to (a factory's embedded child creation code, the metadata) is never
- * reached, and a path that would overflow the EVM's 1024-item stack halts as the EVM
- * would.
+ * Where cases count. solc 0.4.18 and later guard the dispatcher with a `calldatasize >=
+ * 4` test (`PUSH1 4 CALLDATASIZE LT` jumping away, or via-IR's `... LT ISZERO` jumping
+ * in, in any of their LT/GT forms). Before 0.4.18, solc tests `CALLDATASIZE ISZERO`
+ * instead when the contract has more than 5 functions or a fallback, and emits no guard
+ * otherwise; that test's short side is empty calldata only, so its long side takes 1 to
+ * 3 bytes too. The first such guard on a path decides it for good: cases count only on
+ * its long side, and the short side, where solc puts the fallback, stays short even if
+ * the fallback tests the length again. Each length test also narrows the calldata
+ * lengths a path allows, and a side that contradicts an earlier test (the same guard
+ * twice) is dropped as unreachable. On a side that allows at most 3 bytes, CALLDATALOAD
+ * pads the missing selector bytes with zeros, so only a constant with those low bytes
+ * zero can match. Comparisons of the selector with a constant by LT or GT (solc's
+ * binary-search splits) likewise narrow the selector values a path allows, and a case
+ * outside them, or a direct zero-selector test after zero was ruled out, does not count.
+ * With no guard (solc before 0.4.18, 5 or fewer functions and no fallback), the selector
+ * is extracted first thing, so on a path with no guard a case counts only when its
+ * selector was extracted before the path took any conditional jump (a JUMPI on a
+ * constant is not one: it is a JUMP, or no jump). Anything else (the selector read after
+ * a branch with no guard, such as a fallback behind a `callvalue` check) is fallback
+ * code and does not count. Limits, both ways: a contract with no functions whose
+ * fallback compares `msg.sig` the way a dispatcher does (a payable one reading it first
+ * thing, one that tests the length itself first, or one in a contract with `receive()`,
+ * whose own empty-calldata check acts as the guard) reads as having those functions; and
+ * a contract that dispatches only from its fallback behind a guard's short side, or
+ * after a branch (OpenZeppelin's TransparentUpgradeableProxy admin functions), reads as
+ * having none, unless its fallback has the dispatcher shape just described. An unknown
+ * condition (CALLVALUE, storage, or a widened constant, below) takes either side
+ * independently each time it is tested, so a case reachable only under contradictory
+ * outcomes of the same value can count. A constant that changes more than WIDEN_AFTER
+ * times at one jump destination in one context reads as unknown there: a loop counter,
+ * counting every entry to the loop (so an inner loop of 10 run 10 times widens), or a
+ * value reaching it by many different paths. A jump destination reached by more than
+ * WIDEN_STATES new stacks is crowded: from then on any constant that differs there reads
+ * as unknown at once (independent branches would otherwise double the stacks each time).
+ * A case that depends on it can then count although it is unreachable, and a function
+ * reads as missing when the widened value is any constant the dispatcher depends on: the
+ * selector's shift, mask or calldata offset, the guard's bound, or the constant it is
+ * compared with (a shift counted down by a loop of more than WIDEN_AFTER iterations). A
+ * jump whose destination is unknown (computed from unknown values, or widened) ends the
+ * path, so cases behind it read as missing. Code that is never jumped to (a factory's
+ * embedded child creation code, the metadata) is never reached, and a path that would
+ * overflow the EVM's 1024-item stack halts as the EVM would.
  *
  * A missing selector means no dispatcher branch on it was found, which for solc
  * output means the contract has no such function; a dispatcher built some other way
@@ -331,6 +333,9 @@ const EVM_STACK_LIMIT = 1024;
 // shared helper from different sites carry different return addresses and are counted
 // apart, while the iterations of one loop share it.
 const WIDEN_AFTER = 64;
+// A JUMPDEST reached by more new stacks than this is crowded: later arrivals share one
+// context, and a constant that differs there widens at once (see widen).
+const WIDEN_STATES = 256;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
 const LONG = 1;
@@ -463,8 +468,18 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   // (everything else is part of the context), and a pushed jump destination is the same on
   // every visit, so it never widens.
   const loopHeads = new Map();
+  const arrivalsAt = new Map();
   const widen = (k, stack) => {
-    const context = k + '|' + stack.map((t) => (isConst(t) && !(t.startsWith('C:') && jumpTarget(t) !== null) ? '#' : t)).join(',');
+    // A JUMPDEST reached by more than WIDEN_STATES new stacks (independent branches, each
+    // doubling them, or data that happens to equal jump destinations and splits contexts)
+    // is crowded: later arrivals share one context with every constant (and unknown)
+    // blanked, and a slot whose constant differs there widens at once.
+    const arrivals = (arrivalsAt.get(k) || 0) + 1;
+    arrivalsAt.set(k, arrivals);
+    const crowded = arrivals > WIDEN_STATES;
+    const context = crowded
+      ? k + '|*|' + stack.map((t) => (isConst(t) || t === '?' ? '#' : t)).join(',')
+      : k + '|' + stack.map((t) => (isConst(t) && !(t.startsWith('C:') && jumpTarget(t) !== null) ? '#' : t)).join(',');
     const prior = loopHeads.get(context);
     if (prior === undefined) {
       loopHeads.set(context, { stack, changes: stack.map(() => 0), wide: stack.map(() => false) });
@@ -474,7 +489,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       if (!isConst(t)) return t;
       if (!prior.wide[i] && constValue(t) !== constValue(prior.stack[i])) {
         prior.changes[i] += 1;
-        prior.wide[i] = prior.changes[i] > WIDEN_AFTER;
+        prior.wide[i] = crowded || prior.changes[i] > WIDEN_AFTER;
       }
       // Once widened, a slot stays unknown here, whatever constant later visits bring.
       return prior.wide[i] ? '?' : t;
@@ -489,18 +504,18 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       // The guard's short side never becomes long again and has no cases, so nothing
       // reached only from it can count: it is not followed.
       if (guard === SHORT) break;
-      // A state is visited again only when this path rules out fewer selectors than every
-      // earlier visit did: it then continues with what all of them rule out (their
-      // intersection). Within this abstraction (an unknown condition takes either side,
-      // independently of any other test of the same value), a case counts when some
-      // abstract path reaching here could match it, exactly as with one state per exclusion
-      // set. Each revisit shrinks the stored set, so a state runs at most once per selector
-      // ruled out, plus once: no longer exponential in the subsets of failed cases.
+      // A state is visited again when this path rules out fewer selectors than every earlier
+      // visit did, or brings a new pushed slot (below). It then continues with what all of
+      // them rule out (their intersection). Within this abstraction (an unknown condition
+      // takes either side, independently of any other test of the same value), a case counts
+      // when some abstract path reaching here could match it, exactly as with one state per
+      // exclusion set. Each revisit shrinks the stored set or grows the pushed slots, so a
+      // state runs at most once per selector ruled out and once per slot, plus once: no
+      // longer exponential in the subsets of failed cases.
       // Constants are keyed by value, so a pushed and a computed one are the same state. A
       // state also remembers which of its slots some path brought as a pushed jump
       // destination (provenance matters only to widening): a revisit that brings one more runs
-      // again, as it is, so a state runs at most once per slot and once per selector ruled
-      // out, plus once.
+      // again, with every such slot pushed.
       const visit = (map, stackNow) => {
         const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' +
           stackNow.map((t) => (isConst(t) ? 'C:' + constValue(t) : t)).join(',');
@@ -518,7 +533,11 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         excl = common.join(',');
         prior.excl = common;
         for (const i of added) prior.pushed.add(i);
-        return stackNow;
+        // It runs as every path so far brought it: each slot some path brought pushed is
+        // pushed. Two paths can each bring one slot pushed and both lose the other to widening,
+        // while a third path bringing both would survive; it adds no new slot, so without the
+        // union it would end here (Codex WH-AI R21 F1).
+        return stackNow.map((t, i) => (prior.pushed.has(i) ? 'C:' + constValue(t) : t));
       };
       if (ops[k][0] === 0x5b) {
         // An arrival already covered ends here, before it can count as a change for
