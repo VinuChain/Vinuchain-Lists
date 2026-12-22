@@ -521,6 +521,17 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors('0x361561ffff57600436105f3560e01c8060ff901161ffff579061001e57005b1561002557005b00')]).to.deep.equal(['00000000']);
       // The guard's short side is not followed: 6,000 instructions behind it fit a 3,000-step budget.
       expect([...pv.dispatchedSelectors(asm('6004', '36', '10', { to: 'short' }, '57', '6000', '35', '60e0', '1c', cases(['f']), '00', BODY, { label: 'short' }, '5b'.repeat(6000), '00'), 3000)]).to.deep.equal([sel('f')]);
+      // Legacy codegen enters the fallback with the selector still on the stack: solc 0.8.28 legacy,
+      // optimizer off, `f()` beside fallback() { for (uint i = 250; i > 0; i--) for (uint j = 250;
+      // j > 0; j--) {} } (with `uint public v`). Widening lets it converge (Opus R16-1).
+      expect([...pv.dispatchedSelectors('0x60806040526004361061002c575f3560e01c806326121ff0146100725780637c2efcba146100885761002d565b5b5f60fa90505b5f811115610070575f60fa90505b5f81111561005c578080610054906100f6565b915050610041565b508080610068906100f6565b915050610033565b005b34801561007d575f5ffd5b506100866100b2565b005b348015610093575f5ffd5b5061009c6100bb565b6040516100a9919061012c565b60405180910390f35b60015f81905550565b5f5481565b7f4e487b71000000000000000000000000000000000000000000000000000000005f52601160045260245ffd5b5f819050919050565b5f610100826100ed565b91505f8203610112576101116100c0565b5b600182039050919050565b610126816100ed565b82525050565b5f60208201905061013f5f83018461011d565b9291505056fe', 20000)].sort()).to.deep.equal([sel('f'), '7c2efcba'].sort());
+      // On 1 to 3 bytes of calldata only selectors with zero low bytes are possible: with zero ruled
+      // out, a `sel < 256` side has none left and is not followed (Opus R16-2).
+      const padded = asm('36', '15', { to: 'stop' }, '57', '6004', '36', '10', { to: 'few' }, '57', '00', { label: 'few' }, '5f3560e01c',
+        '80', '15', '61ffff', '57', '610100', '81', '10', { to: 'run' }, '57', '00', { label: 'run' }, '5b'.repeat(6000), '00', { label: 'stop' }, '00');
+      expect([...pv.dispatchedSelectors(padded, 3000)]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x3615610026576004361015610026575f3560e01c80156100265760ff811161002657610028565b005b5f5b6001900361002a56', 5000)]).to.deep.equal(['00000000']);
+      expect([...pv.dispatchedSelectors('0x36155f3560e01c8015610013578161001557005b005b5f5b6001900361001756', 5000)]).to.deep.equal(['00000000']);
       // Widening keeps jump destinations: a subroutine called from 10 sites returns to each, so the
       // dispatcher after the calls is still reached.
       const calls = [];
