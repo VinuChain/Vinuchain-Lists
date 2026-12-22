@@ -267,8 +267,8 @@ function checkVinuswap(model) {
  * WIDEN_STATES distinct stacks (constants by value; a new range or fewer selectors ruled
  * out is not a new stack) once the analysis has used a quarter of its budget is crowded:
  * from then on a constant (except a return address: a pushed value that was on the stack
- * when the JUMP right before the JUMPDEST it equals ran; data equal to the return
- * address of a call made while it is on the stack counts as one, which can only cost
+ * when a JUMP or JUMPI ran and that equals the next JUMPDEST in the code after the jump;
+ * data equal to that JUMPDEST while such a jump runs counts as one, which can only cost
  * steps), unknown, calldata read or length test that differs there reads as unknown at
  * once (independent branches would otherwise double the stacks each time). Crowding can
  * make a case count or a function read as missing like any widening, and since it waits
@@ -276,7 +276,10 @@ function checkVinuswap(model) {
  * count although it is unreachable, and a function reads as missing when the widened
  * value is any constant the dispatcher depends on: the selector's shift, mask or
  * calldata offset, the guard's bound, or the constant it is compared with (a shift
- * counted down by a loop of more than WIDEN_AFTER iterations). A jump whose destination
+ * counted down by a loop of more than WIDEN_AFTER iterations). Provenance is not part of
+ * a state: a path that reaches one with the same values, bringing no slot pushed where
+ * none was or computed where every path brought it pushed, runs as it did, so where the
+ * two would widen differently later a case can read as missing. A jump whose destination
  * is unknown (computed from unknown values, or widened) ends the path, so cases behind
  * it read as missing. Code that is never jumped to (a factory's embedded child creation
  * code, the metadata) is never reached, and a path that would overflow the EVM's
@@ -321,15 +324,15 @@ const DISPATCH_OPS = new Set([0x03, 0x04, 0x10, 0x11, 0x14, 0x15, 0x16, 0x1c, 0x
 const isDispatchOp = (op) => DISPATCH_OPS.has(op) || (op >= 0x60 && op <= 0x9f);
 
 // Constants: `C:<hex>` was pushed by the code, `J:<hex>` was pushed and was on the stack when
-// a JUMP ran whose next instruction is the JUMPDEST it equals (a call, and that value its
-// return address), and `K:<hex>` was computed from constants (see foldConstants). All are the
-// same value everywhere except widening, where only a pushed jump destination (a return
-// address) tells call sites apart, and a crowded JUMPDEST keeps only a `J:` one. A computed one
-// is data, such as a loop counter that happens to equal a JUMPDEST offset, and so is a pushed
-// value equal to a continuation no call it was on the stack for returns to (Codex WH-AI R23
-// F2, Opus R22-1). An AND that leaves an operand unchanged keeps its token (a
-// pushed one when both are equal), so a masked internal-function address stays pushed. Hex
-// has no leading zeros.
+// a JUMP or JUMPI ran whose next JUMPDEST in the code is the one it equals (a call, and that
+// value its return address; see tagReturns), and `K:<hex>` was computed from constants (see
+// foldConstants). All are the same value everywhere except widening, where only a pushed jump
+// destination (a return address) tells call sites apart, and a crowded JUMPDEST keeps only a
+// `J:` one. A computed one is data, such as a loop counter that happens to equal a JUMPDEST
+// offset, and so is a pushed value equal to a continuation no call it was on the stack for
+// returns to (Codex WH-AI R23 F2, Opus R22-1). An AND that leaves an operand unchanged keeps
+// its token (a pushed one when both are equal), so a masked internal-function address stays
+// pushed. Hex has no leading zeros.
 const isPushed = (token) => token.startsWith('C:') || token.startsWith('J:');
 const isConst = (token) => isPushed(token) || token.startsWith('K:');
 const constValue = (token) => (isConst(token) ? token.slice(2) : null);
@@ -352,6 +355,11 @@ const WIDEN_AFTER = 64;
 // budget), that it waits for the cost (cheap helpers and joins stay exact), and that 1024
 // is too late, but not the quarter itself (a half passes too) or 256 against 64.
 const WIDEN_STATES = 256;
+// A state's per-slot provenance byte (see visit).
+const PUSHED_C = 1;
+const PUSHED_J = 2;
+const KIND = 3;
+const ALWAYS = 4;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
 const LONG = 1;
@@ -473,6 +481,21 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   //  failed cases have ruled out inside that range]
   const work = [[0, [], false, NO_GUARD, true, 0, NO_BOUND, 0, SELECTOR_MAX, '']];
   let steps = 0;
+  // Per instruction, the index of the next JUMPDEST after it in code order, or -1.
+  const nextDest = new Int32Array(ops.length);
+  for (let i = ops.length - 1, d = -1; i >= 0; i -= 1) {
+    nextDest[i] = d;
+    if (ops[i][0] === 0x5b) d = i;
+  }
+  // A call: a pushed value equal to the next JUMPDEST after a JUMP or JUMPI is its return
+  // address from now on. A JUMPI counts too, because the optimizer shares a call's tail
+  // (`PUSH ret ... PUSH ok JUMPI ... ret:`, the shared `ok` block calling on), leaving only
+  // a reverting JUMP right before `ret` (Opus R22-1, R23-1; Codex WH-AI R23 F2).
+  const tagReturns = (k, stack) => {
+    const d = nextDest[k];
+    if (d < 0) return stack;
+    return stack.map((t) => (t.startsWith('C:') && jumpTarget(t) === d ? 'J:' + constValue(t) : t));
+  };
   const jumpTarget = (token) => {
     const v = constValue(token);
     if (v === null || v.length > 8) return null;
@@ -523,24 +546,21 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     prior.stack = stack;
     return kept;
   };
-  // `stack` is the arrival as it runs (with the pushed-slot union, see visit) and `raw` as
-  // it came. A JUMPDEST with more than WIDEN_STATES distinct stacks (independent branches
+  // A JUMPDEST with more than WIDEN_STATES distinct stacks (independent branches
   // each doubling them, or data that happens to equal jump destinations and splits
   // contexts) is crowded once the analysis has used a quarter of its budget, so cheap
   // analyses stay exact: later arrivals share one context with those values blanked, and a
-  // slot whose value differs there widens at once. When the union changed the context, the
-  // arrival is one arrival in both its own and the union's context, and a value either keeps
-  // is kept: the union adds provenance, never takes precision away (Codex WH-AI R22 F1).
-  const widen = (k, stack, raw) => {
+  // slot whose value differs there widens at once. Each arrival is widened in its own context
+  // (its own provenance); one whose pattern is new runs again where an earlier one lost a
+  // value (see visit).
+  const widen = (k, stack) => {
     let distinct = stacksAt.get(k);
     if (distinct === undefined) stacksAt.set(k, (distinct = new Set()));
-    if (distinct.size <= WIDEN_STATES) distinct.add(raw.map((t) => (isConst(t) ? 'C:' + constValue(t) : t)).join(','));
+    if (distinct.size <= WIDEN_STATES) distinct.add(stack.map((t) => (isConst(t) ? 'C:' + constValue(t) : t)).join(','));
     const crowded = distinct.size > WIDEN_STATES && steps > budget / 4;
     const context = contextOf(k, stack, crowded);
     const kept = keepIn(context, stack, crowded);
-    const rawContext = contextOf(k, raw, crowded);
-    const rawKept = rawContext === context ? kept : keepIn(rawContext, raw, crowded);
-    return stack.map((t, i) => (kept[i] || rawKept[i] ? t : '?'));
+    return stack.map((t, i) => (kept[i] ? t : '?'));
   };
   while (work.length) {
     let [k, stack, had, guard, entry, lo, hi, slo, shi, excl] = work.pop();
@@ -550,59 +570,82 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       // reached only from it can count: it is not followed.
       if (guard === SHORT) break;
       // A state is visited again when this path rules out fewer selectors than every earlier
-      // visit did, or changes which slots are pushed (below). It then continues with what all of
-      // them rule out (their intersection). Within this abstraction (an unknown condition
-      // takes either side, independently of any other test of the same value), a case counts
-      // when some abstract path reaching here could match it, exactly as with one state per
-      // exclusion set. Each revisit shrinks the stored set or changes a slot's provenance
-      // (below) one way, so a state runs at most once per selector ruled out and three times
-      // per slot, plus once: no longer exponential in the subsets of failed cases.
-      // Constants are keyed by value, so a pushed and a computed one are the same state. A
-      // state also remembers which of its slots some path brought as a pushed jump
-      // destination, and of what kind (`C:`, or a `J:` continuation), and which slots every
-      // path brought pushed (provenance matters only to widening). A revisit runs again when it
-      // brings a slot pushed that none did, or a `J:` where only `C:` came, or brings computed a
-      // slot every earlier path brought pushed (its own widening context is new: Codex WH-AI
-      // R23 F1); it runs with every slot some path brought pushed, of the strongest kind seen.
-      const visit = (map, stackNow) => {
+      // visit did, or brings new provenance (below). It then continues with what all of them
+      // rule out (their intersection). Within this abstraction (an unknown condition takes
+      // either side, independently of any other test of the same value), a case counts when
+      // some abstract path reaching here could match it, exactly as with one state per
+      // exclusion set. Each revisit shrinks the stored set or changes a slot's provenance one
+      // way, so a state runs at most once per selector ruled out and three times per slot,
+      // plus once: no longer exponential in the subsets of failed cases. An arrival where a run
+      // widened a value also runs once per new provenance pattern, which can be exponential in
+      // the slots, but only there and only by provenance; the step budget bounds it.
+      // Constants are keyed by value, so a pushed and a computed one are the same state, and
+      // provenance (which matters only to widening) is kept beside the key: per slot, a byte
+      // with its strongest pushed kind (PUSHED_C, or PUSHED_J for a return address) and whether
+      // every path brought it pushed (ALWAYS); null when no path brought a pushed slot. A
+      // revisit runs again, as it came, when it brings a slot pushed that none did, a `J:`
+      // where only `C:` came, or computed a slot every earlier path brought pushed (Codex WH-AI
+      // R23 F1). An arrival also keeps, once a run there widened a value, the provenance
+      // patterns that have run, and runs a new one (Codex WH-AI R21 F1, R22 F1, R24 F1): two
+      // paths can each bring one slot pushed and lose the other to widening, while a third
+      // bringing both survives in its own context. A rerun whose stack after widening equals an
+      // executed state's, and whose provenance brings nothing new by slot, is covered by it.
+      let entryNow = null;
+      const visit = (map, stackNow, pattern = null) => {
         const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' +
           stackNow.map((t) => (isConst(t) ? 'C:' + constValue(t) : t)).join(',');
-        // Per pushed slot, its kind: 'J' (a continuation) or 'C'.
-        const pushed = new Map();
-        stackNow.forEach((t, i) => { if (isPushed(t) && jumpTarget(t) !== null) pushed.set(i, t[0]); });
+        const kindOf = (t) => (isPushed(t) && jumpTarget(t) !== null ? (t[0] === 'J' ? PUSHED_J : PUSHED_C) : 0);
         const prior = map.get(key);
         if (prior === undefined) {
-          map.set(key, { excl: excl ? excl.split(',') : [], pushed: new Map(pushed), always: new Set(pushed.keys()) });
+          let prov = null;
+          stackNow.forEach((t, i) => {
+            const kind = kindOf(t);
+            if (kind) (prov || (prov = new Uint8Array(stackNow.length)))[i] = kind | ALWAYS;
+          });
+          entryNow = { excl: excl ? excl.split(',') : [], prov, patterns: null };
+          map.set(key, entryNow);
           return stackNow;
         }
+        entryNow = prior;
         const mine = new Set(excl ? excl.split(',') : []);
         const common = prior.excl.filter((v) => mine.has(v));
-        const added = [...pushed].filter(([i, kind]) => !prior.pushed.has(i) || (kind === 'J' && prior.pushed.get(i) !== 'J'));
-        // A slot every earlier path brought pushed and this one does not: its own context for
-        // widening is new, so it runs again (Codex WH-AI R23 F1).
-        const lost = [...prior.always].filter((i) => !pushed.has(i));
-        if (common.length === prior.excl.length && added.length === 0 && lost.length === 0) return null; // nothing new reachable from here
+        let changed = common.length !== prior.excl.length;
+        stackNow.forEach((t, i) => {
+          const kind = kindOf(t);
+          const was = prior.prov ? prior.prov[i] : 0;
+          // A slot pushed that none brought, or a `J:` where only `C:` came: run with it.
+          if (kind > (was & KIND)) {
+            if (!prior.prov) prior.prov = new Uint8Array(stackNow.length);
+            prior.prov[i] = kind | (was & ALWAYS);
+            changed = true;
+          }
+          // A slot every earlier path brought pushed comes computed: its widening contexts from
+          // here on are its own, so it runs (Codex WH-AI R23 F1).
+          if (!kind && (was & ALWAYS)) {
+            prior.prov[i] = was & KIND;
+            changed = true;
+          }
+        });
+        if (!changed && !(pattern !== null && prior.patterns !== null && !prior.patterns.has(pattern))) {
+          return null; // nothing new reachable from here
+        }
         excl = common.join(',');
         prior.excl = common;
-        for (const [i, kind] of added) prior.pushed.set(i, kind);
-        for (const i of lost) prior.always.delete(i);
-        // It runs as every path so far brought it: each slot some path brought pushed is
-        // pushed. Two paths can each bring one slot pushed and both lose the other to widening,
-        // while a third path bringing both would survive; it adds no new slot, so without the
-        // union it would end here (Codex WH-AI R21 F1).
-        return stackNow.map((t, i) => (prior.pushed.has(i) ? prior.pushed.get(i) + ':' + constValue(t) : t));
+        return stackNow;
       };
       if (ops[k][0] === 0x5b) {
         // An arrival already covered ends here, before it can count as a change for
         // widening. Arrivals have their own map: a raw stack that was widened never ran as
         // itself, so it must not cover a later state that happens to equal it.
-        const arrived = visit(arrivals, stack);
-        if (arrived === null) break;
-        stack = widen(k, arrived, stack);
+        const pattern = stack.map((t) => (isConst(t) && jumpTarget(t) !== null ? t[0] : '')).join(',');
+        if (visit(arrivals, stack, pattern) === null) break;
+        const arrival = entryNow;
+        const before = stack;
+        stack = widen(k, stack);
+        if (arrival.patterns === null && stack.some((t, i) => t === '?' && before[i] !== '?')) arrival.patterns = new Set();
+        if (arrival.patterns !== null) arrival.patterns.add(pattern);
       }
-      const state = visit(seen, stack);
-      if (state === null) break;
-      stack = state;
+      if (visit(seen, stack) === null) break;
       // A step costs more on a deep stack: each state keeps its whole stack (up to 1024
       // items) in its key, so the budget bounds memory as well as time.
       steps += 1 + (stack.length >> 4);
@@ -726,17 +769,14 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       } else if (op === 0x56) { // JUMP
         const target = jumpTarget(pop() || '');
         if (target === null) break;
-        // A call: a pushed value equal to the JUMPDEST right after this JUMP is its return
-        // address from now on (Opus R22-1, Codex WH-AI R23 F2).
-        if (k + 1 < ops.length && ops[k + 1][0] === 0x5b) {
-          stack = stack.map((t) => (t.startsWith('C:') && jumpTarget(t) === k + 1 ? 'J:' + constValue(t) : t));
-        }
+        stack = tagReturns(k, stack);
         k = target;
         continue;
       } else if (op === 0x57) { // JUMPI
         const dest = pop();
         let cond = pop();
         if (cond === undefined) break;
+        stack = tagReturns(k, stack);
         const target = jumpTarget(dest);
         if (isConst(cond)) {
           // A constant condition decides the jump: it is a JUMP, or no jump at all. Either way
