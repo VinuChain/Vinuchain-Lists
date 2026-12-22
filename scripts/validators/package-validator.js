@@ -259,7 +259,8 @@ function checkVinuswap(model) {
  * behind a guard's short side, or after a branch (OpenZeppelin's
  * TransparentUpgradeableProxy admin functions), reads as having none, unless its
  * fallback has the dispatcher shape just described. An unknown condition (CALLVALUE,
- * storage) takes either side independently each time it is tested, so a case reachable
+ * storage, or the counter of a loop that runs more than WIDEN_AFTER times) takes either
+ * side independently each time it is tested, so a case reachable
  * only under contradictory outcomes of the same value can count. Code that is
  * never jumped to (a factory's embedded child creation code, the metadata) is never
  * reached, and a path that would overflow the EVM's 1024-item stack halts as the EVM
@@ -304,9 +305,12 @@ const isDispatchOp = (op) => DISPATCH_OPS.has(op) || (op >= 0x60 && op <= 0x9f);
 const constValue = (token) => (token.startsWith('C:') ? token.slice(2) : null);
 const TWO_POW_224 = 'C:1' + '0'.repeat(56);
 const EVM_STACK_LIMIT = 1024;
-// After this many visits to one JUMPDEST, a stack slot whose constant keeps changing (a
-// loop counter) reads as unknown, so loops converge. Jump destinations are kept.
-const WIDEN_AFTER = 8;
+// After this many visits to one JUMPDEST in one context, a stack slot whose constant keeps
+// changing (a loop counter) reads as unknown, so loops converge. The context is the stack
+// with every constant that is not a jump destination blanked: calls to a shared helper from
+// different sites carry different return addresses and are counted apart, while the
+// iterations of one loop share it.
+const WIDEN_AFTER = 64;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
 const LONG = 1;
@@ -422,12 +426,13 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     const index = indexAt.get(parseInt(v || '0', 16));
     return index !== undefined && ops[index][0] === 0x5b ? index : null;
   };
-  // Per JUMPDEST: how often it was reached and the stack it last had.
+  // Per JUMPDEST and context: how often it was reached and the stack it last had.
   const loopHeads = new Map();
   const widen = (k, stack) => {
-    const prior = loopHeads.get(k);
+    const context = k + '|' + stack.map((t) => (t.startsWith('C:') && jumpTarget(t) === null ? '#' : t)).join(',');
+    const prior = loopHeads.get(context);
     if (prior === undefined) {
-      loopHeads.set(k, { visits: 1, stack });
+      loopHeads.set(context, { visits: 1, stack });
       return stack;
     }
     prior.visits += 1;
@@ -435,8 +440,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     if (prior.visits > WIDEN_AFTER && prior.stack.length === stack.length) {
       next = stack.map((t, i) => {
         const before = prior.stack[i];
-        const changing = t !== before && t.startsWith('C:') && (before === '?' || before.startsWith('C:'));
-        return changing && jumpTarget(t) === null ? '?' : t;
+        // A jump destination is part of the context, so it is the same on every visit here
+        // and never widened.
+        return t !== before && t.startsWith('C:') && before.startsWith('C:') ? '?' : t;
       });
     }
     prior.stack = next;
@@ -612,10 +618,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
             const [tlo, thi] = parseLengthTest(test);
             const nlo = Math.max(lo, tlo);
             const nhi = Math.min(hi, thi);
-            // No selectorsRemain check is needed here: a side that leaves at most 3 bytes is a
-            // new short side, which is not followed, and a long side does not change which
-            // selectors are possible.
-            if (nlo > nhi) return null;
+            // A long path (after a CALLDATASIZE ISZERO guard) can still be narrowed to 1 to 3
+            // bytes, where only zero-padded selectors are possible.
+            if (nlo > nhi || !selectorsRemain(slo, shi, excl, nhi)) return null;
             return [guard === NO_GUARD ? (thi === NO_BOUND ? LONG : SHORT) : guard, nlo, nhi];
           };
           const jump = side(cond);
