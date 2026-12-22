@@ -39,28 +39,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`CALLDATALOAD` pads them), and `LT`/`GT` comparisons of the selector (binary-search splits)
   narrow the selector values a path allows, so a case outside them does not count (a comparison
   no selector passes, such as `sel < 0` or an equality with a constant wider than four bytes,
-  never jumps, and a constant jump condition, including one computed from constants, is
-  decided), and a selector a failed case has ruled out does not match a later case. Paths that
-  rejoin share one state, which runs again only when a path rules out fewer selectors, so the
-  work is no longer exponential in the subsets of failed cases (it can still grow quadratically
-  in the number of cases). With no guard, a case counts only when the selector was read first
-  thing, before any conditional jump (a jump on a constant is a `JUMP` or none, so it is not
-  one) (solc before 0.4.18 emits no guard for 5 or fewer functions and no fallback). The matched
-  side of a case is a function body and is not followed, so a comparison in a body (including
-  one that re-reads `msg.sig`), in a fallback beside real functions, or in code that is never
-  jumped to (a factory's embedded child code) does not count; a function whose body only reverts
-  counts like any other. Known limits: a contract with no functions whose fallback compares
-  `msg.sig` the way a dispatcher does (a payable one reading it first thing, one that tests the
-  length itself, or one in a contract with `receive()`, whose own empty-calldata check acts as
-  the guard) reads as having those functions; a contract that dispatches only from its fallback
-  (OpenZeppelin's TransparentUpgradeableProxy admin functions) reads as having none, unless its
-  fallback has the dispatcher shape just described; a condition the check cannot evaluate
-  (`CALLVALUE`, storage) takes either side each time it is tested, so a case reachable only
-  under contradictory outcomes of the same value can count; and a function the optimizer
-  compiles away (solc 0.8.28 via-IR drops a revert-only function into the fallback's revert)
-  reads as missing. An analysis that exceeds its step budget is reported as "selector check
-  incomplete", never as missing functions. A proxy is checked against its shell and EIP-1967
-  implementation together.
+  never jumps, and a jump condition that is a constant, or is computed from constants by
+  `ISZERO`, `LT`, `GT`, `EQ`, `SUB`, `AND`, `DIV` or `SHR`, is decided), and a selector a failed
+  case has ruled out does not match a later case; a side on which no selector is left (counting
+  those ruled out) is not followed. Paths that rejoin share one state, which runs again only
+  when a path rules out fewer selectors, so the work is no longer exponential in the subsets of
+  failed cases (it can still grow quadratically in the number of cases). With no guard, a case
+  counts only when the selector was read first thing, before any conditional jump (a jump on a
+  constant is a `JUMP` or none, so it is not one) (solc before 0.4.18 emits no guard for 5 or
+  fewer functions and no fallback). The matched side of a case is a function body and is not
+  followed, so a comparison in a body (including one that re-reads `msg.sig`), in a fallback
+  beside real functions, or in code that is never jumped to (a factory's embedded child code)
+  does not count; a function whose body only reverts counts like any other. Known limits: a
+  contract with no functions whose fallback compares `msg.sig` the way a dispatcher does (a
+  payable one reading it first thing, one that tests the length itself, or one in a contract
+  with `receive()`, whose own empty-calldata check acts as the guard) reads as having those
+  functions; a contract that dispatches only from its fallback (OpenZeppelin's
+  TransparentUpgradeableProxy admin functions) reads as having none, unless its fallback has the
+  dispatcher shape just described; a condition the check cannot evaluate (`CALLVALUE`, storage)
+  takes either side each time it is tested, so a case reachable only under contradictory
+  outcomes of the same value can count; and a function the optimizer compiles away (solc 0.8.28
+  via-IR drops a revert-only function into the fallback's revert) reads as missing. An analysis
+  that exceeds its step budget is reported as "selector check incomplete", never as missing
+  functions. A proxy is checked against its shell and EIP-1967 implementation together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`

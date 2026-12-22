@@ -477,6 +477,19 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors('0x600161000757005b5f3560e01c60011561001557005b806326121ff01461002257005b00')]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x60043610601d575f3560e01c600115601357005b63cc7a262e14601d575b00')]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x60043610601c575f3560e01c5f15601257005b63cc7a262e14601c575b00')]).to.deep.equal(['cc7a262e']);
+      // DIV and SHR of constants fold too: a zero condition does not end the unguarded entry, and a
+      // zero condition after the guard never jumps (Codex WH-AI R15 F2).
+      expect([...pv.dispatchedSelectors('0x600160011c6000575f3560e01c6326121ff01461001857005b00')]).to.deep.equal(['26121ff0']);
+      expect([...pv.dispatchedSelectors('0x60015f046000575f3560e01c6326121ff01461001757005b00')]).to.deep.equal(['26121ff0']);
+      expect([...pv.dispatchedSelectors('0x600436106000575f3560e01c600160011c61001657005b6326121ff01461002257005b00')]).to.deep.equal([]);
+      // Division by zero and a shift of 256 bits or more give 0, as in the EVM; a non-zero result jumps.
+      expect([...pv.dispatchedSelectors('0x60006001046000575f3560e01c6326121ff01461001857005b00')]).to.deep.equal(['26121ff0']);
+      expect([...pv.dispatchedSelectors('0x60016101001c6000575f3560e01c6326121ff01461001957005b00')]).to.deep.equal(['26121ff0']);
+      expect([...pv.dispatchedSelectors('0x600436106000575f3560e01c600160001c61001657005b6326121ff01461002257005b00')]).to.deep.equal(['26121ff0']);
+      // A range side whose only values were ruled out cannot run, so the counting loop behind it is
+      // not followed, in either order of the tests (Codex WH-AI R15 F1).
+      expect([...pv.dispatchedSelectors('0x5f3560e01c80156100135780600111610015575b005b5f5b6001900361001756', 5000)]).to.deep.equal(['00000000']);
+      expect([...pv.dispatchedSelectors('0x5f3560e01c8060011161000e57005b801561001f575f5b60019003610016565b00', 5000)]).to.deep.equal(['00000000']);
       // Documented limit: CALLVALUE tested twice takes either side each time, so f()'s second case,
       // reachable only if the two tests disagree, counts (Codex WH-AI R14 F3).
       expect([...pv.dispatchedSelectors('0x6004361061003057345f3560e01c8161001e57806326121ff01461ffff575b8161003057806326121ff01461003057005b00')]).to.deep.equal(['26121ff0']);

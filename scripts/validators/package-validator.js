@@ -349,11 +349,11 @@ const isWideConst = (token) => {
 };
 const ALL_SELECTORS = rangeTest(0, SELECTOR_MAX);
 
-// The constant result of ISZERO, LT, GT, EQ, SUB or AND on constant operands (a is the
-// top of the stack), or null when an operand is not a constant or the op is another.
+// The constant result of ISZERO, LT, GT, EQ, SUB, AND, DIV or SHR on constant operands (a
+// is the top of the stack), or null when an operand is not a constant or the op is another.
 const WORD = 1n << 256n;
 function foldConstants(op, stack) {
-  const n = op === 0x15 ? 1 : [0x10, 0x11, 0x14, 0x03, 0x16].includes(op) ? 2 : 0;
+  const n = op === 0x15 ? 1 : [0x10, 0x11, 0x14, 0x03, 0x16, 0x04, 0x1c].includes(op) ? 2 : 0;
   if (!n || stack.length < n) return null;
   const operands = stack.slice(-n).reverse().map(constValue);
   if (operands.some((v) => v === null)) return null;
@@ -364,8 +364,22 @@ function foldConstants(op, stack) {
   else if (op === 0x11) x = a > b ? 1n : 0n;
   else if (op === 0x14) x = a === b ? 1n : 0n;
   else if (op === 0x03) x = (((a - b) % WORD) + WORD) % WORD;
+  else if (op === 0x04) x = b === 0n ? 0n : a / b; // DIV(a, b); the EVM gives 0 for b = 0
+  else if (op === 0x1c) x = a >= 256n ? 0n : b >> a; // SHR(shift a, value b)
   else x = a & b;
   return 'C:' + (x === 0n ? '' : x.toString(16));
+}
+
+// Whether some selector value is still possible: inside [slo, shi], not ruled out, and,
+// on calldata of at most hi < 4 bytes, with its missing low bytes zero (CALLDATALOAD pads).
+function selectorsRemain(slo, shi, excl, hi) {
+  if (slo > shi) return false;
+  const padding = hi < 4 ? 256 ** (4 - hi) : 1;
+  const first = Math.ceil(slo / padding);
+  const last = Math.floor(shi / padding);
+  if (first > last) return false;
+  const ruledOut = excl ? excl.split(',').map((v) => parseInt(v, 16)).filter((v) => v >= slo && v <= shi && v % padding === 0) : [];
+  return last - first + 1 > ruledOut.length;
 }
 
 function decodeOps(code) {
@@ -570,7 +584,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
             const [tlo, thi] = parseLengthTest(test);
             const nlo = Math.max(lo, tlo);
             const nhi = Math.min(hi, thi);
-            if (nlo > nhi) return null;
+            if (nlo > nhi || !selectorsRemain(slo, shi, excl, nhi)) return null;
             return [guard === NO_GUARD ? (thi === NO_BOUND ? LONG : SHORT) : guard, nlo, nhi];
           };
           const jump = side(cond);
@@ -584,13 +598,13 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         }
         if (cond.startsWith('R:')) {
           // A selector range test: each side narrows the selector values the path allows.
-          // A side no selector can take is dropped; that only saves work, since no case
-          // could count there anyway.
+          // A side no selector can take (counting the values failed cases ruled out) cannot
+          // run and is dropped, so code behind it, which may loop, is not followed.
           const side = (test) => {
             const [tlo, thi] = parseRangeTest(test);
             const nlo = Math.max(slo, tlo);
             const nhi = Math.min(shi, thi);
-            return nlo > nhi ? null : [nlo, nhi];
+            return selectorsRemain(nlo, nhi, excl, hi) ? [nlo, nhi] : null;
           };
           const jump = side(cond);
           const fall = side(negateRangeTest(cond));
@@ -622,9 +636,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
           // The no-match side rules the value out. It is remembered in the exclusion set,
           // never by narrowing the range, which is part of the state key: narrowing at
           // the ends would make each subset of failed end values its own state again.
+          // It returns whether any selector is still possible on that side.
           const noMatch = () => {
             if (feasible) excl = [...ruledOut, sel].sort().join(',');
-            return true;
+            return selectorsRemain(slo, shi, excl, hi);
           };
           if (polarity === 'e') {
             if (target !== null && feasible) selectors.add(sel); // jump = match, which must be reachable
