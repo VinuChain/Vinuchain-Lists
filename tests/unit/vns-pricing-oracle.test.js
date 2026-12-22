@@ -317,3 +317,46 @@ describe('reconcileVnsPrice deviation / pool-advisory policy', () => {
     })).to.throw(/Unable to price VC/);
   });
 });
+
+describe('computeSteppedAnswers recovery helper', () => {
+  const { computeSteppedAnswers } = require('../../scripts/update-vns-oracle');
+
+  function assertEachStepWithinBps(start, steps, allowedBps) {
+    let prev = start;
+    for (const next of steps) {
+      const delta = prev > next ? prev - next : next - prev;
+      expect(delta * 10_000n <= prev * allowedBps).to.equal(true);
+      prev = next;
+    }
+  }
+
+  it('steps downward within allowedBps per transaction', () => {
+    const steps = computeSteppedAnswers(42543n, 26136n, 2000n, 5);
+    expect(steps).to.deep.equal([34035n, 27228n, 26136n]);
+    assertEachStepWithinBps(42543n, steps, 2000n);
+  });
+
+  it('steps upward within allowedBps per transaction', () => {
+    const steps = computeSteppedAnswers(20000n, 32000n, 2000n, 5);
+    expect(steps).to.deep.equal([24000n, 28800n, 32000n]);
+    assertEachStepWithinBps(20000n, steps, 2000n);
+  });
+
+  it('returns [target] when already within allowedBps', () => {
+    expect(computeSteppedAnswers(10000n, 9000n, 2000n, 5)).to.deep.equal([9000n]);
+    expect(computeSteppedAnswers(10000n, 10000n, 2000n, 5)).to.deep.equal([10000n]);
+  });
+
+  it('throws when drift exceeds maxSteps', () => {
+    expect(() => computeSteppedAnswers(42543n, 26136n, 2000n, 2)).to.throw(
+      /requires more than 2 step\(s\)/,
+    );
+  });
+
+  it('gates VNS_ORACLE_STEP_RECOVERY strictly to manual workflow_dispatch runs', () => {
+    const workflow = read('.github/workflows/vns-oracle-update.yml');
+    expect(workflow).to.include(
+      "VNS_ORACLE_STEP_RECOVERY: ${{ github.event_name == 'workflow_dispatch' && inputs.step_recovery == true && '1' || '0' }}",
+    );
+  });
+});

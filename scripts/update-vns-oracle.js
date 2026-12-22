@@ -92,6 +92,12 @@ const REQUIRE_POOL_GUARD =
 const ALLOW_SINGLE_SOURCE =
   process.env.VNS_ORACLE_ALLOW_SINGLE_SOURCE === '1' ||
   process.argv.includes('--allow-single-source');
+const STEP_RECOVERY =
+  process.env.VNS_ORACLE_STEP_RECOVERY === '1' ||
+  process.argv.includes('--step-recovery');
+const MAX_RECOVERY_STEPS = Number(
+  process.env.VNS_ORACLE_MAX_RECOVERY_STEPS || 5,
+);
 
 const COINGECKO_MAX_AGE_SECONDS = Number(
   process.env.VNS_COINGECKO_MAX_AGE_SECONDS || 15 * 60,
@@ -747,7 +753,63 @@ async function resolveVnsOraclePrice(targetChainId = EXPECTED_TARGET_CHAIN_ID) {
   });
 }
 
-async function verifyOracleForUpdate(provider, signer, oracle, answer) {
+function computeSteppedAnswers(
+  previousAnswer,
+  targetAnswer,
+  allowedBps,
+  maxSteps = MAX_RECOVERY_STEPS,
+) {
+  if (typeof previousAnswer !== 'bigint' || previousAnswer <= 0n) {
+    throw new Error(`Invalid previousAnswer: ${previousAnswer}`);
+  }
+  if (typeof targetAnswer !== 'bigint' || targetAnswer <= 0n) {
+    throw new Error(`Invalid targetAnswer: ${targetAnswer}`);
+  }
+  if (
+    typeof allowedBps !== 'bigint' ||
+    allowedBps <= 0n ||
+    allowedBps > 10_000n
+  ) {
+    throw new Error(`Invalid allowedBps: ${allowedBps}`);
+  }
+  if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 10) {
+    throw new Error(`Invalid maxSteps: ${maxSteps} (expected integer 1-10)`);
+  }
+  if (
+    previousAnswer === targetAnswer ||
+    deviationBpsBigInt(previousAnswer, targetAnswer) <= allowedBps
+  ) {
+    return [targetAnswer];
+  }
+
+  const steps = [];
+  let cur = previousAnswer;
+  for (let i = 0; i < maxSteps; i++) {
+    const maxDelta = (cur * allowedBps) / 10_000n;
+    if (maxDelta === 0n) {
+      throw new Error(`Cannot step from ${cur} at ${allowedBps} bps`);
+    }
+    let next;
+    if (targetAnswer > cur) {
+      const candidate = cur + maxDelta;
+      next = candidate >= targetAnswer ? targetAnswer : candidate;
+    } else {
+      const candidate = cur - maxDelta;
+      next = candidate <= targetAnswer ? targetAnswer : candidate;
+    }
+    steps.push(next);
+    cur = next;
+    if (cur === targetAnswer) {
+      return steps;
+    }
+  }
+
+  throw new Error(
+    `Target answer ${targetAnswer} from ${previousAnswer} requires more than ${maxSteps} step(s) at ${allowedBps} bps/step`,
+  );
+}
+
+async function verifyOracleForUpdate(provider, signer, oracle, answer, options = {}) {
   const address = await oracle.getAddress();
   const code = await provider.getCode(address);
   if (code === '0x') {
@@ -796,16 +858,34 @@ async function verifyOracleForUpdate(provider, signer, oracle, answer) {
   if (answer < minAnswer || answer > maxAnswer) {
     throw new Error(`Answer ${answer} outside oracle bounds ${minAnswer}-${maxAnswer}`);
   }
+  let allowedBps = null;
+  let steps = [answer];
   if (previousAnswer > 0n) {
     const updateBps = deviationBpsBigInt(previousAnswer, answer);
-    const allowedBps =
+    allowedBps =
       maxChangeBps < BigInt(MAX_UPDATE_BPS) ? maxChangeBps : BigInt(MAX_UPDATE_BPS);
     if (updateBps > allowedBps) {
-      throw new Error(
-        `Answer update deviation ${updateBps} bps exceeds ${allowedBps}`,
+      if (!options.stepRecovery) {
+        throw new Error(
+          `Answer update deviation ${updateBps} bps exceeds ${allowedBps}`,
+        );
+      }
+      steps = computeSteppedAnswers(
+        previousAnswer,
+        answer,
+        allowedBps,
+        options.maxSteps ?? MAX_RECOVERY_STEPS,
       );
+      for (const step of steps) {
+        if (step < minAnswer || step > maxAnswer) {
+          throw new Error(
+            `Recovery step ${step} outside oracle bounds ${minAnswer}-${maxAnswer}`,
+          );
+        }
+      }
     }
   }
+  return { previousAnswer, allowedBps, steps };
 }
 
 // Refuse to broadcast a fresh tx if a previously-broadcast tx from the same
@@ -964,8 +1044,21 @@ async function main() {
 
   const signer = new Wallet(PRIVATE_KEY, targetProvider);
   const oracle = new Contract(ORACLE_ADDRESS, ORACLE_ABI, signer);
-  await verifyOracleForUpdate(targetProvider, signer, oracle, answer);
-  await broadcastWithRetries(targetProvider, signer, oracle, answer, oracleSourceTag);
+  const { steps } = await verifyOracleForUpdate(targetProvider, signer, oracle, answer, {
+    stepRecovery: STEP_RECOVERY,
+    maxSteps: MAX_RECOVERY_STEPS,
+  });
+  for (let i = 0; i < steps.length; i++) {
+    if (steps.length > 1) {
+      logger.info('executing recovery step', {
+        step: i + 1,
+        totalSteps: steps.length,
+        stepAnswer: steps[i].toString(),
+        targetAnswer: answer.toString(),
+      });
+    }
+    await broadcastWithRetries(targetProvider, signer, oracle, steps[i], oracleSourceTag);
+  }
 }
 
 if (require.main === module) {
@@ -982,6 +1075,7 @@ module.exports = {
   assertChain,
   assertNoStuckPendingTx,
   broadcastWithRetries,
+  computeSteppedAnswers,
   describeRpcUrl,
   fetchCoinGeckoPrice,
   fetchPoolPrice,
@@ -999,4 +1093,5 @@ module.exports = {
   sanitizeRpcError,
   toOracleAnswer,
   toOracleSourceTag,
+  verifyOracleForUpdate,
 };
