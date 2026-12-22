@@ -103,6 +103,19 @@ describe('chainId schema enforcement', () => {
       };
       expect(validateContract(project)).to.be.false;
     });
+
+    it('accepts only real calendar months in a legacy generation (Codex WH-AI round-6 F4)', () => {
+      const withGeneration = generation => ({
+        ...baseContract,
+        contracts: [{ ...baseContract.contracts[0], generation }],
+      });
+      for (const ok of ['current', 'legacy-2026-01', 'legacy-2026-09', 'legacy-2026-10', 'legacy-2026-12']) {
+        expect(validateContract(withGeneration(ok)), ok).to.be.true;
+      }
+      for (const bad of ['legacy-2026-00', 'legacy-2026-13', 'legacy-2026-19', 'legacy-2026-1', 'legacy-26-05']) {
+        expect(validateContract(withGeneration(bad)), bad).to.be.false;
+      }
+    });
   });
 
   describe('real registry entries', () => {

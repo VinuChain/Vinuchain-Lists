@@ -106,7 +106,9 @@ export interface FeeTier {
    * Controller has no default for the fee. Absent: not recorded (unknown, not disabled). Every tier
    * records \`current\`. Existing pools: read pool.tickSpacing().
    */
-  readonly tickSpacing: { readonly [G in Generation]?: number };
+  readonly tickSpacing: { readonly current: number } & {
+    readonly [G in Exclude<Generation, 'current'>]?: number;
+  };
 }
 
 export interface BlacklistedPool {
@@ -276,18 +278,23 @@ export const poolInitCodeHash = ${JSON.stringify(v.poolInitCodeHash)} as const;
 export const feeTiers = ${lit(v.feeTiers)} as const satisfies readonly FeeTier[];
 
 /**
- * Fee tiers with a recorded default tick spacing for NEW pools in a generation (default: current),
- * i.e. the tiers its Controller's createStandardPool accepts. For a legacy generation the registry
- * records no defaults, so this is empty: unknown, not a statement that the fee is disabled there.
+ * Fee tiers with a recorded positive default tick spacing in a generation (default: current). That
+ * default is what Controller.createStandardPool uses for a new pool; standard creation also needs the
+ * Controller's default fee manager to be set, and the owner-only createPool takes an explicit spacing
+ * for any fee. For a legacy generation the registry records no defaults, so this is empty: unknown,
+ * not a statement that the fee is disabled there.
  */
 export function getFeeTiers(generation: Generation = 'current'): readonly FeeTier[] {
   return (feeTiers as readonly FeeTier[]).filter((t) => (t.tickSpacing[generation] ?? 0) > 0);
 }
 
 /**
- * Default tick spacing for a NEW pool at this fee in a generation. 0: the generation's Controller has
- * no default for the fee (createStandardPool reverts). undefined: not recorded (unknown fee, or a
- * generation the registry has no creation data for). For an existing pool, read its tickSpacing().
+ * Recorded default tick spacing (Controller.defaultTickSpacing) for a NEW pool at this fee in a
+ * generation: the spacing createStandardPool uses. 0: the Controller has no default for the fee, so
+ * createStandardPool reverts (the owner-only createPool can still create one with an explicit
+ * spacing). undefined: not recorded (unknown fee, or a generation the registry has no creation data
+ * for). A positive value does not by itself mean standard creation succeeds: it also needs the
+ * Controller's default fee manager. For an existing pool, read its tickSpacing().
  */
 export function getTickSpacing(fee: number, generation: Generation = 'current'): number | undefined {
   return (feeTiers as readonly FeeTier[]).find((t) => t.fee === fee)?.tickSpacing[generation];

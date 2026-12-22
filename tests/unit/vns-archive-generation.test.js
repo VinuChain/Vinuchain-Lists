@@ -5,12 +5,17 @@
  */
 
 const { expect } = require('chai');
+const fs = require('fs');
+const path = require('path');
+const Ajv = require('ajv');
+const addFormats = require('ajv-formats');
 const { keccak256 } = require('ethers');
 const {
   archivedGeneration,
   archivedGenerations,
   mergeInfoContract,
   upsertInfoContract,
+  renameInfoContract,
 } = require('../../scripts/deploy-vns-oracle-stack');
 
 // 2026-05-17T16:49:26Z and 2026-08-21T00:00:00Z
@@ -55,6 +60,21 @@ describe('VNS archived generation', () => {
       error = e;
     }
     expect(error && error.message).to.include('cannot date the archived contract').and.include(B);
+  });
+
+  it('refuses a same-address row tagged with an impossible month (Codex WH-AI round-6 F4)', async () => {
+    for (const generation of ['legacy-2026-13', 'legacy-2026-00']) {
+      const info = { contracts: [{ name: 'PreviousX', address: A, generation }] };
+      let error;
+      try {
+        await archivedGeneration(fakeProvider(), { address: A }, info, 'PreviousX');
+      } catch (e) {
+        error = e;
+      }
+      expect(error && error.message, generation).to.include('cannot date the archived contract');
+    }
+    const ok = { contracts: [{ name: 'PreviousX', address: A, generation: 'legacy-2026-12' }] };
+    expect(await archivedGeneration(fakeProvider(), { address: A }, ok, 'PreviousX')).to.equal('legacy-2026-12');
   });
 
   it('refuses a row whose tag is not a legacy generation', async () => {
@@ -115,9 +135,48 @@ describe('VNS info.json row updates (Codex WH-AI R5-4)', () => {
     const info = {
       contracts: [{ name: 'LegacyVNSRegistrarController', address: A, artifact: 'ETHRegistrarControllerPrePause', codeHash: OLD_HASH }],
     };
-    upsertInfoContract(info, 'LegacyVNSRegistrarController', { artifact: 'ETHRegistrarController', address: A, codeHash: OLD_HASH });
+    upsertInfoContract(info, 206, 'LegacyVNSRegistrarController', { artifact: 'ETHRegistrarController', address: A, codeHash: OLD_HASH });
     expect(info.contracts[0].artifact).to.equal('ETHRegistrarControllerPrePause');
-    upsertInfoContract(info, 'LegacyVNSRegistrarController', { artifact: 'ETHRegistrarController', address: B, codeHash: NEW_HASH });
+    upsertInfoContract(info, 206, 'LegacyVNSRegistrarController', { artifact: 'ETHRegistrarController', address: B, codeHash: NEW_HASH });
     expect(info.contracts[0]).to.include({ artifact: 'ETHRegistrarController', address: B, codeHash: NEW_HASH });
+  });
+});
+
+describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH-AI round-6 F2)', () => {
+  const ROOT = path.join(__dirname, '../..');
+  const ajv = new Ajv({ allErrors: true, strict: false });
+  addFormats(ajv);
+  const validate = ajv.compile(JSON.parse(fs.readFileSync(path.join(ROOT, 'schemas/contract.schema.json'), 'utf8')));
+  const realInfo = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/vns/info.json'), 'utf8'));
+  const HASH = '0x' + 'ab'.repeat(32);
+  // The patch shapes main() writes (artifact, generation, address, type, description, codeHash).
+  const archive = (address, artifact) => ({
+    artifact, generation: 'legacy-2026-05', codeHash: HASH, address, type: 'helper', description: 'Archived for provenance.',
+  });
+  const assertValid = info => {
+    const ok = validate(info);
+    expect(ok, JSON.stringify(validate.errors)).to.equal(true);
+  };
+
+  it('inserts first-deployment rows with chainId and passes the schema', () => {
+    const info = realInfo();
+    const drop = new Set(['PreviousVNSBulkRenewal', 'LegacyVNSBulkRenewal', 'PreviousVNSRegistrarController']);
+    info.contracts = info.contracts.filter(c => !drop.has(c.name));
+    upsertInfoContract(info, 206, 'PreviousVNSRegistrarController', archive(A, 'ETHRegistrarController'));
+    upsertInfoContract(info, 206, 'PreviousVNSBulkRenewal', archive(B, 'StaticBulkRenewal'));
+    renameInfoContract(info, 206, 'NoSuchRow', 'LegacyVNSBulkRenewal', archive(A, 'StaticBulkRenewal'));
+    for (const name of drop) expect(info.contracts.find(c => c.name === name)).to.include({ chainId: 206 });
+    assertValid(info);
+  });
+
+  it('updates existing rows on a redeploy and still passes the schema', () => {
+    const info = realInfo();
+    upsertInfoContract(info, 206, 'PreviousVNSRegistrarController', archive(B, 'ETHRegistrarController'));
+    upsertInfoContract(info, 206, 'VNSBulkRenewal', { artifact: 'StaticBulkRenewal', address: A, codeHash: HASH, type: 'helper', description: 'New.' });
+    assertValid(info);
+  });
+
+  it('refuses to write a row without the verified chain id', () => {
+    expect(() => upsertInfoContract({ contracts: [] }, undefined, 'X', archive(A, 'X'))).to.throw('chainId');
   });
 });

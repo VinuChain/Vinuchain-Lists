@@ -4,6 +4,7 @@
 import {
   abis,
   feeTiers,
+  getFeeTiers,
   getTickSpacing,
   getTokenStatus,
   tokensBySymbol,
@@ -11,6 +12,7 @@ import {
   vinuswapAddresses,
   vinuswapDeployments,
   type Address,
+  type FeeTier,
   type Generation,
   type TokenStatus,
 } from '@vinu/registry';
@@ -59,8 +61,14 @@ const spacing: number | undefined = getTickSpacing(2500, legacy);
 // @ts-expect-error not a known generation
 getTickSpacing(2500, 'legacy-1999-01');
 const tokenCount: number = tokens.length;
+// Every tier records the current spacing (a number, never undefined); legacy ones are optional.
+const currentSpacing: number = getFeeTiers()[0].tickSpacing.current;
+const firstTier: FeeTier = feeTiers[0];
+const legacySpacing: number | undefined = firstTier.tickSpacing['legacy-2024-06'];
+// @ts-expect-error a fee tier must record tickSpacing.current
+const noCurrent: FeeTier = { fee: 1, label: 'x', tickSpacing: {} };
 
 export {
   factory, asAddress, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, chainId, rpc, multicall,
-  wvcDecimals, status, firstFee, spacing, tokenCount,
+  wvcDecimals, status, firstFee, spacing, tokenCount, currentSpacing, legacySpacing, noCurrent,
 };

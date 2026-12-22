@@ -169,6 +169,27 @@ describe('@vinu/registry package', function () {
     });
   });
 
+  // A tiny assembler for dispatcher fixtures: parts are hex strings, { label } marks a
+  // JUMPDEST, and { to } is a PUSH2 of that label's offset.
+  function asm(...parts) {
+    const flat = parts.flat(Infinity);
+    const offsets = {};
+    let size = 0;
+    for (const p of flat) {
+      if (typeof p === 'string') size += p.length / 2;
+      else if (p.label) { offsets[p.label] = size; size += 1; }
+      else size += 3;
+    }
+    return '0x' + flat.map(p => (typeof p === 'string' ? p : p.label ? '5b' : '61' + offsets[p.to].toString(16).padStart(4, '0'))).join('');
+  }
+  const sel = name => keccak256(Buffer.from(`${name}()`)).slice(2, 10);
+  // PUSH1 0 CALLDATALOAD PUSH1 0xe0 SHR: the calldata selector on top of the stack.
+  const SELECTOR = '6000' + '35' + '60e0' + '1c';
+  const REVERT = '6000' + '80' + 'fd';
+  // DUP1 PUSH4 sel EQ PUSH2 dest JUMPI (legacy codegen's case)
+  const cases = (names, to = 'body') => names.map(n => ['80', '63' + (n.length === 8 ? n : sel(n)), '14', { to }, '57']);
+  const BODY = [{ label: 'body' }, '00'];
+
   describe('ABI selector coverage', () => {
     const abi = [
       { type: 'function', name: 'stakedToken', inputs: [], outputs: [{ type: 'address' }], stateMutability: 'view' },
@@ -178,13 +199,9 @@ describe('@vinu/registry package', function () {
       { type: 'event', name: 'Deposit', inputs: [{ type: 'address', indexed: true }], anonymous: false },
     ];
 
-    // One dispatcher case's tail: PUSH2 0x0100 JUMPI (jump to the function body if equal).
-    const J = '610100' + '57';
-
     it('finds PUSH4 and zero-led PUSH3 selectors and ignores events', () => {
-      // 0x80 = DUP1, 0x63 = PUSH4, 0x62 = PUSH3, 0x14 = EQ;
-      // cc7a262e = stakedToken(), 115269 = forceTokenSnapshotCheck(address)
-      const code = '0x6080' + '80' + '63cc7a262e' + '14' + J + '80' + '62115269' + '14' + J;
+      // cc7a262e = stakedToken(), 0x115269 = forceTokenSnapshotCheck(address) via PUSH3
+      const code = asm(SELECTOR, cases(['cc7a262e']), '80', '62115269', '14', { to: 'body' }, '57', REVERT, BODY);
       expect(pv.selectorCoverage(abi, code)).to.deep.equal({
         present: ['stakedToken', 'forceTokenSnapshotCheck'],
         missing: ['rewardToken'],
@@ -196,41 +213,68 @@ describe('@vinu/registry package', function () {
       expect(pv.selectorCoverage(abi, '0x').present).to.deep.equal([]);
     });
 
-    it('reads push data as data, not as opcodes or misaligned hex', () => {
-      // PUSH5 0xacc7a262ef then EQ: stakedToken's bytes sit inside a wider, misaligned push.
-      expect(pv.selectorCoverage(abi, '0x8064acc7a262ef14' + J).present).to.deep.equal([]);
+    it('reads push data as data, and requires a selector-width constant', () => {
+      // PUSH5 0xacc7a262ef: stakedToken's bytes inside a wider push are not a selector.
+      expect(pv.selectorCoverage(abi, asm(SELECTOR, '80', '64acc7a262ef', '14', { to: 'body' }, '57', REVERT, BODY)).present).to.deep.equal([]);
       // PUSH4 0xff115269 is not forceTokenSnapshotCheck (0x00115269): widths must agree.
-      expect(pv.selectorCoverage(abi, '0x8063ff11526914' + J).present).to.deep.equal([]);
-      // A selector straddling two instructions (odd nibble offset) is not dispatched.
-      expect(pv.selectorCoverage(abi, '0x' + '0' + '8063cc7a262e' + '14' + J).present).to.deep.equal([]);
+      expect(pv.selectorCoverage(abi, asm(SELECTOR, cases(['ff115269']), REVERT, BODY)).present).to.deep.equal([]);
+      // stakedToken's bytes as the data of a PUSH32 are never decoded as instructions.
+      const hidden = '7f' + ('8063cc7a262e14' + '610000' + '57').padEnd(64, '0');
+      expect(pv.selectorCoverage(abi, asm(SELECTOR, hidden, REVERT)).present).to.deep.equal([]);
     });
 
-    it('counts dispatcher cases only, not selectors the contract calls', () => {
-      // DUP1 PUSH4 sel EQ PUSH2 dest JUMPI and PUSH4 sel DUP2 EQ PUSH2 dest JUMPI both count.
-      expect([...pv.dispatchedSelectors('0x8063cc7a262e14' + J)]).to.deep.equal(['cc7a262e']);
-      expect([...pv.dispatchedSelectors('0x63cc7a262e8114' + J)]).to.deep.equal(['cc7a262e']);
-      // PUSH4 sel PUSH1 0xe0 SHL builds calldata for an external call: not a function here.
-      expect(pv.selectorCoverage(abi, '0x63cc7a262e60e01b').present).to.deep.equal([]);
+    it('counts only comparisons of the calldata selector', () => {
+      // The legacy case shape with no selector extraction before it: not a dispatcher.
+      expect(pv.selectorCoverage(abi, asm(cases(['cc7a262e']), REVERT, BODY)).present).to.deep.equal([]);
+      // The selector pushed to build calldata for another contract (PUSH4 sel PUSH1 0xe0 SHL).
+      expect(pv.selectorCoverage(abi, asm(SELECTOR, '63cc7a262e60e01b', REVERT)).present).to.deep.equal([]);
     });
 
-    it('does not count a value the code only compares (Codex WH-AI R5-1)', () => {
-      // same(uint256) returning x == 0xcc7a262e: the comparison's result is returned
-      // (ISZERO ISZERO ... MSTORE), not jumped on, so stakedToken() is not dispatched.
-      expect(pv.selectorCoverage(abi, '0x8063cc7a262e14' + '15' + '15').present).to.deep.equal([]);
-      expect(pv.selectorCoverage(abi, '0x63cc7a262e8114' + '6000' + '52').present).to.deep.equal([]);
-      // EQ followed by a jump, but the PUSH follows another push, not the calldata selector.
-      expect(pv.selectorCoverage(abi, '0x6000' + '63cc7a262e' + '14' + J).present).to.deep.equal([]);
+    it('does not count a comparison in a function body (Codex WH-AI R5-1, round-6 F1)', () => {
+      // same() dispatches to a body that does `if (x == 0xcc7a262e)` with the exact old
+      // dispatcher shapes: DUP1 PUSH4 c EQ PUSH2 JUMPI, then PUSH4 c DUP2 SUB PUSH2 JUMPI
+      // (the form Codex compiled). x (PUSH1 1 here) is not the calldata selector, so
+      // stakedToken() is not dispatched, although the selector is still on the stack below.
+      const code = asm(
+        SELECTOR, cases(['same'], 'same'), REVERT,
+        { label: 'same' }, '6001', '80', '63cc7a262e', '14', { to: 'ret' }, '57',
+        '63cc7a262e', '81', '03', { to: 'ret' }, '57', '00',
+        { label: 'ret' }, '00'
+      );
+      expect([...pv.dispatchedSelectors(code)]).to.deep.equal([sel('same')]);
+      expect(pv.selectorCoverage(abi, code).present).to.deep.equal([]);
     });
 
-    it('recognises the via-IR dispatcher shapes', () => {
-      // DUP2 PUSH4 sel EQ PUSH1 dest JUMPI (an earlier case)
-      expect([...pv.dispatchedSelectors('0x8163cc7a262e14' + '60d6' + '57')]).to.deep.equal(['cc7a262e']);
-      // PUSH1 0xe0 SHR PUSH4 sel EQ PUSH1 dest JUMPI (a single or last case)
-      expect([...pv.dispatchedSelectors('0x60e01c63cc7a262e14' + '6023' + '57')]).to.deep.equal(['cc7a262e']);
-      // JUMPDEST PUSH4 sel SUB PUSH2 fallback JUMPI (jumps away when it differs)
-      expect([...pv.dispatchedSelectors('0x5b63cc7a262e03' + J)]).to.deep.equal(['cc7a262e']);
-      // ... PUSH1 dest JUMPI PUSH4 sel EQ PUSH1 dest JUMPI (the last case after an earlier one)
-      expect([...pv.dispatchedSelectors('0x60d65763cc7a262e14' + '604d' + '57')]).to.deep.equal(['cc7a262e']);
+    it('follows via-IR dispatchers: SUB cases, an extraction helper, and binary splits', () => {
+      // PUSH4 sel SUB PUSH2 fallback JUMPI: jumps away when the selector differs.
+      expect([...pv.dispatchedSelectors(asm(SELECTOR, '63cc7a262e', '03', { to: 'body' }, '57', '00', BODY))]).to.deep.equal(['cc7a262e']);
+      // Unoptimized via-IR: PUSH2 ret PUSH0 CALLDATALOAD PUSH2 helper JUMP; helper: SHR SWAP1 JUMP.
+      const helper = asm(
+        { to: 'ret' }, '5f', '35', { to: 'helper' }, '56',
+        { label: 'helper' }, '60e0', '1c', '90', '56',
+        { label: 'ret' }, '63cc7a262e', '03', { to: 'body' }, '57', '00', BODY
+      );
+      expect([...pv.dispatchedSelectors(helper)]).to.deep.equal(['cc7a262e']);
+      // Large legacy dispatchers split on a pivot (DUP1 PUSH4 pivot GT PUSH2 hi JUMPI).
+      const split = asm(
+        SELECTOR, '80', '6380000000', '11', { to: 'hi' }, '57', cases(['a']), REVERT,
+        { label: 'hi' }, cases(['b']), REVERT, BODY
+      );
+      expect([...pv.dispatchedSelectors(split)].sort()).to.deep.equal([sel('a'), sel('b')].sort());
+    });
+
+    it('reads the pre-0.5 selector extraction (DIV by 2**224, AND 0xffffffff)', () => {
+      const old = '6000' + '35' + '7c' + '01' + '00'.repeat(28) + '90' + '04' + '63ffffffff' + '16';
+      expect([...pv.dispatchedSelectors(asm(old, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
+    });
+
+    it('never reaches code that is not jumped to (a factory child, the metadata)', () => {
+      const fn = name => ({ type: 'function', name, inputs: [], outputs: [], stateMutability: 'view' });
+      const child = '6080604052' + SELECTOR + cases(['childOnly']).flat().map(p => (typeof p === 'string' ? p : '610000')).join('');
+      const code = asm(SELECTOR, cases(['parent']), REVERT, BODY, 'fe', child, 'fe', 'a264');
+      const cov = pv.selectorCoverage([fn('parent'), fn('childOnly')], code);
+      expect(cov.present).to.deep.equal(['parent']);
+      expect(cov.missing).to.deep.equal(['childOnly']);
     });
 
     it('classifies coverage: under half is an error, exactly half a warning', () => {
@@ -244,8 +288,7 @@ describe('@vinu/registry package', function () {
   describe('live ABI check against a fake RPC', () => {
     const fn = name => ({ type: 'function', name, inputs: [], outputs: [], stateMutability: 'view' });
     const abi = ['a', 'b', 'c', 'd'].map(fn);
-    const sel = name => keccak256(Buffer.from(`${name}()`)).slice(2, 10);
-    const codeWith = names => '0x' + names.map(n => `8063${sel(n)}14610100` + '57').join('') + '00';
+    const codeWith = names => asm(SELECTOR, cases(names), REVERT, BODY);
 
     function run(contracts, codes, storage = {}) {
       const fetchImpl = async (url, init) => {
@@ -305,42 +348,6 @@ describe('@vinu/registry package', function () {
       const { errors, warnings } = await run([row(P, codes[P], { implCodeHash: keccak256(codes[I]) })], codes, storage);
       expect(errors).to.deep.equal([]);
       expect(warnings).to.deep.equal([]);
-    });
-  });
-
-  describe('dispatcher scan stops at embedded child code', () => {
-    const fn = name => ({ type: 'function', name, inputs: [], outputs: [], stateMutability: 'view' });
-    const sel = name => keccak256(Buffer.from(`${name}()`)).slice(2, 10);
-    const dispatch = names => names.map(n => `8063${sel(n)}14610100` + '57').join('');
-
-    it("ignores a deployed child's dispatcher after the outer code ends", () => {
-      // outer: dispatches parent(); then INVALID, then a child's creation code
-      // (PUSH2 0x0180 PUSH1 0x40 MSTORE ...) whose dispatcher handles childOnly().
-      const code = '0x6080604052' + dispatch(['parent']) + '00' + 'fe' + '610180604052' + dispatch(['childOnly']);
-      const cov = pv.selectorCoverage([fn('parent'), fn('childOnly')], code);
-      expect(cov.present).to.deep.equal(['parent']);
-      expect(cov.missing).to.deep.equal(['childOnly']);
-    });
-
-    it("stops at an optimized via-IR child's prologue (PUSH1 0x80 DUP1 PUSH1 0x40 MSTORE) (Opus R6-1)", () => {
-      const code = '0x6080' + '80' + '604052' + dispatch(['parent']) + 'fe' + '6080' + '80' + '604052' + dispatch(['childOnly']);
-      const cov = pv.selectorCoverage([fn('parent'), fn('childOnly')], code);
-      expect(cov.present).to.deep.equal(['parent']);
-      expect(cov.missing).to.deep.equal(['childOnly']);
-    });
-
-    it("counts a via-IR case that follows the previous case's JUMPI POP", () => {
-      // DUP2 PUSH4 parent EQ PUSH1 JUMPI POP PUSH4 second EQ PUSH1 JUMPI
-      const code = '0x81' + `63${sel('parent')}14` + '60b2' + '57' + '50' + `63${sel('second')}14` + '602f' + '57';
-      expect(pv.selectorCoverage([fn('parent'), fn('second')], code).present).to.deep.equal(['parent', 'second']);
-    });
-
-    it('stops at the trailing metadata, and keeps scanning past an in-code INVALID', () => {
-      // An assert-style INVALID followed by ordinary code does not end the scan.
-      const code = '0x6080604052' + dispatch(['a']) + 'fe5b' + dispatch(['b']) + 'fe' + 'a264' + dispatch(['c']);
-      const cov = pv.selectorCoverage([fn('a'), fn('b'), fn('c')], code);
-      expect(cov.present).to.deep.equal(['a', 'b']);
-      expect(cov.missing).to.deep.equal(['c']);
     });
   });
 

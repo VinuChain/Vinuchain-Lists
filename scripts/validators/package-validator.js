@@ -210,67 +210,177 @@ function checkVinuswap(model) {
 }
 
 /**
- * The selectors solc's function dispatcher branches on. Heuristic: it recognises the
- * shapes solc emits for a dispatcher case, not every way bytecode can compare a value.
- * Walks the opcodes (so push data is never read as an opcode and nothing is matched at
- * a misaligned offset) and keeps a 1- to 4-byte PUSH immediate only when it is one
- * dispatcher case: the selector compared with the calldata selector already on the
- * stack, and the result feeding a conditional jump to a constant destination:
- *   `DUPn|SHR|JUMPDEST|JUMPI|POP PUSHn sel EQ|SUB PUSHm dest JUMPI` (legacy codegen's `DUP1 ... EQ`;
- *     via-IR's `DUP2 ... EQ`, a last case straight after `SHR` or after the previous
- *     case's `JUMPI` or `JUMPI POP`, or a `SUB` that jumps away
- *     when the selector differs), or
- *   `PUSHn sel DUP2 EQ PUSHm dest JUMPI`.
- * solc pushes each selector with the shortest
- * PUSH that fits (PUSH3 for 0x00115269), so the immediate is left-padded to 4 bytes.
- * A value the code only compares (`x == 0xcc7a262e` in a function body, whose result
- * is returned rather than jumped on) or pushes to build calldata for another contract
- * is not a dispatcher case and is not counted.
+ * The selectors the contract's function dispatcher branches on. Heuristic, but
+ * driven by data flow rather than byte patterns: a small abstract interpreter runs
+ * the code from offset 0 along constant jumps (both sides of every JUMPI), tracking
+ * one value: the calldata selector, `CALLDATALOAD(0) >> 224` (or, in old solc,
+ * `CALLDATALOAD(0) / 2**224 & 0xffffffff`). A selector counts only when that value
+ * is compared (EQ or SUB) with a constant of at most 4 bytes and the result decides
+ * a JUMPI. A function body compares its arguments, never the selector, so
+ * `x == 0xcc7a262e` in a body does not count; code that is never jumped to (a
+ * factory's embedded child creation code, the metadata) is never reached.
  *
- * The walk stops where the outer contract's code ends: at the first instruction-
- * aligned INVALID (0xfe) that is followed by the trailing metadata (0xa264 /
- * 0xa265) or by another contract's prologue (`PUSH1|PUSH2 <ptr> [DUP1...] PUSH1 0x40 MSTORE`;
- * optimized via-IR code has a DUP1 there).
- * solc appends the creation code of contracts it deploys (a factory's pools) after
- * that INVALID, and their dispatchers must not count for the outer contract.
+ * Once the selector exists, a path continues only through the instructions a
+ * dispatcher uses (stack ops, comparisons, jumps); the first other instruction
+ * is a function body or the fallback, and the path ends there. A missing selector
+ * means no dispatcher branch on it was found, which for solc output means the
+ * contract has no such function; a dispatcher built some other way would miss.
  */
-const CODE_END_AFTER_INVALID = /^(a26[45]|60[0-9a-f]{2}(?:80)*604052|61[0-9a-f]{4}(?:80)*604052)/;
+const DISPATCH_STEP_BUDGET = 2000000;
 
-function dispatchedSelectors(code) {
+// [pops, pushes] for every opcode handled generically; absent = handled below or stops.
+const STACK_EFFECT = (() => {
+  const e = {};
+  const set = (ops, pops, pushes) => ops.forEach((op) => { e[op] = [pops, pushes]; });
+  set([0x01, 0x02, 0x05, 0x06, 0x07, 0x0a, 0x0b, 0x10, 0x11, 0x12, 0x13, 0x17, 0x18, 0x1a, 0x1b, 0x1d, 0x20], 2, 1);
+  set([0x08, 0x09], 3, 1);
+  set([0x19, 0x31, 0x3b, 0x3f, 0x40, 0x49, 0x51, 0x54, 0x5c], 1, 1);
+  set([0x30, 0x32, 0x33, 0x34, 0x36, 0x38, 0x3a, 0x3d, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x4a, 0x58, 0x59, 0x5a], 0, 1);
+  set([0x37, 0x39, 0x3e, 0x5e], 3, 0);
+  set([0x3c], 4, 0);
+  set([0x52, 0x53, 0x55, 0x5d], 2, 0);
+  set([0x50], 1, 0);
+  set([0x5b], 0, 0);
+  for (let n = 0; n <= 4; n += 1) e[0xa0 + n] = [2 + n, 0];
+  e[0xf0] = [3, 1];
+  e[0xf1] = [7, 1];
+  e[0xf2] = [7, 1];
+  e[0xf4] = [6, 1];
+  e[0xf5] = [4, 1];
+  e[0xfa] = [6, 1];
+  return e;
+})();
+
+// After the selector exists, only these continue a path (dispatcher vocabulary).
+const DISPATCH_OPS = new Set([0x03, 0x04, 0x10, 0x11, 0x14, 0x15, 0x16, 0x1c, 0x50, 0x56, 0x57, 0x5b, 0x5f]);
+const isDispatchOp = (op) => DISPATCH_OPS.has(op) || (op >= 0x60 && op <= 0x9f);
+
+const constValue = (token) => (token.startsWith('C:') ? token.slice(2) : null);
+const isSelectorConst = (token) => {
+  const v = constValue(token);
+  return v !== null && v.length <= 8;
+};
+
+function decodeOps(code) {
   const hex = String(code || '').toLowerCase().replace(/^0x/, '');
   const ops = [];
+  const indexAt = new Map();
   for (let i = 0; i + 2 <= hex.length; ) {
     const op = parseInt(hex.slice(i, i + 2), 16);
-    if (op === 0xfe && CODE_END_AFTER_INVALID.test(hex.slice(i + 2, i + 16))) break;
+    const offset = i / 2;
     i += 2;
     let immediate = null;
     if (op >= 0x60 && op <= 0x7f) {
       const n = op - 0x5f;
-      if (i + n * 2 <= hex.length) immediate = hex.slice(i, i + n * 2);
+      immediate = hex.slice(i, i + n * 2).padEnd(n * 2, '0');
       i += n * 2;
     }
+    indexAt.set(offset, ops.length);
     ops.push([op, immediate]);
   }
-  const SUB = 0x03;
-  const EQ = 0x14;
-  const SHR = 0x1c;
-  const POP = 0x50;
-  const JUMPI = 0x57;
-  const JUMPDEST = 0x5b;
-  const DUP2 = 0x81;
-  const at = k => (ops[k] ? ops[k][0] : undefined);
-  // `PUSHm dest JUMPI` at k: a conditional jump to a constant destination.
-  const jumpsOn = k => at(k) >= 0x60 && at(k) <= 0x62 && at(k + 1) === JUMPI;
-  // What leaves the calldata selector on top of the stack just before a case's PUSH.
-  const selectorOnTop = op =>
-    (op >= 0x80 && op <= 0x8f) || op === SHR || op === JUMPDEST || op === JUMPI || op === POP;
+  return { ops, indexAt };
+}
+
+function dispatchedSelectors(code) {
+  const { ops, indexAt } = decodeOps(code);
   const selectors = new Set();
-  for (let k = 0; k < ops.length; k++) {
-    const [op, immediate] = ops[k];
-    if (op < 0x60 || op > 0x63 || immediate === null) continue; // PUSH1..PUSH4 only
-    const compareForm = selectorOnTop(at(k - 1)) && (at(k + 1) === EQ || at(k + 1) === SUB) && jumpsOn(k + 2);
-    const dup2Form = at(k + 1) === DUP2 && at(k + 2) === EQ && jumpsOn(k + 3);
-    if (compareForm || dup2Form) selectors.add(immediate.padStart(8, '0'));
+  const seen = new Set();
+  const work = [[0, []]];
+  let steps = 0;
+  const jumpTarget = (token) => {
+    const v = constValue(token);
+    if (v === null || v.length > 8) return null;
+    const index = indexAt.get(parseInt(v || '0', 16));
+    return index !== undefined && ops[index][0] === 0x5b ? index : null;
+  };
+  while (work.length && steps < DISPATCH_STEP_BUDGET) {
+    let [k, stack] = work.pop();
+    for (;;) {
+      if (k >= ops.length || stack.length > 64) break;
+      const key = k + '|' + stack.join(',');
+      if (seen.has(key)) break;
+      seen.add(key);
+      steps += 1;
+      const [op, immediate] = ops[k];
+      const hasSelector = stack.some((t) => t === 'S' || t === 'S0');
+      if (hasSelector && !isDispatchOp(op)) break;
+      const pop = () => (stack.length ? stack.pop() : undefined);
+      if (op === 0x5f || (op >= 0x60 && op <= 0x7f)) {
+        stack = [...stack, 'C:' + (op === 0x5f ? '' : immediate.replace(/^0+/, ''))];
+        k += 1;
+        continue;
+      }
+      if (op >= 0x80 && op <= 0x8f) {
+        const n = op - 0x7f;
+        if (stack.length < n) break;
+        stack = [...stack, stack[stack.length - n]];
+        k += 1;
+        continue;
+      }
+      if (op >= 0x90 && op <= 0x9f) {
+        const n = op - 0x8f;
+        if (stack.length < n + 1) break;
+        stack = [...stack];
+        const top = stack.length - 1;
+        [stack[top], stack[top - n]] = [stack[top - n], stack[top]];
+        k += 1;
+        continue;
+      }
+      stack = [...stack];
+      if (op === 0x35) { // CALLDATALOAD
+        const offset = pop();
+        if (offset === undefined) break;
+        stack.push(offset === 'C:' ? 'CD0' : '?');
+      } else if (op === 0x1c) { // SHR(shift, value)
+        const shift = pop();
+        const value = pop();
+        if (value === undefined) break;
+        stack.push(shift === 'C:e0' && value === 'CD0' ? 'S' : '?');
+      } else if (op === 0x04) { // DIV(a, b)
+        const a = pop();
+        const b = pop();
+        if (b === undefined) break;
+        stack.push(a === 'CD0' && b === 'C:1' + '0'.repeat(56) ? 'S0' : '?');
+      } else if (op === 0x16) { // AND
+        const a = pop();
+        const b = pop();
+        if (b === undefined) break;
+        const masked = (x, y) => (x === 'S0' || x === 'S') && y === 'C:ffffffff';
+        stack.push(masked(a, b) || masked(b, a) ? 'S' : '?');
+      } else if (op === 0x14 || op === 0x03) { // EQ, SUB
+        const a = pop();
+        const b = pop();
+        if (b === undefined) break;
+        const compares = (x, y) => x === 'S' && isSelectorConst(y);
+        if (compares(a, b)) stack.push('Q:' + constValue(b).padStart(8, '0'));
+        else if (compares(b, a)) stack.push('Q:' + constValue(a).padStart(8, '0'));
+        else stack.push('?');
+      } else if (op === 0x15) { // ISZERO
+        const a = pop();
+        if (a === undefined) break;
+        stack.push(a.startsWith('Q:') ? a : '?');
+      } else if (op === 0x56) { // JUMP
+        const target = jumpTarget(pop() || '');
+        if (target === null) break;
+        k = target;
+        continue;
+      } else if (op === 0x57) { // JUMPI
+        const dest = pop();
+        const cond = pop();
+        if (cond === undefined) break;
+        if (cond.startsWith('Q:')) selectors.add(cond.slice(2));
+        const target = jumpTarget(dest);
+        if (target !== null) work.push([target, stack]);
+      } else if (STACK_EFFECT[op]) {
+        const [pops, pushes] = STACK_EFFECT[op];
+        if (stack.length < pops) break;
+        stack.length -= pops;
+        for (let n = 0; n < pushes; n += 1) stack.push('?');
+      } else {
+        break; // STOP, RETURN, REVERT, INVALID, SELFDESTRUCT or an undefined opcode
+      }
+      k += 1;
+    }
   }
   return selectors;
 }

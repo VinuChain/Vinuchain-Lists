@@ -24,11 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with VinuChain mainnet: `eth_chainId`, `eth_getCode`/codeHash, Controller
   `defaultTickSpacing`, and the function selectors of each mainnet contract row's ABI against
   its deployed dispatcher; testnet rows and ABIs with no mainnet row, such as `VinuSwapPool`,
-  `TieredDiscount` and `WETH9`, are not compared). The selector check is a heuristic: it
-  counts a selector only where the bytecode has a solc dispatcher case for it (the selector
-  compared with the calldata selector and the result jumped on, legacy and via-IR shapes),
-  stops at the end of the outer contract so a factory's embedded child code does not count,
-  and checks a proxy against its shell and EIP-1967 implementation together.
+  `TieredDiscount` and `WETH9`, are not compared). The selector check is a heuristic built on
+  a small abstract interpreter: it follows the code's control flow from offset 0, tracks the
+  calldata selector (`CALLDATALOAD(0) >> 224`, or the pre-0.5 `DIV`/`AND` form), and counts a
+  selector only where that value is compared with it and the result decides a jump. A
+  comparison in a function body, or code that is never jumped to (a factory's embedded child
+  code), does not count. A proxy is checked against its shell and EIP-1967 implementation
+  together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`
@@ -39,7 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - VinuSwap fee tiers record `tickSpacing.current` for every tier: a number is the
   Controller's default for new pools, `0` means it has none (`createStandardPool` reverts).
   An absent generation means the spacing was not recorded; `getTickSpacing` returns
-  `undefined` for it rather than reporting the tier unavailable.
+  `undefined` for it rather than reporting the tier unavailable. The `FeeTier` type makes
+  `tickSpacing.current` a required number. Generation tags must name a real month
+  (`legacy-YYYY-01` to `-12`).
 - `docs/consumers.md`: migration map for VinuSwap-Frontend.
 - Manual `publish-npm.yml` workflow (dry run by default).
 
@@ -59,7 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row, dated from the archived contract's deployment block or transaction, and pins each
   row's `codeHash` to its own address. All archived rows are dated and hashed before the
   first transaction; a row that moves to a new address never keeps the old contract's
-  hash, and a curated `artifact` survives a rerun for the same deployment.
+  hash, a curated `artifact` survives a rerun for the same deployment, and every row it
+  writes carries the verified target `chainId`, so newly inserted rows pass the schema.
 - Testnet `VNSRegistrarController` is the pause-enabled `0x67f98d…1695` (the F3 swap);
   `0x313b4C…Db14` is archived as `RetiredVNSRegistrarController`. The superseded testnet
   Quota proxy and `QuotaContract` are tagged `legacy-2024-04`.

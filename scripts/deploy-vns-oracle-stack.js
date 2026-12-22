@@ -211,21 +211,27 @@ function mergeInfoContract(row, patch) {
   return next;
 }
 
-function upsertInfoContract(info, name, patch) {
+/**
+ * Writes row `name` for a contract on `chainId` (the chain the run verified it is
+ * talking to). A new row gets every field the contract schema requires, chainId
+ * included; an existing row is updated with mergeInfoContract.
+ */
+function upsertInfoContract(info, chainId, name, patch) {
+  if (!Number.isInteger(chainId)) throw new Error(`${name}: chainId must be the verified target chain id`);
   const index = info.contracts.findIndex((contract) => contract.name === name);
   if (index === -1) {
-    info.contracts.push(mergeInfoContract({ name }, patch));
+    info.contracts.push(mergeInfoContract({ name }, { ...patch, chainId }));
   } else {
-    info.contracts[index] = mergeInfoContract(info.contracts[index], patch);
+    info.contracts[index] = mergeInfoContract(info.contracts[index], { ...patch, chainId });
   }
 }
 
-function renameInfoContract(info, from, to, patch) {
+function renameInfoContract(info, chainId, from, to, patch) {
   const index = info.contracts.findIndex((contract) => contract.name === from);
   if (index !== -1) {
-    info.contracts[index] = mergeInfoContract({ ...info.contracts[index], name: to }, patch);
+    info.contracts[index] = mergeInfoContract({ ...info.contracts[index], name: to }, { ...patch, chainId });
   } else {
-    upsertInfoContract(info, to, patch);
+    upsertInfoContract(info, chainId, to, patch);
   }
 }
 
@@ -277,7 +283,7 @@ async function archivedGeneration(provider, record, info, rowName) {
   const row = info.contracts.find((contract) => contract.name === rowName);
   const sameContract =
     row && record && row.address && record.address && row.address.toLowerCase() === record.address.toLowerCase();
-  if (sameContract && /^legacy-\d{4}-\d{2}$/.test(row.generation || '')) return row.generation;
+  if (sameContract && /^legacy-\d{4}-(0[1-9]|1[0-2])$/.test(row.generation || '')) return row.generation;
   throw new Error(
     `${rowName}: cannot date the archived contract ${record && record.address} (no blockNumber or transactionHash in deployment-testnet.json, and info.json has no legacy generation for that address)`,
   );
@@ -796,7 +802,7 @@ async function main() {
     deployment.smoke.priceWei = renewalQuote.base;
   }
 
-  renameInfoContract(info, 'DummyOracle', 'LegacyDummyOracle', {
+  renameInfoContract(info, targetChainId, 'DummyOracle', 'LegacyDummyOracle', {
     artifact: 'DummyOracle',
     generation: archived.LegacyDummyOracle.generation,
     codeHash: archived.LegacyDummyOracle.codeHash,
@@ -806,7 +812,7 @@ async function main() {
       'Legacy static USD price oracle retained for provenance; no longer used by the active VNS registrar controller.',
   });
   if (isOracleStackRedeploy) {
-    upsertInfoContract(info, 'PreviousVinuUsdOracle', {
+    upsertInfoContract(info, targetChainId, 'PreviousVinuUsdOracle', {
       artifact: 'VinuUsdOracle',
       generation: archived.PreviousVinuUsdOracle.generation,
       codeHash: archived.PreviousVinuUsdOracle.codeHash,
@@ -815,7 +821,7 @@ async function main() {
       description:
         'Previous active VC/USD conversion oracle retained after the mutable USD-curve stack redeploy.',
     });
-    upsertInfoContract(info, 'PreviousExponentialPremiumPriceOracle', {
+    upsertInfoContract(info, targetChainId, 'PreviousExponentialPremiumPriceOracle', {
       artifact: 'ExponentialPremiumPriceOracle',
       generation: archived.PreviousExponentialPremiumPriceOracle.generation,
       codeHash: archived.PreviousExponentialPremiumPriceOracle.codeHash,
@@ -824,7 +830,7 @@ async function main() {
       description:
         'Previous active VNS price oracle retained after the mutable USD-curve stack redeploy.',
     });
-    upsertInfoContract(info, 'PreviousVNSRegistrarController', {
+    upsertInfoContract(info, targetChainId, 'PreviousVNSRegistrarController', {
       artifact: 'ETHRegistrarController',
       generation: archived.PreviousVNSRegistrarController.generation,
       codeHash: archived.PreviousVNSRegistrarController.codeHash,
@@ -833,7 +839,7 @@ async function main() {
       description:
         'Previous active VNS registrar controller retained after the mutable USD-curve stack redeploy.',
     });
-    upsertInfoContract(info, 'PreviousVNSBulkRenewal', {
+    upsertInfoContract(info, targetChainId, 'PreviousVNSBulkRenewal', {
       artifact: 'StaticBulkRenewal',
       generation: archived.PreviousVNSBulkRenewal.generation,
       codeHash: archived.PreviousVNSBulkRenewal.codeHash,
@@ -843,14 +849,14 @@ async function main() {
         'Previous active VNS bulk renewal helper retained after the mutable USD-curve stack redeploy.',
     });
   }
-  upsertInfoContract(info, 'VinuUsdOracle', {
+  upsertInfoContract(info, targetChainId, 'VinuUsdOracle', {
     address: oracleDeployment.address,
     codeHash: await deployedCodeHash(provider, oracleDeployment.address, 'VinuUsdOracle'),
     type: 'oracle',
     description:
       'Automated VC/USD conversion oracle used by the active VNS price oracle to enforce current VC name costs. Scheduled updates are sourced from CoinGecko and guarded by VinuSwap V3 TWAP fallback pricing.',
   });
-  upsertInfoContract(info, 'LegacyExponentialPremiumPriceOracle', {
+  upsertInfoContract(info, targetChainId, 'LegacyExponentialPremiumPriceOracle', {
     artifact: 'ExponentialPremiumPriceOracle',
     generation: archived.LegacyExponentialPremiumPriceOracle.generation,
     codeHash: archived.LegacyExponentialPremiumPriceOracle.codeHash,
@@ -859,14 +865,14 @@ async function main() {
     description:
       'Legacy VNS premium price oracle that read the static DummyOracle before the real oracle-stack switch.',
   });
-  upsertInfoContract(info, 'ExponentialPremiumPriceOracle', {
+  upsertInfoContract(info, targetChainId, 'ExponentialPremiumPriceOracle', {
     address: priceOracleDeployment.address,
     codeHash: await deployedCodeHash(provider, priceOracleDeployment.address, 'ExponentialPremiumPriceOracle'),
     type: 'oracle',
     description:
       'Active ENS exponential premium price oracle for VNS testnet registrations. It converts the owner-governed USD rent curve into the enforced VC payment amount using VinuUsdOracle at quote time.',
   });
-  upsertInfoContract(info, 'LegacyVNSRegistrarController', {
+  upsertInfoContract(info, targetChainId, 'LegacyVNSRegistrarController', {
     artifact: 'ETHRegistrarController',
     generation: archived.LegacyVNSRegistrarController.generation,
     codeHash: archived.LegacyVNSRegistrarController.codeHash,
@@ -875,7 +881,7 @@ async function main() {
     description:
       'Legacy VNS registrar controller retained for provenance after controller permissions were moved to the real oracle stack.',
   });
-  upsertInfoContract(info, 'VNSRegistrarController', {
+  upsertInfoContract(info, targetChainId, 'VNSRegistrarController', {
     artifact: 'ETHRegistrarController',
     address: controllerDeployment.address,
     codeHash: await deployedCodeHash(provider, controllerDeployment.address, 'VNSRegistrarController'),
@@ -883,7 +889,7 @@ async function main() {
     description:
       'Active patched ENS registrar controller that registers .vinu names, reads the real VinuUsdOracle-backed price oracle, and writes VNS reverse records.',
   });
-  upsertInfoContract(info, 'LegacyVNSBulkRenewal', {
+  upsertInfoContract(info, targetChainId, 'LegacyVNSBulkRenewal', {
     artifact: 'StaticBulkRenewal',
     generation: archived.LegacyVNSBulkRenewal.generation,
     codeHash: archived.LegacyVNSBulkRenewal.codeHash,
@@ -892,7 +898,7 @@ async function main() {
     description:
       'Legacy bulk renewal helper that targets the pre-switch VNS registrar controller.',
   });
-  upsertInfoContract(info, 'VNSBulkRenewal', {
+  upsertInfoContract(info, targetChainId, 'VNSBulkRenewal', {
     artifact: 'StaticBulkRenewal',
     address: bulkDeployment.address,
     codeHash: await deployedCodeHash(provider, bulkDeployment.address, 'VNSBulkRenewal'),
