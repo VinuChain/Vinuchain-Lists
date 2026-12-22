@@ -947,10 +947,18 @@ async function broadcastWithRetries(provider, signer, oracle, answer, sourceTag)
   for (let attempt = 1; attempt <= BROADCAST_MAX_ATTEMPTS; attempt++) {
     try {
       const overrides = await feeOverrides(provider, attempt);
+      // Add gasLimit headroom so back-to-back updates in the same second do not
+      // OOG when eth_estimateGas sees an unchanged updatedAt slot (saving 2,800
+      // gas on the SSTORE no-op) while the mined block has a newer timestamp.
+      if (typeof oracle.setLatestAnswer?.estimateGas === 'function') {
+        const estimatedGas = await oracle.setLatestAnswer.estimateGas(answer, sourceTag);
+        overrides.gasLimit = (BigInt(estimatedGas) * 13n) / 10n;
+      }
       logger.info('broadcasting oracle update', {
         attempt,
         maxAttempts: BROADCAST_MAX_ATTEMPTS,
         nonce,
+        gasLimit: overrides.gasLimit?.toString() || null,
         feeOverrides: {
           maxFeePerGas: overrides.maxFeePerGas?.toString() || null,
           maxPriorityFeePerGas:
