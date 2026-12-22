@@ -557,6 +557,22 @@ describe('@vinu/registry package', function () {
       // budget (Codex WH-AI R18 F1). It takes 124,425 steps; inside 130,000 it also pins that a widened
       // slot stays unknown when a later visit brings a constant again (149,445 steps otherwise).
       expect([...pv.dispatchedSelectors('0x608060405260043610601e575f3560e01c806326121ff01460a157601f565b5b60595b6018811115609f5760595b601881111560945760595b601881111560895760595b6018811115607e5760595b6018811115607357603c5b80156068576001810390506059565b50600b81039050604e565b50600b810390506043565b50600b810390506038565b50600b81039050602d565b50600b810390506022565b005b60a760a9565b005b56fea2646970667358221220cbed0a8ba809804c3a55e4f5c567b401c9ebedd06521faa21cf1a69b847150aa64736f6c634300081c0033', 130000)]).to.deep.equal(['26121ff0']);
+      // Documented limits (Opus R18-1): an inner loop of 10 run 10 times changes its counter more than
+      // 64 times in all, so after `for { let i := 10 } i { ... } { for { j := 10 } j { j := sub(j, 1) } {} }`
+      // the dead `if j { if eq(s, 0xdeadbeef) { stop() } }` counts; and a constant reaching one jump
+      // destination by many paths widens too: `t := 100000` less any subset of 1, 2, 4, ... behind
+      // `if callvalue()`, then `if lt(t, 10) { if eq(s, 0xdeadbeef) { stop() } }`, is exact over 6 branches
+      // (64 paths) and widens over 7. (A selector shift widened this way reads as missing: from 289 above.)
+      expect([...pv.dispatchedSelectors('0x600436106051575f3560e01c5f600a805b603357506027575b6326121ff0146025575f80fd5b005b63deadbeef8103601857005b9050600a90815b60465760019003806010565b90600190039081603a565b5f80fd')].sort()).to.deep.equal(['26121ff0', 'deadbeef']);
+      expect([...pv.dispatchedSelectors('0x620186a034607c575b346074575b34606c575b346064575b34605c575b346054575b60043610605057600a5f3560e01c91106044575b6326121ff0146042575f80fd5b005b63deadbeef8103603557005b5f80fd5b602090036021565b60109003601c565b600890036017565b600490036012565b60029003600d565b60019003600856')]).to.deep.equal(['26121ff0']);
+      expect([...pv.dispatchedSelectors('0x620186a0346089575b346081575b346079575b346071575b346069575b346061575b346059575b60043610605557600a5f3560e01c91106049575b6326121ff0146047575f80fd5b005b63deadbeef8103603a57005b5f80fd5b604090036026565b602090036021565b60109003601c565b600890036017565b600490036012565b60029003600d565b60019003600856')].sort()).to.deep.equal(['26121ff0', 'deadbeef']);
+      // The budget bounds memory: a recursive `fib` in `receive()` (solc 0.8.28, optimizer on) grows its
+      // stack toward 1024 items, and steps on a deep stack cost more, so 300,000 steps run out in well
+      // under a second instead of about 17 s and 1.85 GB (Opus R18-2).
+      expect(() => pv.dispatchedSelectors('0x608060405236601557600f346019565b5f819055005b5f5ffd5b5f60028210156026575090565b603560316002846062565b6019565b604060316001856062565b604891906072565b92915050565b634e487b7160e01b5f52601160045260245ffd5b818103818111156048576048604e565b808201808211156048576048604e56fea264697066735822122033d7542d29ce33540c0995b6b896744a301718b2cbea44e924ae9826d4f3934364736f6c634300081c0033', 300000)).to.throw(/incomplete/);
+      // The weighting itself: 512 pushed items, then 3,000 instructions, are 3,513 plain steps but over
+      // 100,000 weighted ones (33 each on a 512-item stack), so a 10,000-step budget runs out.
+      expect(() => pv.dispatchedSelectors('0x' + '6001'.repeat(512) + '5b'.repeat(3000) + '00', 10000)).to.throw(/incomplete/);
       // Documented limit: the same loop from 100 runs past the widening, so its counter reads as unknown
       // and the dead `deadbeef` case counts.
       expect([...pv.dispatchedSelectors('0x60043610603a575f3560e01c6064805b6031576025575b6326121ff0146023575f80fd5b005b63deadbeef8103601657005b6001900380600f565b5f80fd')].sort()).to.deep.equal(['26121ff0', 'deadbeef']);

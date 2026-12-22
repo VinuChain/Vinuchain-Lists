@@ -259,10 +259,15 @@ function checkVinuswap(model) {
  * behind a guard's short side, or after a branch (OpenZeppelin's
  * TransparentUpgradeableProxy admin functions), reads as having none, unless its
  * fallback has the dispatcher shape just described. An unknown condition (CALLVALUE,
- * storage, a loop counter that changes more than WIDEN_AFTER times at its loop head,
- * counting every entry to the loop, or a jump destination computed from constants that
- * changes that often) takes either side independently each time it is tested, so a case reachable
- * only under contradictory outcomes of the same value can count. Code that is
+ * storage, or a widened constant, below) takes either side independently each time it is
+ * tested, so a case reachable only under contradictory outcomes of the same value can
+ * count. A constant that changes more than WIDEN_AFTER times at one jump destination in
+ * one context reads as unknown there: a loop counter, counting every entry to the loop (so
+ * an inner loop of 10 run 10 times widens), or a value reaching it by many different
+ * paths. A case that depends on it can then count although it is unreachable, and a
+ * function reads as missing when the widened value is the selector's shift or the constant
+ * it is compared with (a shift counted down by a loop of more than WIDEN_AFTER
+ * iterations). Code that is
  * never jumped to (a factory's embedded child creation code, the metadata) is never
  * reached, and a path that would overflow the EVM's 1024-item stack halts as the EVM
  * would.
@@ -271,8 +276,10 @@ function checkVinuswap(model) {
  * output means the contract has no such function; a dispatcher built some other way
  * (a computed jump table, Vyper) would miss, and so would a function the optimizer
  * compiled away (solc 0.8.28 via-IR folds a function whose body only reverts into the
- * fallback's revert, leaving no branch on its selector at all). If the analysis exceeds its step budget
- * it throws instead of returning a partial set.
+ * fallback's revert, leaving no branch on its selector at all), and so would one behind
+ * a widened selector shift or comparison (above). If the analysis exceeds its step budget
+ * it throws instead of returning a partial set; a step on a stack deeper than 15 items
+ * costs more, so the budget bounds memory as well as time.
  */
 const DISPATCH_STEP_BUDGET = 2000000;
 
@@ -314,8 +321,9 @@ const TWO_POW_224 = 'C:1' + '0'.repeat(56);
 const EVM_STACK_LIMIT = 1024;
 // After a stack slot's constant has changed this many times between visits to one JUMPDEST
 // in one context (a loop counter), it reads as unknown there from then on, so loops converge.
-// Changes are counted per slot, so an outer loop's counter, which an inner loop's head sees
-// change once per outer iteration, stays exact while the inner counter widens. The context
+// Changes are counted per slot, so an inner loop's iterations do not count against an outer
+// loop's counter, which changes at the inner head only once per outer iteration: it widens
+// there only after more than WIDEN_AFTER outer iterations in all. The context
 // is the stack with every constant except a pushed jump destination blanked: calls to a
 // shared helper from different sites carry different return addresses and are counted
 // apart, while the iterations of one loop share it.
@@ -483,7 +491,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         excl = common.join(',');
         seen.set(key, common);
       } else seen.set(key, excl ? excl.split(',') : []);
-      steps += 1;
+      // A step costs more on a deep stack: each state keeps its whole stack (up to 1024
+      // items) in its key, so the budget bounds memory as well as time.
+      steps += 1 + (stack.length >> 4);
       if (steps > budget) {
         throw new Error(`dispatcher analysis exceeded ${budget} steps (incomplete, not a missing selector)`);
       }

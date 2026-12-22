@@ -45,9 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pushed return addresses on the stack, so calls to a shared helper from different sites are not
   a loop; a constant computed by those operations is data, even when it equals a jump
   destination), it reads as unknown there from then on, so loop counters converge, and changes
-  are counted per slot, so an inner loop's head, where an outer loop's counter changes only once
-  per outer iteration, does not widen it), and a selector a failed case has ruled out does not
-  match a later case; a side on which no selector is left (counting those ruled out) is not
+  are counted per slot, so an inner loop's iterations do not count against an outer loop's
+  counter, which changes at the inner head only once per outer iteration and widens there only
+  after more than 64 outer iterations in all), and a selector a failed case has ruled out does
+  not match a later case; a side on which no selector is left (counting those ruled out) is not
   followed, and neither is the guard's short side, where no case can count. Paths that rejoin
   share one state, which runs again only when a path rules out fewer selectors, so the work is
   no longer exponential in the subsets of failed cases (it can still grow quadratically in the
@@ -63,13 +64,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guard) reads as having those functions; a contract that dispatches only from its fallback
   (OpenZeppelin's TransparentUpgradeableProxy admin functions) reads as having none, unless its
   fallback has the dispatcher shape just described; a condition the check cannot evaluate
-  (`CALLVALUE`, storage, or a loop counter that changes more than 64 times at its loop head,
-  counting every entry to the loop, or a jump destination computed from constants that changes
-  that often) takes either side each time it is tested, so a case reachable only under
-  contradictory outcomes of the same value can count; and a function the optimizer compiles away
-  (solc 0.8.28 via-IR drops a revert-only function into the fallback's revert) reads as missing.
-  An analysis that exceeds its step budget is reported as "selector check incomplete", never as
-  missing functions. A proxy is checked against its shell and EIP-1967 implementation together.
+  (`CALLVALUE`, storage, or a widened constant) takes either side each time it is tested, so a
+  case reachable only under contradictory outcomes of the same value can count; a constant
+  widens when it changes more than 64 times at one jump destination in one context, whether it
+  is a loop counter (counting every entry to the loop, so an inner loop of 10 run 10 times
+  widens) or a value reaching it by many paths, and then a case that depends on it can count
+  although it is unreachable, and a function reads as missing when the widened value is the
+  selector's shift or the constant it is compared with (a shift counted down by a loop of more
+  than 64 iterations); and a function the optimizer compiles away (solc 0.8.28 via-IR drops a
+  revert-only function into the fallback's revert) reads as missing. An analysis that exceeds
+  its step budget (a step on a stack deeper than 15 items costs more, so the budget bounds
+  memory too) is reported as "selector check incomplete", never as missing functions. A proxy is
+  checked against its shell and EIP-1967 implementation together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`
