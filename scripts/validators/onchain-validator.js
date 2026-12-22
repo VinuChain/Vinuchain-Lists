@@ -75,6 +75,27 @@ const EIP1967_IMPL_SLOT =
   '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.ONCHAIN_RPC_TIMEOUT_MS || 10_000);
+const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+const DEFAULT_MAX_RETRIES = Number(process.env.ONCHAIN_RPC_MAX_RETRIES || 3);
+const DEFAULT_RETRY_BASE_MS = Number(process.env.ONCHAIN_RPC_RETRY_BASE_MS || 250);
+const MAX_RETRY_DELAY_MS = 5_000;
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function retryDelayMs(response, attempt, baseMs) {
+  const retryAfter = response.headers && typeof response.headers.get === 'function'
+    ? response.headers.get('retry-after')
+    : null;
+  if (retryAfter !== null) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(seconds * 1000, MAX_RETRY_DELAY_MS);
+    }
+  }
+  return Math.min(baseMs * (2 ** attempt), MAX_RETRY_DELAY_MS);
+}
 
 function rpcUrlsForChain(chainId) {
   const envByChain = {
@@ -93,43 +114,52 @@ function rpcUrlsForChain(chainId) {
 }
 
 /**
- * Minimal JSON-RPC POST with an abort timeout. Returns the `result` field or
+ * Minimal JSON-RPC POST with an abort timeout and bounded backoff retries on
+ * transient HTTP statuses (429/502/503/504). Returns the `result` field or
  * throws. Injectable `fetchImpl` keeps the module unit-testable without a
  * network.
  */
 async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      signal: controller.signal,
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
-    }
-    let payload;
+  const maxRetries = Math.max(0, DEFAULT_MAX_RETRIES);
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      payload = JSON.parse(text);
+      const response = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: controller.signal,
+      });
+      const text = await response.text();
+      if (!response.ok) {
+        if (RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxRetries) {
+          clearTimeout(timer);
+          await sleep(retryDelayMs(response, attempt, DEFAULT_RETRY_BASE_MS));
+          continue;
+        }
+        throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
+      }
+      let payload;
+      try {
+        payload = JSON.parse(text);
+      } catch (e) {
+        throw new Error(`invalid JSON-RPC response for ${method}: ${e.message}`);
+      }
+      if (payload.error) {
+        throw new Error(
+          `${method} JSON-RPC error ${payload.error.code ?? 'unknown'}: ${payload.error.message ?? ''}`.trim()
+        );
+      }
+      return payload.result;
     } catch (e) {
-      throw new Error(`invalid JSON-RPC response for ${method}: ${e.message}`);
+      if (e && e.name === 'AbortError') {
+        throw new Error(`${method} timed out after ${timeoutMs}ms`);
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
     }
-    if (payload.error) {
-      throw new Error(
-        `${method} JSON-RPC error ${payload.error.code ?? 'unknown'}: ${payload.error.message ?? ''}`.trim()
-      );
-    }
-    return payload.result;
-  } catch (e) {
-    if (e && e.name === 'AbortError') {
-      throw new Error(`${method} timed out after ${timeoutMs}ms`);
-    }
-    throw e;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
