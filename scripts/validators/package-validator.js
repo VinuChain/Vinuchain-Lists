@@ -619,13 +619,12 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
           const padding = hi < 4 ? 256 ** (4 - hi) : 1;
           const ruledOut = excl ? excl.split(',') : [];
           const feasible = value >= slo && value <= shi && value % padding === 0 && !ruledOut.includes(sel);
-          // The no-match side rules the value out: it narrows the range at an end, and
-          // is remembered inside it.
+          // The no-match side rules the value out. It is remembered in the exclusion set,
+          // never by narrowing the range, which is part of the state key: narrowing at
+          // the ends would make each subset of failed end values its own state again.
           const noMatch = () => {
-            if (value === slo) slo += 1;
-            else if (value === shi) shi -= 1;
-            else if (feasible) excl = [...ruledOut, sel].sort().join(',');
-            return slo <= shi;
+            if (feasible) excl = [...ruledOut, sel].sort().join(',');
+            return true;
           };
           if (polarity === 'e') {
             if (target !== null && feasible) selectors.add(sel); // jump = match, which must be reachable

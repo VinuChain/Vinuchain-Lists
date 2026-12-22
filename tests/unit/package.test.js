@@ -451,6 +451,14 @@ describe('@vinu/registry package', function () {
         optional.push('81', { to: `skip${i}` }, '57', '80', '63' + (0x11111111 + i).toString(16), '14', { to: 'end' }, '57', { label: `skip${i}` });
       }
       expect([...pv.dispatchedSelectors(asm(optional, { label: 'end' }, '00'), 5000)]).to.have.length(24);
+      // The same with failed values at both ends of the selector range (0, ffffffff, 1, fffffffe, ...):
+      // a failed value is remembered, never narrowed off the range, so these rejoin too (Opus R14-1).
+      const ends = ['34', '5f3560e01c'];
+      for (let i = 0; i < 24; i += 1) {
+        const v = i % 2 ? 0xffffffff - (i >> 1) : i >> 1;
+        ends.push('81', '15', { to: `e${i}` }, '57', '80', '63' + v.toString(16).padStart(8, '0'), '14', { to: 'end' }, '57', { label: `e${i}` });
+      }
+      expect([...pv.dispatchedSelectors(asm(ends, '00', { label: 'end' }, '00'), 5000)]).to.have.length(24);
       // Opus R13-1: wide-constant comparisons in other shapes, and a constant jump condition, which
       // is a JUMP when non-zero and no jump when zero.
       expect([...pv.dispatchedSelectors('0x600436106022575f3560e01c6401000000008111601857005b63cc7a262e146022575b00')]).to.deep.equal([]);
