@@ -48,8 +48,17 @@
     "./package.json": "./package.json"
   },
   "engines": {
-    "node": ">=22.13.0",
-    "npm": ">=9.0.0"
+    "node": ">=20"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": ">=22.13.0"
+    },
+    "packageManager": {
+      "name": "npm",
+      "version": ">=9.0.0"
+    }
   },
   "files": [
     "lib",
@@ -82,11 +91,12 @@
     "build:marketplace": "node scripts/build-marketplace.js --out dist",
     "validate:marketplace": "node scripts/validate-marketplace.js",
     "build": "node scripts/package/build-package.js",
-    "prepare": "npm run build"
+    "prepack": "npm run build",
+    "prepare": "node scripts/package/prepare.js"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/VinuChain/vinuchain-lists.git"
+    "url": "git+https://github.com/VinuChain/Vinuchain-Lists.git"
   },
   "keywords": [
     "vinuchain",
@@ -103,9 +113,9 @@
   "author": "VinuChain Community",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/VinuChain/vinuchain-lists/issues"
+    "url": "https://github.com/VinuChain/Vinuchain-Lists/issues"
   },
-  "homepage": "https://github.com/VinuChain/vinuchain-lists#readme",
+  "homepage": "https://github.com/VinuChain/Vinuchain-Lists#readme",
   "devDependencies": {
     "@nomicfoundation/hardhat-ethers": "^4.2.2",
     "@nomicfoundation/hardhat-ethers-chai-matchers": "^3.0.14",

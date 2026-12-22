@@ -30,6 +30,8 @@ jobs:
   publish:
     name: Build, check and publish
     runs-on: ubuntu-latest
+    # A real publish only ships what is on main; dry runs work from any branch.
+    if: inputs.dry_run || github.ref == 'refs/heads/main'
 
     steps:
       - name: Checkout code
@@ -45,6 +47,8 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
 
       - name: Validate registry and package
         run: |
@@ -53,7 +57,9 @@ jobs:
           npm run test:mocha
 
       - name: Live check against VinuChain mainnet
-        run: npm run validate:package:live
+        run: |
+          npm run validate:onchain
+          npm run validate:package:live
 
       - name: Set version
         env:

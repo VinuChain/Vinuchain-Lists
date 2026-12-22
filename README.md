@@ -475,19 +475,20 @@ const vinuswap = require('./contracts/vinuswap/info.json');
 
 console.log(vinuswap.name);       // "VinuSwap"
 console.log(vinuswap.website);    // "https://vinuswap.io"
-console.log(vinuswap.contracts);  // Array of 6 contracts
+// Every deployment, current and legacy (`generation`, default "current")
+const current = vinuswap.contracts.filter(c => (c.generation || 'current') === 'current');
 
 // Load contract ABI
-const factoryABI = require('./contracts/vinuswap/Factory_abi.json');
-const routerABI = require('./contracts/vinuswap/Router_abi.json');
+const factoryABI = require('./contracts/vinuswap/VinuSwapFactory_abi.json');
 
 // Use with ethers.js
 const { ethers } = require('ethers');
 const factory = new ethers.Contract(
-  vinuswap.contracts[0].address,
+  current.find(c => c.name === 'VinuSwapFactory').address,
   factoryABI,
   provider
 );
+// Apps: prefer `vinuswapAddresses.factory` and `vinuSwapFactoryAbi` from @vinu/registry.
 ```
 
 ### Iterate All Tokens

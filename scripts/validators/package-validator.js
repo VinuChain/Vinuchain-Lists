@@ -89,6 +89,13 @@ function checkDuplicates(model) {
     else map.set(key, label);
   };
 
+  const chainIds = new Map();
+  const chainKeys = new Map();
+  for (const c of model.chains) {
+    seen(chainIds, String(c.id), `chain ${c.key} id ${c.id}`);
+    seen(chainKeys, c.key, `chain key ${c.key}`);
+  }
+
   const tokenAddr = new Map();
   const tokenSymbol = new Map();
   for (const t of model.tokens) {
@@ -195,6 +202,7 @@ async function checkRegistryLive(model, options = {}) {
   const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
 
   const mainnet = model.chains.find(c => c.id === MAINNET);
+  if (!mainnet) return [`registry/chains.json has no chain ${MAINNET}`];
   for (const rpc of mainnet.rpcUrls) {
     try {
       await onchain.probeEndpoint(rpc, MAINNET, fetchImpl, timeoutMs);

@@ -119,8 +119,9 @@ function loadBlacklist(root) {
   return tokens.map(t => ({ ...t, status: 'blacklisted' }));
 }
 
+// 500 -> 0.05%, 10000 -> 1.00%, 50 -> 0.005%: two decimals minimum, four maximum.
 function feeLabel(fee) {
-  return `${(fee / 10000).toFixed(2)}%`;
+  return `${(fee / 10000).toFixed(4).replace(/0{1,2}$/, '')}%`;
 }
 
 // Resolves the role map (factory, router, ...) against contracts/vinuswap for

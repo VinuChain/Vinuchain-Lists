@@ -13,13 +13,13 @@
 
 const { EXIT_CODES } = require('./utils/constants');
 const { loadRegistry, ROOT } = require('./package/load-registry');
-const { checkRegistry, checkRegistryLive } = require('./validators/package-validator');
+const { checkRegistry, checkRegistryLive, checkSchemas } = require('./validators/package-validator');
 
 async function main() {
   const live = process.argv.includes('--live');
-  const model = loadRegistry(ROOT);
-
-  const errors = checkRegistry(model, ROOT);
+  // Schemas first: the loader assumes schema-valid JSON.
+  const schemaErrors = checkSchemas(ROOT);
+  const errors = schemaErrors.length ? schemaErrors : checkRegistry(loadRegistry(ROOT), ROOT);
   if (errors.length) {
     errors.forEach(e => console.error(`FAIL ${e}`));
     console.error(`\n${errors.length} off-chain package check(s) failed.`);
@@ -29,7 +29,7 @@ async function main() {
 
   if (!live) return;
   console.log('\nLive checks against VinuChain mainnet (207):');
-  const liveErrors = await checkRegistryLive(model, { log: line => console.log(line) });
+  const liveErrors = await checkRegistryLive(loadRegistry(ROOT), { log: line => console.log(line) });
   if (liveErrors.length) {
     liveErrors.forEach(e => console.error(`FAIL ${e}`));
     console.error(`\n${liveErrors.length} live package check(s) failed.`);

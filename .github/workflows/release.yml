@@ -259,6 +259,8 @@ jobs:
       - name: Install dependencies
         if: steps.gate.outputs.proceed == 'true'
         run: npm ci
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
 
       # Gate the release on validation passing, so a release never ships a
       # broken registry. This matters more on the auto path than the manual

@@ -36,7 +36,7 @@
             "type": "object",
             "description": "Tick spacing the generation's Controller assigns to NEW pools at this fee (defaultTickSpacing). A generation that is absent cannot create pools at this fee; {} means the tier only exists on already-deployed pools. Existing pools carry their own tickSpacing().",
             "propertyNames": { "$ref": "#/definitions/generation" },
-            "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 16384 }
+            "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 16383 }
           },
           "note": { "type": "string", "minLength": 1, "maxLength": 300 }
         }

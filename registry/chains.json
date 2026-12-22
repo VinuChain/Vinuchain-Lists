@@ -23,7 +23,7 @@
       "testnet": true,
       "nativeCurrency": { "name": "VC", "symbol": "VC", "decimals": 18 },
       "rpcUrls": ["https://testnet-rpc.vinuchain.org"],
-      "blockExplorers": [],
+      "blockExplorers": [{ "name": "VinuExplorer Testnet", "url": "https://testnet.vinuexplorer.org" }],
       "contracts": {}
     }
   ]

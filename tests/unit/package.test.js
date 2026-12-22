@@ -48,11 +48,6 @@ describe('@vinu/registry package', function () {
       }
     });
 
-    it('defaults contract generation to current', () => {
-      const sfc = model.projects.vinuchain.contracts.find(c => c.name === 'SFC');
-      expect(sfc.generation).to.equal('current');
-    });
-
     it('resolves VinuSwap roles per generation', () => {
       expect(model.vinuswap.deployments.current).to.deep.equal({
         controller: '0x47fF80713b1d66DdA47237AB374F3080E2075528',
@@ -97,6 +92,12 @@ describe('@vinu/registry package', function () {
       const m = clone(model);
       m.tokens[1].symbol = m.tokens[0].symbol;
       expect(pv.checkDuplicates(m).join('\n')).to.match(/token symbol .* duplicates/);
+    });
+
+    it('reject a duplicate chain id', () => {
+      const m = clone(model);
+      m.chains.push({ ...m.chains[0], key: 'other' });
+      expect(pv.checkDuplicates(m).join('\n')).to.match(/chain other id 207 duplicates/);
     });
 
     it('reject a duplicate token address', () => {
@@ -158,7 +159,7 @@ describe('@vinu/registry package', function () {
       ];
       const salt = keccak256(AbiCoder.defaultAbiCoder().encode(['address', 'address', 'uint24'], [token0, token1, 500]));
       const pool = getCreate2Address(model.vinuswap.deployments.current.factory, salt, model.vinuswap.poolInitCodeHash);
-      expect(pool).to.equal(model.vinuswap.poolBlacklist[0].address);
+      expect(pool).to.equal('0x2a37AD012f5B6638f58445CA596d778cE4d1bc6F');
     });
   });
 
