@@ -1,0 +1,257 @@
+/**
+ * Tests for the @vinu/registry package: the JSON -> model loader, the off-chain
+ * package checks, the generated ESM + declarations, and the type-level contract
+ * consumers rely on (const ABIs, literal addresses).
+ *
+ * The live (--live) check needs network and is exercised by
+ * `npm run validate:package:live`, not here.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { pathToFileURL } = require('url');
+const { expect } = require('chai');
+const { AbiCoder, getCreate2Address, keccak256 } = require('ethers');
+
+const { loadRegistry, coingeckoIdFromUrl, ROOT } = require('../../scripts/package/load-registry');
+const { buildPackage, lowerCamel } = require('../../scripts/package/build-package');
+const pv = require('../../scripts/validators/package-validator');
+const pkg = require('../../package.json');
+
+const clone = value => JSON.parse(JSON.stringify(value));
+
+describe('@vinu/registry package', function () {
+  this.timeout(120000);
+
+  const model = loadRegistry(ROOT);
+
+  describe('loader', () => {
+    it('loads one token per tokens/0x* directory, all verified', () => {
+      const dirs = fs.readdirSync(path.join(ROOT, 'tokens')).filter(d => d.startsWith('0x'));
+      expect(model.tokens).to.have.length(dirs.length);
+      for (const t of model.tokens) expect(t.status).to.equal('verified');
+    });
+
+    it('derives coingeckoId from the coingecko URL', () => {
+      expect(coingeckoIdFromUrl('https://www.coingecko.com/en/coins/vita-inu')).to.equal('vita-inu');
+      expect(coingeckoIdFromUrl('https://www.coingecko.com/coins/tether')).to.equal('tether');
+      expect(coingeckoIdFromUrl('https://example.com/coins/x')).to.equal(undefined);
+      expect(model.tokens.find(t => t.symbol === 'WVC').coingeckoId).to.equal('vinuchain');
+    });
+
+    it('ships a logo path for every token', () => {
+      for (const t of model.tokens) {
+        expect(t.logoPath, t.symbol).to.be.a('string');
+        expect(fs.existsSync(path.join(ROOT, t.logoPath)), t.logoPath).to.equal(true);
+      }
+    });
+
+    it('defaults contract generation to current', () => {
+      const sfc = model.projects.vinuchain.contracts.find(c => c.name === 'SFC');
+      expect(sfc.generation).to.equal('current');
+    });
+
+    it('resolves VinuSwap roles per generation', () => {
+      expect(model.vinuswap.deployments.current).to.deep.equal({
+        controller: '0x47fF80713b1d66DdA47237AB374F3080E2075528',
+        factory: '0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe',
+        router: '0x48f450475a8b501A7480C1Fd02935a7327F713Ad',
+        positionManager: '0xF699ec0764741f66F81068665eFFAeefA3c6037a',
+        positionDescriptor: '0xCA04dFDEE5778f6c23a7BdBa46A8D95F5094e4B5',
+        quoter: '0xEed635Fa2343355d9bA726C379F2B5dEa70fE65C',
+      });
+      expect(Object.keys(model.vinuswap.deployments)).to.deep.equal([
+        'current',
+        'legacy-2024-09',
+        'legacy-2024-06',
+      ]);
+      expect(model.vinuswap.deployments['legacy-2024-09']).to.not.have.property('controller');
+    });
+
+    it('keeps legacy VinuSwap rows ahead of current ones in info.json', () => {
+      // VinuSwap-Frontend's registry:sync resolves info.json rows by name with a
+      // last-wins Map and no generation filter. Legacy rows must come first so
+      // that reader still gets the current addresses until it migrates.
+      const info = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts', 'vinuswap', 'info.json'), 'utf8'));
+      const byName = new Map(info.contracts.filter(c => c.chainId === 207).map(c => [c.name, c.address]));
+      for (const [role, name] of Object.entries(model.vinuswap.contractRoles)) {
+        expect(byName.get(name), name).to.equal(model.vinuswap.deployments.current[role]);
+      }
+    });
+  });
+
+  describe('off-chain checks', () => {
+    it('pass on the committed registry', () => {
+      expect(pv.checkRegistry(model, ROOT)).to.deep.equal([]);
+    });
+
+    it('reject an address that is not EIP-55 checksummed', () => {
+      const m = clone(model);
+      m.tokens[0].address = m.tokens[0].address.toLowerCase();
+      expect(pv.checkChecksums(m).join('\n')).to.match(/not EIP-55 checksummed/);
+    });
+
+    it('reject a duplicate symbol on the same chain', () => {
+      const m = clone(model);
+      m.tokens[1].symbol = m.tokens[0].symbol;
+      expect(pv.checkDuplicates(m).join('\n')).to.match(/token symbol .* duplicates/);
+    });
+
+    it('reject a duplicate token address', () => {
+      const m = clone(model);
+      m.tokens.push({ ...m.tokens[0], symbol: 'COPY' });
+      expect(pv.checkDuplicates(m).join('\n')).to.match(/duplicates token/);
+    });
+
+    it('reject a blacklisted token that is also verified', () => {
+      const m = clone(model);
+      m.blacklistedTokens.push({ ...m.tokens[0], status: 'blacklisted', reason: 'other' });
+      expect(pv.checkDuplicates(m).join('\n')).to.match(/is also a verified token/);
+    });
+
+    it('reject a counterfeit that impersonates a non-registry token', () => {
+      const m = clone(model);
+      m.blacklistedTokens.find(t => t.impersonates).impersonates = '0x000000000000000000000000000000000000dEaD';
+      expect(pv.checkDuplicates(m).join('\n')).to.match(/not a verified token/);
+    });
+
+    it('reject an ABI that does not parse', () => {
+      const m = clone(model);
+      m.abis.vinuswap.VinuSwapFactory = [{ type: 'function', name: 'f', inputs: [{ type: 'uint7' }] }];
+      expect(pv.checkAbis(m).join('\n')).to.match(/VinuSwapFactory_abi\.json: does not parse/);
+    });
+
+    it('reject a current VinuSwap deployment missing a role', () => {
+      const m = clone(model);
+      delete m.vinuswap.deployments.current.quoter;
+      expect(pv.checkVinuswap(m).join('\n')).to.match(/no quoter/);
+    });
+
+    it('reject a fee tier for a generation with no contracts', () => {
+      const m = clone(model);
+      m.vinuswap.feeTiers[0].tickSpacing['legacy-1999-01'] = 1;
+      expect(pv.checkVinuswap(m).join('\n')).to.match(/legacy-1999-01 has no contracts/);
+    });
+
+    it('reject registry JSON that breaks its schema', () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-registry-'));
+      try {
+        fs.cpSync(path.join(ROOT, 'schemas'), path.join(tmp, 'schemas'), { recursive: true });
+        fs.cpSync(path.join(ROOT, 'registry'), path.join(tmp, 'registry'), { recursive: true });
+        const file = path.join(tmp, 'registry', 'vinuswap.json');
+        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        data.feeTiers[0].tickSpacing = { current: 0 };
+        fs.writeFileSync(file, JSON.stringify(data));
+        expect(pv.checkSchemas(tmp).join('\n')).to.match(/registry\/vinuswap\.json\/feeTiers\/0\/tickSpacing/);
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    it('poolInitCodeHash reproduces a current-factory pool address (CREATE2)', () => {
+      // 0x2a37...bc6F is a current-factory 0.05% pool: VIR look-alike / WVC.
+      const [token0, token1] = [
+        '0x6BC30Ebb0A095A590D6d351C4065A922e0214d00',
+        '0xEd8c5530a0A086a12f57275728128a60DFf04230',
+      ];
+      const salt = keccak256(AbiCoder.defaultAbiCoder().encode(['address', 'address', 'uint24'], [token0, token1, 500]));
+      const pool = getCreate2Address(model.vinuswap.deployments.current.factory, salt, model.vinuswap.poolInitCodeHash);
+      expect(pool).to.equal(model.vinuswap.poolBlacklist[0].address);
+    });
+  });
+
+  describe('lowerCamel export names', () => {
+    it('handles leading acronyms', () => {
+      expect(lowerCamel('VinuSwapFactory')).to.equal('vinuSwapFactory');
+      expect(lowerCamel('WETH9')).to.equal('weth9');
+      expect(lowerCamel('ENSRegistry')).to.equal('ensRegistry');
+      expect(lowerCamel('SFC')).to.equal('sfc');
+    });
+  });
+
+  describe('built package', () => {
+    let lib;
+    let abis;
+
+    before(async () => {
+      buildPackage();
+      lib = await import(pathToFileURL(path.join(ROOT, 'lib', 'index.mjs')).href);
+      abis = await import(pathToFileURL(path.join(ROOT, 'lib', 'abis', 'vinuswap.mjs')).href);
+    });
+
+    it('resolves every exports target', () => {
+      const targets = [];
+      const walk = v => (typeof v === 'string' ? targets.push(v) : Object.values(v).forEach(walk));
+      walk(pkg.exports);
+      for (const t of targets) {
+        // './lib/abis/*.mjs' -> a real ABI module; './registry/*' -> the directory.
+        const concrete = t.replace('*', t.includes('/abis/') ? 'vinuswap' : '');
+        expect(fs.existsSync(path.join(ROOT, concrete)), t).to.equal(true);
+      }
+      expect(pkg.files).to.include.members(['lib', 'registry']);
+      expect(pkg.sideEffects).to.equal(false);
+    });
+
+    it('exports exactly the JSON data', () => {
+      expect(lib.tokens).to.deep.equal(model.tokens);
+      expect(lib.blacklistedTokens).to.deep.equal(model.blacklistedTokens);
+      expect(lib.vinuswapDeployments).to.deep.equal(model.vinuswap.deployments);
+      expect(lib.feeTiers).to.deep.equal(model.vinuswap.feeTiers);
+      expect(lib.poolBlacklist).to.deep.equal(model.vinuswap.poolBlacklist);
+      expect(lib.vinuswapContracts).to.deep.equal(model.projects.vinuswap.contracts);
+      expect(abis.vinuSwapFactoryAbi).to.deep.equal(model.abis.vinuswap.VinuSwapFactory);
+      expect(lib.abis.vinufinance.basePoolAbi).to.deep.equal(model.abis.vinufinance.BasePool);
+    });
+
+    it('emits viem-shaped chains', () => {
+      expect(lib.vinuchain).to.deep.include({ id: 207, name: 'VinuChain', testnet: false });
+      expect(lib.vinuchain.rpcUrls.default.http).to.deep.equal(['https://rpc.vinuchain.org']);
+      expect(lib.vinuchain.blockExplorers.default.url).to.equal('https://vinuexplorer.org');
+      expect(lib.vinuchain.contracts.multicall3.address).to.equal('0x63CE2062281fb85fE5BC407799A455C21f35F355');
+      expect(lib.vinuchainTestnet).to.deep.include({ id: 206, testnet: true });
+      expect(lib.getChain(206)).to.equal(lib.vinuchainTestnet);
+    });
+
+    it('answers token status', () => {
+      const wvc = '0xEd8c5530a0A086a12f57275728128a60DFf04230';
+      expect(lib.getTokenStatus(207, wvc.toLowerCase())).to.equal('verified');
+      expect(lib.getTokenStatus(207, '0xb764fa935368e692f3090d0aa289a6ae99d3767b')).to.equal('blacklisted');
+      expect(lib.getTokenStatus(206, wvc)).to.equal('unknown');
+      expect(lib.tokensBySymbol[207].WVC.address).to.equal(wvc);
+    });
+
+    it('answers fee tiers and tick spacing per generation', () => {
+      expect(lib.getFeeTiers().map(t => t.fee)).to.deep.equal([500, 3000, 10000]);
+      expect(lib.getFeeTiers('legacy-2024-06').map(t => t.fee)).to.deep.equal([2500]);
+      expect(lib.getTickSpacing(3000)).to.equal(60);
+      expect(lib.getTickSpacing(2500)).to.equal(undefined);
+      expect(lib.getTickSpacing(2500, 'legacy-2024-09')).to.equal(200);
+      expect(lib.feeTiers.map(t => t.label)).to.deep.equal(['0.05%', '0.25%', '0.30%', '1.00%']);
+    });
+
+    it('answers contract and pool lookups', () => {
+      expect(lib.getContract('vinuswap', 'SwapRouter').address).to.equal('0x48f450475a8b501A7480C1Fd02935a7327F713Ad');
+      expect(lib.getContract('vinuswap', 'SwapRouter', { generation: 'legacy-2024-06' }).address).to.equal(
+        '0xdd9fE9159221f02FE24d0D325D865220714E19f9'
+      );
+      expect(lib.getContracts('vinufinance', { chainId: 207 }).filter(c => c.name === 'BasePool')).to.have.length(4);
+      expect(lib.isBlacklistedPool('0x2a37ad012f5b6638f58445ca596d778ce4d1bc6f')).to.equal(true);
+      expect(lib.isBlacklistedPool('0x2a37ad012f5b6638f58445ca596d778ce4d1bc6f', 206)).to.equal(false);
+    });
+
+    it('type-checks a consumer: const ABIs and literal addresses', () => {
+      const tsc = require.resolve('typescript/bin/tsc');
+      try {
+        execFileSync(process.execPath, [tsc, '-p', path.join(ROOT, 'tests', 'package', 'tsconfig.json')], {
+          cwd: ROOT,
+          encoding: 'utf8',
+          stdio: 'pipe',
+        });
+      } catch (e) {
+        throw new Error(`consumer.ts failed to type-check:\n${e.stdout}${e.stderr}`);
+      }
+    });
+  });
+});

@@ -1,0 +1,39 @@
+{
+  "$schema": "../schemas/vinuswap.schema.json",
+  "chainId": 207,
+  "contractRoles": {
+    "controller": "Controller",
+    "factory": "VinuSwapFactory",
+    "router": "SwapRouter",
+    "positionManager": "NonfungiblePositionManager",
+    "positionDescriptor": "NonfungibleTokenPositionDescriptor",
+    "quoter": "VinuSwapQuoter"
+  },
+  "poolInitCodeHash": "0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e",
+  "feeTiers": [
+    {
+      "fee": 500,
+      "tickSpacing": { "current": 10 }
+    },
+    {
+      "fee": 2500,
+      "tickSpacing": { "legacy-2024-09": 200, "legacy-2024-06": 200 },
+      "note": "Legacy factories only: the current Controller's defaultTickSpacing(factory, 2500) is 0, so createStandardPool reverts. Spacing observed from the legacy pools' tickSpacing()."
+    },
+    {
+      "fee": 3000,
+      "tickSpacing": { "current": 60 }
+    },
+    {
+      "fee": 10000,
+      "tickSpacing": { "current": 200 }
+    }
+  ],
+  "poolBlacklist": [
+    {
+      "address": "0x2a37AD012f5B6638f58445CA596d778cE4d1bc6F",
+      "reason": "counterfeit",
+      "note": "Pairs WVC with 0x6BC30Ebb0A095A590D6d351C4065A922e0214d00, a non-registry token whose symbol() is VIR; the registry VIR is 0x71B4E99547Ad8b307C1313284b4bAc64988C53BB."
+    }
+  ]
+}

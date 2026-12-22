@@ -665,6 +665,8 @@ module.exports = {
   resolveCheckedRpc,
   checkToken,
   checkContractCode,
+  getCode,
+  ethCall,
   rpcUrlsForChain,
   SELECTOR_DECIMALS,
   SELECTOR_SYMBOL,

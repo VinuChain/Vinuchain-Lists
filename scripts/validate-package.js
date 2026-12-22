@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+
+/**
+ * Validates what the @vinu/registry package exports.
+ *
+ *   node scripts/validate-package.js          off-chain: schemas, checksums, duplicates, ABIs
+ *   node scripts/validate-package.js --live   also compares against VinuChain mainnet (read-only:
+ *                                             eth_chainId, eth_getCode, eth_call)
+ *
+ * Override the RPC with VINUCHAIN_MAINNET_RPC_URL (comma-separated fallbacks), as for
+ * validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
+ */
+
+const { EXIT_CODES } = require('./utils/constants');
+const { loadRegistry, ROOT } = require('./package/load-registry');
+const { checkRegistry, checkRegistryLive } = require('./validators/package-validator');
+
+async function main() {
+  const live = process.argv.includes('--live');
+  const model = loadRegistry(ROOT);
+
+  const errors = checkRegistry(model, ROOT);
+  if (errors.length) {
+    errors.forEach(e => console.error(`FAIL ${e}`));
+    console.error(`\n${errors.length} off-chain package check(s) failed.`);
+    process.exit(EXIT_CODES.VALIDATION_ERROR);
+  }
+  console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles).');
+
+  if (!live) return;
+  console.log('\nLive checks against VinuChain mainnet (207):');
+  const liveErrors = await checkRegistryLive(model, { log: line => console.log(line) });
+  if (liveErrors.length) {
+    liveErrors.forEach(e => console.error(`FAIL ${e}`));
+    console.error(`\n${liveErrors.length} live package check(s) failed.`);
+    process.exit(EXIT_CODES.VALIDATION_ERROR);
+  }
+  console.log('\nLive package checks passed.');
+}
+
+main().catch(e => {
+  console.error(`FATAL: ${e.message}`);
+  process.exit(EXIT_CODES.FATAL_ERROR);
+});

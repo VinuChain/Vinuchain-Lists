@@ -1,0 +1,58 @@
+// Type-level contract of the built @vinu/registry package. Compiled with
+// `tsc --noEmit` by tests/unit/package.test.js; any line here that stops
+// type-checking (or any @ts-expect-error that stops erroring) fails the suite.
+import {
+  abis,
+  feeTiers,
+  getTickSpacing,
+  getTokenStatus,
+  tokensBySymbol,
+  vinuchain,
+  vinuswapAddresses,
+  vinuswapDeployments,
+  type Address,
+  type Generation,
+  type TokenStatus,
+} from '@vinu/registry';
+import { vinuSwapFactoryAbi } from '@vinu/registry/abis/vinuswap';
+import { basePoolAbi } from '@vinu/registry/abis/vinufinance';
+import { tokens } from '@vinu/registry/tokens';
+
+// Addresses keep their literal type.
+const factory: '0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe' = vinuswapAddresses.factory;
+const asAddress: Address = vinuswapDeployments['legacy-2024-06'].router;
+
+// Legacy generations only expose the roles they deployed.
+// @ts-expect-error legacy-2024-09 has no controller of its own
+vinuswapDeployments['legacy-2024-09'].controller;
+
+// ABIs are const, so function names are a literal union (what viem/wagmi infer from).
+type FunctionName<A extends readonly unknown[]> = Extract<A[number], { type: 'function' }> extends { name: infer N }
+  ? N
+  : never;
+const getPool: FunctionName<typeof vinuSwapFactoryAbi> = 'getPool';
+// @ts-expect-error not a factory function
+const notAFunction: FunctionName<typeof vinuSwapFactoryAbi> = 'swapExactTokens';
+const sameModule: typeof vinuSwapFactoryAbi = abis.vinuswap.vinuSwapFactoryAbi;
+const poolAbiLength: number = basePoolAbi.length;
+
+// Chain metadata is a literal, viem-shaped object.
+const chainId: 207 = vinuchain.id;
+const rpc: 'https://rpc.vinuchain.org' = vinuchain.rpcUrls.default.http[0];
+const multicall: Address = vinuchain.contracts.multicall3.address;
+
+// Tokens, status and fee tiers.
+const wvcDecimals: 18 = tokensBySymbol[207].WVC.decimals;
+const usdt: '0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41' = tokensBySymbol[207].USDT.address;
+const status: TokenStatus = getTokenStatus(207, usdt);
+const firstFee: 500 = feeTiers[0].fee;
+const legacy: Generation = 'legacy-2024-06';
+const spacing: number | undefined = getTickSpacing(2500, legacy);
+// @ts-expect-error not a known generation
+getTickSpacing(2500, 'legacy-1999-01');
+const tokenCount: number = tokens.length;
+
+export {
+  factory, asAddress, getPool, notAFunction, sameModule, poolAbiLength, chainId, rpc, multicall,
+  wvcDecimals, status, firstFee, spacing, tokenCount,
+};

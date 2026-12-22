@@ -7,6 +7,87 @@
   "contracts": [
     {
       "name": "VinuSwapFactory",
+      "address": "0x9070A6cf592C2602A5d1DA35fc656577f42454C5",
+      "type": "core",
+      "chainId": 207,
+      "generation": "legacy-2024-09",
+      "description": "Superseded factory (2024-09); still hosts the VINU/USDT 0.25% pool. Owned by the 2024-06 Controller",
+      "codeHash": "0xc0ff7f8841b5794d4a785ff512ff449a83cdbfce4cde31aea81a361b1ff1e9ed"
+    },
+    {
+      "name": "SwapRouter",
+      "address": "0xadcc675ed0D1848B0809Ffd30dEb69A7cA758260",
+      "type": "periphery",
+      "chainId": 207,
+      "generation": "legacy-2024-09",
+      "description": "Router bound to the 2024-09 factory; required to swap against its pools",
+      "codeHash": "0xa8924f77e52123cb33934421cad83dbc1301beb8324e619d6e362f16124fdcb3"
+    },
+    {
+      "name": "NonfungiblePositionManager",
+      "address": "0xa2Bb7D3ccc2E0C8827cf5f5225FB5474d99ADa2A",
+      "type": "periphery",
+      "chainId": 207,
+      "generation": "legacy-2024-09",
+      "description": "Position manager bound to the 2024-09 factory; holds existing positions in its pools",
+      "codeHash": "0x44904712c9bb0984a4b8849236db32fe44d091b12b2c3a21be3929a04f961e3d"
+    },
+    {
+      "name": "VinuSwapQuoter",
+      "address": "0x6998580Bf1979Cb4eD881a93678B97717d54cA51",
+      "type": "periphery",
+      "chainId": 207,
+      "generation": "legacy-2024-09",
+      "description": "Quoter bound to the 2024-09 factory",
+      "codeHash": "0x89b35e0c642aac09bf940ce3e1da88cf1a70d3344a13105c2bd33afeaa661282"
+    },
+    {
+      "name": "VinuSwapFactory",
+      "address": "0x822F75e07E54C7168C7b962fC5155c77A91b5939",
+      "type": "core",
+      "chainId": 207,
+      "generation": "legacy-2024-06",
+      "description": "Original factory (2024-06); still hosts the WVC/USDT, VINU/ETH, WVC/ETH and WVC/VINU 0.25% pools",
+      "codeHash": "0xee3830379cac81ab6e0f5388b08e891babc7a091910c63845968490c93c1c6af"
+    },
+    {
+      "name": "SwapRouter",
+      "address": "0xdd9fE9159221f02FE24d0D325D865220714E19f9",
+      "type": "periphery",
+      "chainId": 207,
+      "generation": "legacy-2024-06",
+      "description": "Router bound to the 2024-06 factory; required to swap against its pools",
+      "codeHash": "0x286e0c892b450367c0f044e2b7edf70d83c5d907c84a1ddb273c40af867e130a"
+    },
+    {
+      "name": "NonfungiblePositionManager",
+      "address": "0xdF6894C78D729A8cFa09574A41f5F0835629B33c",
+      "type": "periphery",
+      "chainId": 207,
+      "generation": "legacy-2024-06",
+      "description": "Position manager bound to the 2024-06 factory; holds existing positions in its pools",
+      "codeHash": "0x3af3547aeb26583ef16a7b0f3c00b48d2be501067d8f49fc35671a1363a10064"
+    },
+    {
+      "name": "NonfungibleTokenPositionDescriptor",
+      "address": "0x749a4ae26eA2B656321fE299c87f94Fa25703741",
+      "type": "periphery",
+      "chainId": 207,
+      "generation": "legacy-2024-06",
+      "description": "Token URI descriptor for the 2024-06 position manager",
+      "codeHash": "0xa35b709de61b14bdcfaafbe4d5ade7da1439a5b46919aac41937092d1c06b000"
+    },
+    {
+      "name": "VinuSwapQuoter",
+      "address": "0x6767A6c094C66Aab096e4f2E0d6ab9592458eC79",
+      "type": "periphery",
+      "chainId": 207,
+      "generation": "legacy-2024-06",
+      "description": "Quoter bound to the 2024-06 factory",
+      "codeHash": "0x699ed856e0a0bc7997ed02876017fc1dd28596741a50f539cb42ff30e6381b35"
+    },
+    {
+      "name": "VinuSwapFactory",
       "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
       "type": "core",
       "chainId": 207,

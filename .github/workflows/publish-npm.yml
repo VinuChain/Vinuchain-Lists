@@ -1,0 +1,77 @@
+name: Publish @vinu/registry to npm
+
+# Manual only. Nothing publishes on merge or on the automatic GitHub releases cut
+# by release.yml: a maintainer runs this from the Actions tab with the version
+# to publish. Requires the NPM_TOKEN repository secret (an npm automation token
+# with publish rights on the @vinu scope); without it the publish step fails.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version to publish (e.g. 2.0.0). Must not already exist on npm.'
+        required: true
+        type: string
+      dry_run:
+        description: 'Pack and print the tarball contents without publishing.'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  # npm provenance attestation (publishConfig.provenance) signs with the OIDC token.
+  id-token: write
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build, check and publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        # actions/checkout@v7.0.1 — pinned by commit SHA (AUD-09).
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Node.js
+        # actions/setup-node@v7.1.0 — pinned by commit SHA (AUD-09).
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate registry and package
+        run: |
+          npm run validate
+          npm run validate:package
+          npm run test:mocha
+
+      - name: Live check against VinuChain mainnet
+        run: npm run validate:package:live
+
+      - name: Set version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::version must be semver without a leading v, got '${VERSION}'"
+            exit 1
+          fi
+          npm version "${VERSION}" --no-git-tag-version
+
+      - name: Pack (dry run)
+        if: ${{ inputs.dry_run }}
+        run: npm publish --dry-run
+
+      - name: Publish
+        if: ${{ !inputs.dry_run }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish

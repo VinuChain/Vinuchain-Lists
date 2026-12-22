@@ -1,0 +1,30 @@
+{
+  "$schema": "../schemas/chains.schema.json",
+  "chains": [
+    {
+      "id": 207,
+      "key": "vinuchain",
+      "name": "VinuChain",
+      "testnet": false,
+      "nativeCurrency": { "name": "VC", "symbol": "VC", "decimals": 18 },
+      "rpcUrls": ["https://rpc.vinuchain.org"],
+      "blockExplorers": [{ "name": "VinuExplorer", "url": "https://vinuexplorer.org" }],
+      "contracts": {
+        "multicall3": {
+          "address": "0x63CE2062281fb85fE5BC407799A455C21f35F355",
+          "codeHash": "0xa04a75013b2605596b262fae34077898bfec8d4dacd600fada6751303314d950"
+        }
+      }
+    },
+    {
+      "id": 206,
+      "key": "vinuchainTestnet",
+      "name": "VinuChain Testnet",
+      "testnet": true,
+      "nativeCurrency": { "name": "VC", "symbol": "VC", "decimals": 18 },
+      "rpcUrls": ["https://testnet-rpc.vinuchain.org"],
+      "blockExplorers": [],
+      "contracts": {}
+    }
+  ]
+}

@@ -70,6 +70,11 @@
             "minLength": 1,
             "maxLength": 100
           },
+          "generation": {
+            "type": "string",
+            "description": "Deployment generation. Omitted means \"current\". Superseded deployments that still hold live state (pools, positions) are tagged legacy-YYYY-MM by deployment month, so apps can keep reading them without mistaking them for the current contracts.",
+            "pattern": "^(current|legacy-[0-9]{4}-[0-9]{2})$"
+          },
           "artifact": {
             "type": "string",
             "description": "Source and ABI artifact name when a deployed address uses files named after a different contract",

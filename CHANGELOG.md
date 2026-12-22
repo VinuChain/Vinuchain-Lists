@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `@vinu/registry` package: typed, tree-shakeable ESM (`lib/*.mjs` + `.d.mts`) generated
+  from the JSON sources by `npm run build`. Exports chain metadata, verified tokens with
+  status, the token blacklist, contract addresses per product and generation, `as const`
+  ABIs, and VinuSwap fee tiers, tick spacings, role-keyed deployments, pool blacklist and
+  pool init code hash.
+- `registry/chains.json`, `registry/token-blacklist.json`, `registry/vinuswap.json` and
+  their schemas.
+- Optional `generation` on contract entries (`current` when omitted, `legacy-YYYY-MM`
+  for superseded deployments). The legacy-2024-09 and legacy-2024-06 VinuSwap factory,
+  router, position manager, quoter and descriptor are now listed, with code hashes.
+- `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address
+  pairs, strict ABI parsing) and `npm run validate:package:live` (read-only comparison
+  with VinuChain mainnet: `eth_chainId`, `eth_getCode`/codeHash, Controller
+  `defaultTickSpacing`).
+- `docs/consumers.md`: migration map for VinuSwap-Frontend.
+- Manual `publish-npm.yml` workflow (dry run by default).
+
+### Changed
+
+- Package renamed from `vinuchain-lists` to `@vinu/registry`; the published files no
+  longer include `scripts/` or the VNS hardhat project (`contracts/vns/source`,
+  `contracts/vns/abis`).
+- Duplicate contract-name warnings are scoped per chain and generation.
+
 ## [1.1.0] - 2026-01-03
 
 ### Added

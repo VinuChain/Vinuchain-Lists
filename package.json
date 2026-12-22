@@ -1,21 +1,70 @@
 {
-  "name": "vinuchain-lists",
+  "name": "@vinu/registry",
   "version": "1.0.0",
-  "description": "VinuChain Lists - Comprehensive registry of tokens and smart contracts on VinuChain",
-  "main": "scripts/validate.js",
+  "description": "Canonical, versioned registry of VinuChain chains, tokens, contract addresses, ABIs and VinuSwap constants",
+  "sideEffects": false,
+  "types": "./lib/index.d.mts",
+  "module": "./lib/index.mjs",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.mts",
+      "import": "./lib/index.mjs",
+      "default": "./lib/index.mjs"
+    },
+    "./chains": {
+      "types": "./lib/chains.d.mts",
+      "import": "./lib/chains.mjs",
+      "default": "./lib/chains.mjs"
+    },
+    "./tokens": {
+      "types": "./lib/tokens.d.mts",
+      "import": "./lib/tokens.mjs",
+      "default": "./lib/tokens.mjs"
+    },
+    "./contracts": {
+      "types": "./lib/contracts.d.mts",
+      "import": "./lib/contracts.mjs",
+      "default": "./lib/contracts.mjs"
+    },
+    "./vinuswap": {
+      "types": "./lib/vinuswap.d.mts",
+      "import": "./lib/vinuswap.mjs",
+      "default": "./lib/vinuswap.mjs"
+    },
+    "./abis": {
+      "types": "./lib/abis/index.d.mts",
+      "import": "./lib/abis/index.mjs",
+      "default": "./lib/abis/index.mjs"
+    },
+    "./abis/*": {
+      "types": "./lib/abis/*.d.mts",
+      "import": "./lib/abis/*.mjs",
+      "default": "./lib/abis/*.mjs"
+    },
+    "./registry/*": "./registry/*",
+    "./tokens/*": "./tokens/*",
+    "./contracts/*": "./contracts/*",
+    "./schemas/*": "./schemas/*",
+    "./package.json": "./package.json"
+  },
   "engines": {
     "node": ">=22.13.0",
     "npm": ">=9.0.0"
   },
   "files": [
+    "lib",
+    "registry",
     "tokens",
     "contracts",
-    "schemas",
-    "scripts"
+    "!contracts/vns/source",
+    "!contracts/vns/abis",
+    "schemas"
   ],
   "scripts": {
     "validate": "node scripts/validate.js",
     "validate:onchain": "node scripts/validate-onchain.js",
+    "validate:package": "node scripts/validate-package.js",
+    "validate:package:live": "node scripts/validate-package.js --live",
     "capture:codehashes": "node scripts/capture-codehashes.js",
     "audit:vinuchain-quota": "node scripts/audit-vinuchain-quota.js",
     "finalize:vinuchain-quota": "node scripts/finalize-vinuchain-quota.js",
@@ -27,11 +76,13 @@
     "test:unit": "mocha 'tests/unit/**/*.test.js' --ignore 'tests/**/*.hh.test.js' && npm run test:hardhat",
     "test:integration": "mocha tests/integration/**/*.test.js",
     "test:security": "mocha tests/security/**/*.test.js",
-    "test:all": "npm run validate && npm run validate:marketplace && npm test",
+    "test:all": "npm run validate && npm run validate:marketplace && npm run validate:package && npm test",
     "test:verbose": "mocha 'tests/**/*.test.js' --ignore 'tests/**/*.hh.test.js' --reporter spec && npm run test:hardhat",
     "test:watch": "mocha 'tests/**/*.test.js' --ignore 'tests/**/*.hh.test.js' --watch",
     "build:marketplace": "node scripts/build-marketplace.js --out dist",
-    "validate:marketplace": "node scripts/validate-marketplace.js"
+    "validate:marketplace": "node scripts/validate-marketplace.js",
+    "build": "node scripts/package/build-package.js",
+    "prepack": "npm run build"
   },
   "repository": {
     "type": "git",
@@ -65,11 +116,16 @@
     "chai": "^6.3.0",
     "ethers": "^6.17.0",
     "hardhat": "^3.25.0",
-    "mocha": "^12.0.3"
+    "mocha": "^12.0.3",
+    "typescript": "^5.9.3"
   },
   "overrides": {
     "minimatch": "^11.0.1",
     "glob": "^14.0.2",
     "ws": "^8.23.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

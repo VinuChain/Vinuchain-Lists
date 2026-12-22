@@ -1,0 +1,122 @@
+# Consuming `@vinu/registry`
+
+`@vinu/registry` is this repository packaged for apps. The JSON files here are the
+single source; `npm run build` generates the TypeScript modules in `lib/`, which are
+never committed. Every VinuChain app (VinuSwap, VinuScan, VinuEarn, VinuFinance,
+VinuNFT) should import these facts instead of keeping its own copy.
+
+## What the package owns
+
+| Fact | JSON source | Import |
+|---|---|---|
+| Chain metadata (207, 206), viem-shaped, incl. multicall3 | `registry/chains.json` | `vinuchain`, `vinuchainTestnet`, `chains`, `getChain` from `@vinu/registry/chains` |
+| Verified tokens (address, symbol, name, decimals, coingeckoId, logo) | `tokens/*/*.json` | `tokens`, `tokensBySymbol`, `getToken` from `@vinu/registry/tokens` |
+| Token blacklist and token status | `registry/token-blacklist.json` | `blacklistedTokens`, `isBlacklistedToken`, `getTokenStatus` |
+| Contract addresses per product and generation | `contracts/*/info.json` (`generation`, default `current`) | `vinuswapContracts`, `vinufinanceContracts`, …, `getContracts`, `getContract` from `@vinu/registry/contracts` |
+| VinuSwap addresses by role, current and legacy | `contracts/vinuswap/info.json` + `registry/vinuswap.json` `contractRoles` | `vinuswapAddresses`, `vinuswapDeployments` from `@vinu/registry/vinuswap` |
+| VinuSwap fee tiers and tick spacings per generation | `registry/vinuswap.json` `feeTiers` | `feeTiers`, `getFeeTiers`, `getTickSpacing` |
+| VinuSwap pool blacklist | `registry/vinuswap.json` `poolBlacklist` | `poolBlacklist`, `isBlacklistedPool` |
+| VinuSwap pool init code hash (CREATE2) | `registry/vinuswap.json` | `poolInitCodeHash` |
+| ABIs, as `const` (viem/wagmi infer function names and argument types) | `contracts/*/*_abi.json` | `@vinu/registry/abis/<project>`, e.g. `vinuSwapPoolAbi` from `@vinu/registry/abis/vinuswap` |
+
+Addresses are EIP-55 checksummed. Apps that key maps by lowercase address must
+lowercase at the call site (`getToken`, `getTokenStatus` and `isBlacklistedPool`
+already compare case-insensitively).
+
+Generations: `current` is what new activity uses. `legacy-2024-09` and
+`legacy-2024-06` are superseded VinuSwap deployments that still hold pools and
+positions, so they need their own router, position manager and quoter. A legacy
+generation lists only the roles it deployed: neither has a `controller` entry (the
+2024-06 Controller uses an older ABI that this repo does not have), and
+`legacy-2024-09` has no position descriptor.
+
+## Installing
+
+Until the first npm release, depend on a pinned commit:
+
+```jsonc
+// package.json
+"@vinu/registry": "github:VinuChain/Vinuchain-Lists#<commit-sha>"
+```
+
+npm runs `prepack` (which runs `npm run build`) for git dependencies, so `lib/` is
+built on install. After the first publish, use a semver range instead. The package
+is ESM only (`.mjs` with `.d.mts`), `sideEffects: false`, and works with
+`moduleResolution: "bundler"`, `"node16"` or `"nodenext"`. VinuSwap-Frontend uses
+`bundler`.
+
+## VinuSwap-Frontend migration
+
+The tables below list every file and constant in VinuSwap-Frontend that duplicates a
+fact the package now owns. In this PR nothing in the frontend is edited. In
+`src/config.ts`, replace the definitions and keep the existing exports, so the
+files that import from `@/config` do not change in the same PR.
+
+### `src/config.ts`
+
+| Constant | Replace with | Notes |
+|---|---|---|
+| `feeOptions` | `feeTiers.map(t => ({ value: t.fee, label: t.label }))` | Same four tiers and labels. |
+| `WVC_ADDRESS`, `VINU_ADDRESS`, `USDT_ADDRESS` | `tokensBySymbol[207].WVC.address.toLowerCase()` (and `VINU`, `USDT`) | The frontend keeps these lowercased. |
+| `humanReadableCoins` | `tokensBySymbol[207]` | Covers wvc, vinu, usdt, eth, btc. |
+| `definedCoins` `address`/`decimals`/`symbol`/`coinGeckoId` | `tokens` (`coingeckoId`) | Keep frontend-only fields local: `icon`, `fallbackPriceUsd`, the native `VC` pseudo-token, and display names that differ from the registry (`'USD Tether'` vs `'USDT@VinuChain'`, `'Ethereum'`, `'Bitcoin'`, `'VINU'`). |
+| `tokenBlacklist`, `tokenBlacklistSet` | `blacklistedTokens`, `isBlacklistedToken(207, address)` | Same three addresses, now with symbol, name and reason. |
+| `oldContractOverrides` | `vinuswapDeployments['legacy-2024-06']` | Its `controller` (`0x4bC4…2E76`) has no registry entry. `PoolInfo` does not read it anyway. |
+| `poolOverrides[1]` inline `factory`/`router`/`positionManager`/`quoter` | `vinuswapDeployments['legacy-2024-09']` | The pool addresses and `minLiquidity` stay in the frontend: pools are not registry facts yet. |
+| `poolBlacklist` | `poolBlacklist.map(p => p.address.toLowerCase())` or `isBlacklistedPool` | |
+| `earnPoolAddresses` | `getContracts('vinufinance', { chainId: 207 }).filter(c => c.name === 'BasePool').map(c => c.address)` | Same four addresses, same order. |
+| `EXPLORER_BASE`, `explorerTxBase` | `vinuchain.blockExplorers.default.url` (+ `/tx/`) | |
+| `contractAddresses` (re-exported from `src/common/registry.ts`) | `vinuswapAddresses` | Same keys: `controller`, `factory`, `router`, `positionDescriptor`, `positionManager`, `quoter`. |
+
+### Other source files
+
+| File | Constant | Replace with |
+|---|---|---|
+| `src/common/registry.ts` | `CONTRACT_NAME_BY_KEY`, `resolveContractAddresses`, `contractAddresses` | `vinuswapContractRoles`, `vinuswapAddresses`. Delete the file. |
+| `src/common/registryContracts.json` | vendored copy of `contracts/vinuswap/info.json` | Delete. |
+| `src/common/tokenList.tsx` | `TOKENS_RELEASE_URL`, `TOKENS_RAW_BASE` and the runtime GitHub fetch, TTL and backoff cache behind `/api/tokens` | `tokens` (static import). Logos: `logoURI`, or copy `logoPath` files from the package into `public/` at build time. Trade-off: a newly listed token then reaches the app through a package bump rather than within 5 minutes. |
+| `src/common/createPairFees.ts` | `CREATE_PAIR_FEE_VALUES = [500, 3000, 10000]` | `getFeeTiers().map(t => t.fee)` |
+| `src/common/liquidityAmounts.ts` | `TICK_SPACINGS` from `vinuswap-sdk` | `getTickSpacing(fee, generation)`. The SDK's table has no per-generation spacing: 0.25% is 200 on the legacy factories and not supported on the current one. |
+| `src/common/wanbridge.ts` | `VINUCHAIN_EVM_CHAIN` `chainId`/`name`/`currency`/`explorerUrl`/`rpcUrl` | `vinuchain.id`, `.name`, `.nativeCurrency.symbol`, `.blockExplorers.default.url`, `.rpcUrls.default.http[0]` |
+| `src/features/lend/constants.ts` | `LEND_CHAIN_INFO[207]` `CONTROLLER`, `MULTICLAIM`, `EMERGENCY_WITHDRAWAL` | `getContract('vinufinance', 'Controller' \| 'MultiClaim' \| 'EmergencyWithdrawal').address` |
+| `src/features/lend/constants.ts` | `WVC`, `MULTICALL3` | `tokensBySymbol[207].WVC.address`, `vinuchain.contracts.multicall3.address`. `DEPLOYMENT_BLOCK` stays. |
+| `src/features/lend/services/backendInfo.ts` | `COINGECKO_IDS_BY_TOKEN` | `getToken(207, address)?.coingeckoId` |
+| `src/components/earnInfo/earnInfo.tsx` | `https://vinuexplorer.org/address/` | `vinuchain.blockExplorers.default.url` |
+
+### ABIs
+
+| Frontend file | Replace with | Status |
+|---|---|---|
+| `src/abi/controller.json` | `controllerAbi` from `@vinu/registry/abis/vinuswap` | Ready. All 4 frontend entries are in the registry ABI. |
+| `src/abi/vinuswap.json` | `vinuSwapPoolAbi` from `@vinu/registry/abis/vinuswap` | Ready. All 8 entries are in the registry ABI. |
+| `src/features/lend/abis.json` `IMultiClaimAbi`, `IEmergencyWithdrawalAbi` | `multiClaimAbi`, `emergencyWithdrawalAbi` from `@vinu/registry/abis/vinufinance` | Ready. Same function and event set. |
+| `src/features/lend/abis.json` `IPoolAbi`, `IControllerAbi` | `basePoolAbi`, `controllerAbi` from `@vinu/registry/abis/vinufinance` | **Blocked.** The frontend `IPoolAbi` has 6 functions the registry `BasePool_abi.json` lacks (`claimedLpShares`, `flushPendingRevenue`, `getCurrentLpShares`, `pendingRevenue`, `pendingRewardDebt`, `retryPendingReward`), and the registry has 4 the frontend lacks (`forceRewardUpdate`, `lastRewardTimestamp`, `pause`, `unpause`). `IControllerAbi` has `requestTokenDistributionExact` and the registry does not. Check both against the deployed VinuFinance contracts, fix whichever side is wrong in a registry PR, and only then swap. |
+| `src/abi/erc20.json`, lend `IErc20Abi`, `IMulticall3Abi` | `erc20Abi`, `multicall3Abi` from `viem` | Not registry facts: these are standard interfaces. |
+| `src/abi/earn.json` | — | Stays. VinuEarn's staking pools are not in the registry yet. |
+
+Until the frontend migrates, `npm run registry:sync` keeps working: it reads
+`contracts/vinuswap/info.json` by name with a last-wins map and no `generation`
+filter, so the legacy rows are placed before the current ones (a test in this repo
+enforces that order). Any other reader of `info.json` that keys rows by name must
+filter on `generation`, or switch to the package.
+
+### Scripts and tests the frontend can delete
+
+These exist only to keep the vendored snapshot from drifting. Once the frontend
+imports a pinned `@vinu/registry`, there is no snapshot left to drift.
+
+| Path | What it did | Now covered by |
+|---|---|---|
+| `scripts/sync-registry-snapshot.mjs` and the `registry:sync` npm script | Fetched `contracts/vinuswap/info.json` from GitHub raw into `registryContracts.json` | Bumping the `@vinu/registry` version |
+| `scripts/verify-registry-codehash.mjs` and the `registry:verify` npm script | Compared the snapshot's `codeHash` values with `eth_getCode` | `npm run validate:onchain` and `npm run validate:package:live` in this repo, gating every registry PR |
+| `src/common/registry.test.ts` | Pinned the snapshot's addresses and tested the chain filter | `tests/unit/package.test.js` here. A frontend test that pins `vinuswapAddresses` remains a reasonable tripwire for version bumps. |
+
+### Stays in the frontend
+
+- `poolOverrides` pool addresses and `minLiquidity`, `src/common/poolScanSnapshot.json`
+  (a log-scan cache, not a registry fact), `boostedTokens`, `web3ModalProjectId`,
+  `CANONICAL_HOST` and wallet metadata.
+- `mainnet.vinuexplorer.org/api/v2` URLs (`src/common/swapTokenStatsData.ts`,
+  `src/components/swapTabs/index.tsx`): an explorer API host, not the chain's
+  `blockExplorers` entry.
+- `src/common/seedAliases.ts` and other per-app curation.

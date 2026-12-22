@@ -41,10 +41,15 @@ jobs:
       - name: Run validation
         run: npm run validate
 
+      # What the @vinu/registry package exports: schemas for registry/*.json,
+      # EIP-55 checksums, duplicate symbol/address pairs, strict ABI parsing.
+      - name: Validate package exports
+        run: npm run validate:package
+
       - name: Check JSON formatting
         run: |
           # Check all JSON files are properly formatted
-          find tokens contracts schemas -name "*.json" -type f -exec sh -c '
+          find tokens contracts schemas registry -name "*.json" -type f -exec sh -c '
             for file; do
               if ! jq empty "$file" 2>/dev/null; then
                 echo "❌ Invalid JSON in $file"
@@ -106,6 +111,11 @@ jobs:
       # substituted-but-checksummed address that all off-chain checks miss.
       - name: Run on-chain cross-check
         run: npm run validate:onchain
+
+      # Same RPC, package view: chain metadata, multicall3, blacklisted
+      # tokens/pools and the Controller's live fee-tier tick spacings.
+      - name: Run package live check
+        run: npm run validate:package:live
 
   comment:
     name: Comment on PR

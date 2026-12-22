@@ -122,6 +122,9 @@ npm test
 npm run validate           # Validate tokens and contracts (off-chain)
 npm run validate:onchain   # Cross-check every entry against the live chain it declares
 npm run capture:codehashes # Pin each entry's deployed-bytecode keccak256 as codeHash
+npm run build              # Generate the @vinu/registry package into lib/
+npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs)
+npm run validate:package:live  # ...and compare it with VinuChain mainnet (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
 npm test                   # Run all 204 tests
 npm run test:unit          # Run unit tests only
@@ -387,6 +390,25 @@ LOG_FORMAT=json npm run validate
 ---
 
 ## Using the Registry
+
+### `@vinu/registry` npm package (recommended for apps)
+
+The registry is also an ESM package with TypeScript declarations, generated from
+the JSON in this repo by `npm run build` (output in `lib/`, never committed):
+
+```ts
+import { vinuchain, tokensBySymbol, getTokenStatus } from '@vinu/registry';
+import { vinuswapAddresses, vinuswapDeployments, getTickSpacing } from '@vinu/registry/vinuswap';
+import { vinuSwapPoolAbi } from '@vinu/registry/abis/vinuswap';
+```
+
+ABIs and addresses are exported `as const`, so viem and wagmi infer function names,
+argument types and address literals. The package owns chain metadata, verified
+tokens and the token blacklist (`registry/token-blacklist.json`), contract
+addresses per product and generation (`generation` in `info.json`), ABIs, and the
+VinuSwap fee tiers, tick spacings and pool blacklist (`registry/vinuswap.json`).
+[docs/consumers.md](docs/consumers.md) lists what each app should replace with
+an import. Publishing is manual (`.github/workflows/publish-npm.yml`).
 
 ### Pin a release, don't track `main` (recommended)
 
