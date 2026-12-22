@@ -126,7 +126,7 @@ npm run build              # Generate the @vinu/registry package into lib/
 npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs)
 npm run validate:package:live  # ...and compare it with VinuChain mainnet (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
-npm test                   # Run all 204 tests
+npm test                   # Run all 354 tests (320 mocha + 34 hardhat)
 npm run test:unit          # Run unit tests only
 npm run test:security      # Run security tests only
 npm run test:integration   # Run integration tests only
@@ -176,10 +176,10 @@ vinuchain-lists/
 │       ├── solidity-validator.js# Solidity security patterns
 │       └── logo-validator.js   # Logo file validation
 │
-└── tests/                      # Comprehensive test suite (204 tests)
-    ├── unit/                   # Unit tests (126 tests)
-    ├── integration/            # Integration tests (6 tests)
-    └── security/               # Security tests (72 tests)
+└── tests/                      # Comprehensive test suite (320 mocha + 34 hardhat)
+    ├── unit/                   # Unit tests (248 tests)
+    ├── integration/            # Integration tests (8 tests)
+    └── security/               # Security tests (64 tests)
 ```
 ---
 

@@ -65,6 +65,7 @@
     },
     {
       "name": "LegacyDummyOracle",
+      "generation": "legacy-2026-05",
       "address": "0xa99e68A0E3e78d16252f6C6460b8c8F8D613a0B9",
       "type": "oracle",
       "chainId": 206,
@@ -149,6 +150,7 @@
     },
     {
       "name": "LegacyExponentialPremiumPriceOracle",
+      "generation": "legacy-2026-05",
       "artifact": "ExponentialPremiumPriceOracle",
       "address": "0x8B889e24679BfB83af796dAD6676C85237ca3b31",
       "type": "oracle",
@@ -158,6 +160,7 @@
     },
     {
       "name": "LegacyVNSRegistrarController",
+      "generation": "legacy-2026-05",
       "artifact": "ETHRegistrarController",
       "address": "0x24Cf3e3094787c223ee2Ba6b106DC15d4474a844",
       "type": "controller",
@@ -167,6 +170,7 @@
     },
     {
       "name": "LegacyVNSBulkRenewal",
+      "generation": "legacy-2026-05",
       "artifact": "StaticBulkRenewal",
       "address": "0xb666eDA6Fb0180741923Ef2ff8f35AfE5642eB76",
       "type": "helper",
@@ -176,6 +180,7 @@
     },
     {
       "name": "PreviousVinuUsdOracle",
+      "generation": "legacy-2026-05",
       "artifact": "VinuUsdOracle",
       "address": "0x02387e01050340d51d328Bb8cC088f9488C2c5Ff",
       "type": "oracle",
@@ -185,6 +190,7 @@
     },
     {
       "name": "PreviousExponentialPremiumPriceOracle",
+      "generation": "legacy-2026-05",
       "artifact": "ExponentialPremiumPriceOracle",
       "address": "0x46f987cb963122BdF172Af1CA81AC7dF0616d11F",
       "type": "oracle",
@@ -194,6 +200,7 @@
     },
     {
       "name": "PreviousVNSRegistrarController",
+      "generation": "legacy-2026-05",
       "artifact": "ETHRegistrarController",
       "address": "0xe793903D6C81ED9E907f3B8EaD820deBEDf63C21",
       "type": "controller",
@@ -203,6 +210,7 @@
     },
     {
       "name": "PreviousVNSBulkRenewal",
+      "generation": "legacy-2026-05",
       "artifact": "StaticBulkRenewal",
       "address": "0x810e4C552Db16c83009a03F135A646BeBeEcc20b",
       "type": "helper",

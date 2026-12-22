@@ -3,7 +3,7 @@ name: Release
 # Builds an immutable, versioned distribution artifact so consumers can PIN a
 # release instead of reading a moving `main` (AUD-07). Produces:
 #   - vinuchain.tokenlist.json  (Uniswap-tokenlist format, logoURIs pinned to the tag)
-#   - vinuchain-lists-registry-<tag>.tar.gz  (tokens/ + contracts/ + schemas/)
+#   - vinuchain-lists-registry-<tag>.tar.gz  (tokens/ + contracts/ + schemas/ + registry/)
 #   - SHA256SUMS  (checksums of both artifacts)
 # all attached to a GitHub Release.
 #
@@ -141,7 +141,7 @@ jobs:
           # contents — a builder-only fix must not sit unreleased until some
           # unrelated data change happens along. Extend this list if the builder
           # gains another local dependency.
-          if grep -qE '^(tokens|contracts|schemas)/|^scripts/build-tokenlist\.js$|^scripts/utils/safe-json\.js$' <<< "${CHANGED}"; then
+          if grep -qE '^(tokens|contracts|schemas|registry)/|^scripts/build-tokenlist\.js$|^scripts/utils/safe-json\.js$' <<< "${CHANGED}"; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
             echo "Release-relevant files changed; cutting a release."
           else
@@ -299,7 +299,7 @@ jobs:
           tar --sort=name \
               --mtime="@${SOURCE_DATE_EPOCH}" \
               --owner=0 --group=0 --numeric-owner \
-              -cf - tokens contracts schemas \
+              -cf - tokens contracts schemas registry \
             | gzip -n > "dist/vinuchain-lists-registry-${TAG}.tar.gz"
 
       - name: Generate checksums
@@ -410,7 +410,7 @@ jobs:
             tar --sort=name \
                 --mtime="@${SOURCE_DATE_EPOCH}" \
                 --owner=0 --group=0 --numeric-owner \
-                -cf - tokens contracts schemas \
+                -cf - tokens contracts schemas registry \
               | gzip -n > "dist/vinuchain-lists-registry-${CANDIDATE}.tar.gz"
             (
               cd dist
