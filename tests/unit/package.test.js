@@ -293,7 +293,7 @@ describe('@vinu/registry package', function () {
     });
 
     it('counts a case only when its jump lands on a JUMPDEST (Codex WH-AI R7-5)', () => {
-      // A destination that is not a JUMPDEST: offset 1 is the immediate byte of the first PUSH1 0.
+      // A destination that is not a JUMPDEST: offset 1 is the immediate byte of the guard's PUSH1 4.
       expect([...pv.dispatchedSelectors(asm(SELECTOR, '80', '63cc7a262e', '14', '610001', '57', REVERT))]).to.deep.equal([]);
       // A 0x5b byte inside push data (PUSH1 0x5b right after SELECTOR; its data byte) is not a JUMPDEST.
       const dataByte = (SELECTOR.length / 2 + 1).toString(16).padStart(4, '0');
@@ -302,8 +302,9 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors(asm(SELECTOR, cases(['cc7a262e']), REVERT, BODY))]).to.deep.equal(['cc7a262e']);
     });
 
-    it('does not count a case whose matched side only reverts (Codex WH-AI R8 F1, Opus R8-1)', () => {
-      // solc 0.8.24 via-IR, optimizer 200: fallback() { require(uint32(msg.sig) != 0); }
+    it('counts a function whose body only reverts, and never a fallback that rejects a selector (Opus R9-3, Codex WH-AI R8 F1)', () => {
+      // solc 0.8.24 via-IR, optimizer 200: fallback() { require(uint32(msg.sig) != 0); } with no
+      // functions. The selector is read after the callvalue branch, with no guard: fallback code.
       expect([...pv.dispatchedSelectors('0x34600e575f3560e01c15600e57005b5f80fd')]).to.deep.equal([]);
       // require(uint32(msg.sig) != 0xcc7a262e) in a fallback reached on short calldata,
       // next to a real dispatcher: only the real function counts.
@@ -312,25 +313,46 @@ describe('@vinu/registry package', function () {
         '6000', '35', '60e0', '1c', '63cc7a262e', '14', { to: 'revert' }, '57', '00', { label: 'revert' }, '6000', '80', 'fd', BODY
       );
       expect([...pv.dispatchedSelectors(reject)]).to.deep.equal([sel('f')]);
-      // A revert with error data (MSTORE, then REVERT, after a constant JUMP) is still only a revert.
+      // Behind the guard, a case whose body only reverts is a real function
+      // (renounceOwnership() { revert(); }): plain, with error data, or in the SUB form.
+      expect([...pv.dispatchedSelectors(asm(SELECTOR, '63cc7a262e', '14', { to: 'r' }, '57', '00', { label: 'r' }, REVERT))]).to.deep.equal(['cc7a262e']);
       const withData = asm(SELECTOR, '63cc7a262e', '14', { to: 'r' }, '57', '00', { label: 'r' }, '6001', '6000', '52', { to: 'r2' }, '56', { label: 'r2' }, '6020', '6000', 'fd');
-      expect([...pv.dispatchedSelectors(withData)]).to.deep.equal([]);
-      // A matched side that writes storage, or branches, is not only a revert.
-      const writes = asm(SELECTOR, '63cc7a262e', '14', { to: 'w' }, '57', '00', { label: 'w' }, '6009', '6000', '55', '00');
-      expect([...pv.dispatchedSelectors(writes)]).to.deep.equal(['cc7a262e']);
-      // SUB form: the fall-through is the matched side, and a revert there rejects.
-      const subReject = asm(SELECTOR, '63cc7a262e', '03', { to: 'ok' }, '57', '6000', '80', 'fd', { label: 'ok' }, '00');
-      expect([...pv.dispatchedSelectors(subReject)]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors(withData)]).to.deep.equal(['cc7a262e']);
+      const subRevert = asm(SELECTOR, '63cc7a262e', '03', { to: 'ok' }, '57', '6000', '80', 'fd', { label: 'ok' }, '00');
+      expect([...pv.dispatchedSelectors(subRevert)]).to.deep.equal(['cc7a262e']);
+      // Opus R9-3's hand-written pair: a bare revert and a computed one are treated alike.
+      expect([...pv.dispatchedSelectors('0x6004361060005760003560e01c63cc7a262e14601757005b600080fd')]).to.deep.equal(['cc7a262e']);
+      expect([...pv.dispatchedSelectors('0x6004361060005760003560e01c63cc7a262e14601757005b6001600203600080fd')]).to.deep.equal(['cc7a262e']);
+      // Codex R9 F2/F3: what the matched side computes before reverting, and how long it is,
+      // no longer changes the result (the revert-only scan and its 256-step limit are gone).
+      const ghost = '600436106000575f3560e01c6351dc718903600157';
+      expect([...pv.dispatchedSelectors('0x' + ghost + '5f5f03505f80fd')]).to.deep.equal(['51dc7189']);
+      expect([...pv.dispatchedSelectors('0x' + ghost + '5f5f01505f80fd')]).to.deep.equal(['51dc7189']);
+      expect([...pv.dispatchedSelectors('0x' + ghost + '5b'.repeat(253) + '5f80fd')]).to.deep.equal(['51dc7189']);
+      expect([...pv.dispatchedSelectors('0x' + ghost + '5b'.repeat(254) + '5f80fd')]).to.deep.equal(['51dc7189']);
     });
 
-    it('counts cases only behind the calldatasize >= 4 guard: fallback code never counts (Opus R8-1, Codex R8 F1)', () => {
+    it('counts cases behind the calldatasize >= 4 guard, or at a pre-0.4.18 unguarded entry, and not in fallback code (Opus R8-1, R9-1, R9-2, Codex R8 F1)', () => {
       const extract = '6000' + '35' + '60e0' + '1c';
       const setOnMatch = ['63cc7a262e', '14', { to: 'set' }, '57', '00', { label: 'set' }, '6009', '6000', '55', '00'];
-      // fallback() { if (uint32(msg.sig) == 0xcc7a262e) v = 9; } with no functions: no guard.
-      expect([...pv.dispatchedSelectors(asm(extract, setOnMatch))]).to.deep.equal([]);
+      // A non-payable fallback() { if (uint32(msg.sig) == 0xcc7a262e) v = 9; } with no functions:
+      // CALLVALUE PUSH JUMPI first, then the selector, with no guard: fallback code.
+      expect([...pv.dispatchedSelectors(asm('34', { to: 'nv' }, '57', extract, setOnMatch, { label: 'nv' }, REVERT))]).to.deep.equal([]);
+      // The documented limit: a payable one reads msg.sig first thing, the shape of the
+      // pre-0.4.18 dispatcher, and counts.
+      expect([...pv.dispatchedSelectors(asm(extract, setOnMatch))]).to.deep.equal(['cc7a262e']);
+      // The other documented limit: with no functions, a fallback that tests the length itself
+      // is the first guard on its path, and its comparisons count. solc 0.8.24 via-IR, optimizer
+      // 200: fallback() { require(msg.data.length >= 4); if (uint32(msg.sig) == 0xcc7a262e) v = 9; }
+      // (Codex WH-AI R9 F1; Terra R9 1 is the `if (msg.data.length < 4) return;` form).
+      expect([...pv.dispatchedSelectors('0x346020576004361060205763cc7a262e5f3560e01c14601a57005b60095f55005b5f80fd')]).to.deep.equal(['cc7a262e']);
       // The same fallback on the short side of the guard (jumped to), next to a real function.
       const legacy = asm('6004', '36', '10', { to: 'fb' }, '57', extract, cases(['f']), REVERT, { label: 'fb' }, extract, setOnMatch, BODY);
       expect([...pv.dispatchedSelectors(legacy)]).to.deep.equal([sel('f')]);
+      // ... and when that fallback tests the length again first (require(msg.data.length >= 4)):
+      // the first guard decided the path, so it stays short (Opus R9-2).
+      const again = asm('6004', '36', '10', { to: 'fb' }, '57', extract, cases(['f']), REVERT, { label: 'fb' }, '6004', '36', '10', { to: 'no' }, '57', extract, setOnMatch, { label: 'no' }, REVERT, BODY);
+      expect([...pv.dispatchedSelectors(again)]).to.deep.equal([sel('f')]);
       // via-IR places the fallback first: PUSH1 4 CALLDATASIZE LT ISZERO PUSH dispatcher JUMPI, then the fallback.
       const viaIr = asm('6004', '36', '10', '15', { to: 'disp' }, '57', extract, setOnMatch, { label: 'disp' }, extract, cases(['f']), REVERT, BODY);
       expect([...pv.dispatchedSelectors(viaIr)]).to.deep.equal([sel('f')]);
@@ -338,8 +360,17 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors(asm('36', '6004', '11', '6000', '57', extract, cases(['f']), REVERT, BODY))]).to.deep.equal([sel('f')]);
       expect([...pv.dispatchedSelectors(asm('6003', '36', '11', { to: 'd' }, '57', '00', { label: 'd' }, extract, cases(['f']), REVERT, BODY))]).to.deep.equal([sel('f')]);
       expect([...pv.dispatchedSelectors(asm('36', '6003', '10', { to: 'd' }, '57', '00', { label: 'd' }, extract, cases(['f']), REVERT, BODY))]).to.deep.equal([sel('f')]);
-      // A comparison of calldatasize with anything else is not the guard.
+      // A comparison of calldatasize with anything else is not the guard, and the
+      // selector read after that branch is not at the entry.
       expect([...pv.dispatchedSelectors(asm('6005', '36', '10', '6000', '57', extract, cases(['f']), REVERT, BODY))]).to.deep.equal([]);
+      // solc 0.4.17, optimizer 200: contract C { uint v; function f() public { v = 1; } }. No
+      // guard; the selector (DIV by a pushed 2 ** 224, masked) is extracted first thing (Opus R9-1).
+      const solc0417 = asm('606060405263ffffffff7c0100000000000000000000000000000000000000000000000000000000600035041663', sel('f'), '81', '14', { to: 'f' }, '57', REVERT, { label: 'f' }, '00');
+      expect([...pv.dispatchedSelectors(solc0417)]).to.deep.equal([sel('f')]);
+      // solc 0.4.17 with more functions guards with CALLDATASIZE ISZERO, jumping to the fallback
+      // on empty calldata; the fallback it jumps to stays short.
+      const isZeroGuard = asm('6060604052', '36', '15', { to: 'fb' }, '57', '63ffffffff7c0100000000000000000000000000000000000000000000000000000000600035041663', sel('f'), '81', '14', { to: 'f' }, '57', REVERT, { label: 'fb' }, extract, setOnMatch, { label: 'f' }, '00');
+      expect([...pv.dispatchedSelectors(isZeroGuard)]).to.deep.equal([sel('f')]);
     });
 
     it('ends a path whose selector was popped, keeps a mismatch-jumping case with a bad target, and allows a deep stack (Terra R8)', () => {

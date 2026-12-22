@@ -28,13 +28,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a small abstract interpreter: it follows the code's control flow from offset 0, tracks the
   calldata selector (`CALLDATALOAD(0) >> 224`, or the pre-Constantinople `DIV` by `2**224`,
   pushed or built with `EXP`, masked or not), and counts a selector only where that value is
-  compared with it (`EQ`, `SUB`, or `ISZERO` for `0x00000000`), behind solc's `calldatasize >= 4`
-  dispatcher guard, and the result decides a jump whose matched side is reachable and does not
-  merely revert. The matched side of a case is a function body and is not followed, and fallback
-  code (on the short side of the guard, or in a contract with no guard) never counts, so a
-  comparison in a body or fallback (including one that re-reads `msg.sig`), or code that is never
-  jumped to (a factory's embedded child code), does not count. A contract that dispatches only from
-  its fallback (OpenZeppelin's TransparentUpgradeableProxy admin functions) reads as having none. An analysis that exceeds its step budget
+  compared with it (`EQ`, `SUB`, or `ISZERO` for `0x00000000`) and the result decides a jump
+  whose matched side is reachable. A case counts behind solc's `calldatasize >= 4` dispatcher
+  guard (or the `CALLDATASIZE ISZERO` form of some pre-0.4.18 versions), on its long side; the
+  first guard on a path decides it, so a fallback on the short side stays short even if it tests
+  the length again. With no guard, a case counts only when the selector was read first thing,
+  before any branch (the pre-0.4.18 dispatcher). The matched side of a case is a function body
+  and is not followed, so a comparison in a body (including one that re-reads `msg.sig`), in a
+  fallback beside real functions, or in code that is never jumped to (a factory's embedded child
+  code) does not count; a function whose body only reverts counts like any other. Known limits:
+  a contract with no functions whose fallback compares `msg.sig` the way a dispatcher does (a
+  payable one reading it first thing, or one that tests the length itself) reads as having those
+  functions; a contract that dispatches only from its fallback (OpenZeppelin's
+  TransparentUpgradeableProxy admin functions) reads as having none; and a function the optimizer
+  compiles away (solc 0.8.28 via-IR drops a revert-only function into the fallback's revert)
+  reads as missing. An analysis that exceeds its step budget
   is reported as "selector check incomplete", never as missing functions. A proxy is checked
   against its shell and EIP-1967 implementation together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
