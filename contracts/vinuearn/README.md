@@ -7,8 +7,9 @@ Single-token staking pools (stake one token, earn another). The four pools in
 ## Source
 
 `VinuEarnInitializable.sol`, `VinuEarnCommon.sol` and `interfaces/IERC20WithDecimals.sol`
-are copied unchanged from [VinuChain/VinuEarn](https://github.com/VinuChain/VinuEarn)
-at commit `19d50b6` (`contracts/`). They import `@openzeppelin/contracts` 4.9.5, the
+are copied from [VinuChain/VinuEarn](https://github.com/VinuChain/VinuEarn) at commit
+`19d50b6` (`contracts/`), unchanged apart from whitespace: line endings are normalised and
+trailing whitespace is trimmed (in `VinuEarnCommon.sol`). They import `@openzeppelin/contracts` 4.9.5, the
 version locked in that repo's `yarn.lock`.
 
 Compiled with solc 0.8.1 (optimizer on, 200 runs, as in that repo's `hardhat.config.ts`),

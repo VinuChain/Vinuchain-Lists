@@ -9,6 +9,7 @@ const {
   JsonRpcProvider,
   Wallet,
   formatEther,
+  keccak256,
 } = require('ethers');
 const {
   KNOWN_VINUCHAIN_CHAIN_IDS,
@@ -190,27 +191,69 @@ function archivePreviousActiveContract(contracts, previousKey, record) {
   }
 }
 
+const sameAddress = (a, b) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
+
+/**
+ * A row updated by `patch`. Facts about the old contract never survive onto a new
+ * one: when the address changes, `codeHash` comes only from the patch (dropped if
+ * the patch has none, so validate:onchain reports it missing instead of checking a
+ * stale pin). When the address is unchanged, a curated `artifact` on the row (one
+ * that matches what that deployment actually runs) is kept.
+ */
+function mergeInfoContract(row, patch) {
+  const next = { ...row, ...patch };
+  if (sameAddress(row.address, patch.address)) {
+    if (row.artifact) next.artifact = row.artifact;
+  } else if (patch.codeHash === undefined) {
+    delete next.codeHash;
+  }
+  for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];
+  return next;
+}
+
 function upsertInfoContract(info, name, patch) {
   const index = info.contracts.findIndex((contract) => contract.name === name);
-  const next = { name, ...patch };
   if (index === -1) {
-    info.contracts.push(next);
+    info.contracts.push(mergeInfoContract({ name }, patch));
   } else {
-    info.contracts[index] = { ...info.contracts[index], ...patch };
+    info.contracts[index] = mergeInfoContract(info.contracts[index], patch);
   }
 }
 
 function renameInfoContract(info, from, to, patch) {
   const index = info.contracts.findIndex((contract) => contract.name === from);
   if (index !== -1) {
-    info.contracts[index] = {
-      ...info.contracts[index],
-      name: to,
-      ...patch,
-    };
+    info.contracts[index] = mergeInfoContract({ ...info.contracts[index], name: to }, patch);
   } else {
     upsertInfoContract(info, to, patch);
   }
+}
+
+/** keccak256 of the runtime code at `address`; throws when there is no code. */
+async function codeHashAt(provider, address, label) {
+  const code = await provider.getCode(address);
+  if (!code || code === '0x') throw new Error(`${label}: no contract code at ${address}`);
+  return keccak256(code);
+}
+
+/**
+ * codeHash for a contract this run just deployed. Its transactions are already on
+ * chain, so a failed read must not stop the records being written: retry, then
+ * return undefined (the row is written without a pin and validate:onchain flags it).
+ */
+async function deployedCodeHash(provider, address, label) {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      return await codeHashAt(provider, address, label);
+    } catch (error) {
+      if (attempt === 3) {
+        console.warn(`${label}: could not read the deployed code hash (${error.message}); recording no codeHash`);
+        return undefined;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -230,11 +273,44 @@ async function archivedGeneration(provider, record, info, rowName) {
     if (!block) throw new Error(`${rowName}: block ${blockNumber} not found`);
     return legacyGeneration(block.timestamp);
   }
+  // Reuse the row's tag only when the row already describes this very contract.
   const row = info.contracts.find((contract) => contract.name === rowName);
-  if (row && row.generation) return row.generation;
+  const sameContract =
+    row && record && row.address && record.address && row.address.toLowerCase() === record.address.toLowerCase();
+  if (sameContract && /^legacy-\d{4}-\d{2}$/.test(row.generation || '')) return row.generation;
   throw new Error(
-    `${rowName}: cannot date the archived contract (no blockNumber or transactionHash in deployment-testnet.json and no generation in info.json)`,
+    `${rowName}: cannot date the archived contract ${record && record.address} (no blockNumber or transactionHash in deployment-testnet.json, and info.json has no legacy generation for that address)`,
   );
+}
+
+/**
+ * Dates and code-hashes every row this run will archive, before any transaction is
+ * sent, so an RPC failure stops the run while the chain is still untouched. The
+ * hash is read from the archived address itself, never carried over from the row
+ * that previously held that name.
+ */
+async function archivedGenerations(provider, deployment, info, previousActive, isOracleStackRedeploy) {
+  const c = deployment.contracts;
+  const records = {
+    LegacyDummyOracle: c.LegacyDummyOracle || c.DummyOracle,
+    LegacyExponentialPremiumPriceOracle: c.LegacyExponentialPremiumPriceOracle || c.ExponentialPremiumPriceOracle,
+    LegacyVNSRegistrarController: c.LegacyVNSRegistrarController || c.VNSRegistrarController,
+    LegacyVNSBulkRenewal: c.LegacyVNSBulkRenewal || c.VNSBulkRenewal,
+  };
+  if (isOracleStackRedeploy) {
+    records.PreviousVinuUsdOracle = previousActive.VinuUsdOracle;
+    records.PreviousExponentialPremiumPriceOracle = previousActive.ExponentialPremiumPriceOracle;
+    records.PreviousVNSRegistrarController = previousActive.VNSRegistrarController;
+    records.PreviousVNSBulkRenewal = previousActive.VNSBulkRenewal;
+  }
+  const archived = {};
+  for (const [rowName, record] of Object.entries(records)) {
+    archived[rowName] = {
+      generation: await archivedGeneration(provider, record, info, rowName),
+      codeHash: await codeHashAt(provider, record.address, rowName),
+    };
+  }
+  return archived;
 }
 
 async function deploy(name, args, signer) {
@@ -315,6 +391,13 @@ async function main() {
     VNSRegistrarController: deployment.contracts.VNSRegistrarController,
     VNSBulkRenewal: deployment.contracts.VNSBulkRenewal,
   };
+  const archived = await archivedGenerations(
+    provider,
+    deployment,
+    info,
+    previousActive,
+    isOracleStackRedeploy,
+  );
 
   if (
     deployment.contracts.VinuUsdOracle &&
@@ -715,7 +798,8 @@ async function main() {
 
   renameInfoContract(info, 'DummyOracle', 'LegacyDummyOracle', {
     artifact: 'DummyOracle',
-    generation: await archivedGeneration(provider, contracts.LegacyDummyOracle, info, 'LegacyDummyOracle'),
+    generation: archived.LegacyDummyOracle.generation,
+    codeHash: archived.LegacyDummyOracle.codeHash,
     address: contracts.LegacyDummyOracle.address,
     type: 'oracle',
     description:
@@ -724,7 +808,8 @@ async function main() {
   if (isOracleStackRedeploy) {
     upsertInfoContract(info, 'PreviousVinuUsdOracle', {
       artifact: 'VinuUsdOracle',
-      generation: await archivedGeneration(provider, previousActive.VinuUsdOracle, info, 'PreviousVinuUsdOracle'),
+      generation: archived.PreviousVinuUsdOracle.generation,
+      codeHash: archived.PreviousVinuUsdOracle.codeHash,
       address: previousActive.VinuUsdOracle.address,
       type: 'oracle',
       description:
@@ -732,7 +817,8 @@ async function main() {
     });
     upsertInfoContract(info, 'PreviousExponentialPremiumPriceOracle', {
       artifact: 'ExponentialPremiumPriceOracle',
-      generation: await archivedGeneration(provider, previousActive.ExponentialPremiumPriceOracle, info, 'PreviousExponentialPremiumPriceOracle'),
+      generation: archived.PreviousExponentialPremiumPriceOracle.generation,
+      codeHash: archived.PreviousExponentialPremiumPriceOracle.codeHash,
       address: previousActive.ExponentialPremiumPriceOracle.address,
       type: 'oracle',
       description:
@@ -740,7 +826,8 @@ async function main() {
     });
     upsertInfoContract(info, 'PreviousVNSRegistrarController', {
       artifact: 'ETHRegistrarController',
-      generation: await archivedGeneration(provider, previousActive.VNSRegistrarController, info, 'PreviousVNSRegistrarController'),
+      generation: archived.PreviousVNSRegistrarController.generation,
+      codeHash: archived.PreviousVNSRegistrarController.codeHash,
       address: previousActive.VNSRegistrarController.address,
       type: 'controller',
       description:
@@ -748,7 +835,8 @@ async function main() {
     });
     upsertInfoContract(info, 'PreviousVNSBulkRenewal', {
       artifact: 'StaticBulkRenewal',
-      generation: await archivedGeneration(provider, previousActive.VNSBulkRenewal, info, 'PreviousVNSBulkRenewal'),
+      generation: archived.PreviousVNSBulkRenewal.generation,
+      codeHash: archived.PreviousVNSBulkRenewal.codeHash,
       address: previousActive.VNSBulkRenewal.address,
       type: 'helper',
       description:
@@ -757,13 +845,15 @@ async function main() {
   }
   upsertInfoContract(info, 'VinuUsdOracle', {
     address: oracleDeployment.address,
+    codeHash: await deployedCodeHash(provider, oracleDeployment.address, 'VinuUsdOracle'),
     type: 'oracle',
     description:
       'Automated VC/USD conversion oracle used by the active VNS price oracle to enforce current VC name costs. Scheduled updates are sourced from CoinGecko and guarded by VinuSwap V3 TWAP fallback pricing.',
   });
   upsertInfoContract(info, 'LegacyExponentialPremiumPriceOracle', {
     artifact: 'ExponentialPremiumPriceOracle',
-    generation: await archivedGeneration(provider, contracts.LegacyExponentialPremiumPriceOracle, info, 'LegacyExponentialPremiumPriceOracle'),
+    generation: archived.LegacyExponentialPremiumPriceOracle.generation,
+    codeHash: archived.LegacyExponentialPremiumPriceOracle.codeHash,
     address: contracts.LegacyExponentialPremiumPriceOracle.address,
     type: 'oracle',
     description:
@@ -771,13 +861,15 @@ async function main() {
   });
   upsertInfoContract(info, 'ExponentialPremiumPriceOracle', {
     address: priceOracleDeployment.address,
+    codeHash: await deployedCodeHash(provider, priceOracleDeployment.address, 'ExponentialPremiumPriceOracle'),
     type: 'oracle',
     description:
       'Active ENS exponential premium price oracle for VNS testnet registrations. It converts the owner-governed USD rent curve into the enforced VC payment amount using VinuUsdOracle at quote time.',
   });
   upsertInfoContract(info, 'LegacyVNSRegistrarController', {
     artifact: 'ETHRegistrarController',
-    generation: await archivedGeneration(provider, contracts.LegacyVNSRegistrarController, info, 'LegacyVNSRegistrarController'),
+    generation: archived.LegacyVNSRegistrarController.generation,
+    codeHash: archived.LegacyVNSRegistrarController.codeHash,
     address: contracts.LegacyVNSRegistrarController.address,
     type: 'controller',
     description:
@@ -786,13 +878,15 @@ async function main() {
   upsertInfoContract(info, 'VNSRegistrarController', {
     artifact: 'ETHRegistrarController',
     address: controllerDeployment.address,
+    codeHash: await deployedCodeHash(provider, controllerDeployment.address, 'VNSRegistrarController'),
     type: 'controller',
     description:
       'Active patched ENS registrar controller that registers .vinu names, reads the real VinuUsdOracle-backed price oracle, and writes VNS reverse records.',
   });
   upsertInfoContract(info, 'LegacyVNSBulkRenewal', {
     artifact: 'StaticBulkRenewal',
-    generation: await archivedGeneration(provider, contracts.LegacyVNSBulkRenewal, info, 'LegacyVNSBulkRenewal'),
+    generation: archived.LegacyVNSBulkRenewal.generation,
+    codeHash: archived.LegacyVNSBulkRenewal.codeHash,
     address: contracts.LegacyVNSBulkRenewal.address,
     type: 'helper',
     description:
@@ -801,6 +895,7 @@ async function main() {
   upsertInfoContract(info, 'VNSBulkRenewal', {
     artifact: 'StaticBulkRenewal',
     address: bulkDeployment.address,
+    codeHash: await deployedCodeHash(provider, bulkDeployment.address, 'VNSBulkRenewal'),
     type: 'helper',
     description:
       'Bulk renewal helper for .vinu names that targets the active real-oracle VNS registrar controller.',
@@ -839,7 +934,11 @@ async function main() {
   );
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { archivedGeneration, archivedGenerations, mergeInfoContract, upsertInfoContract, renameInfoContract };

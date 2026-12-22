@@ -23,10 +23,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pairs, strict ABI parsing) and `npm run validate:package:live` (read-only comparison
   with VinuChain mainnet: `eth_chainId`, `eth_getCode`/codeHash, Controller
   `defaultTickSpacing`, and the function selectors of each mainnet contract row's ABI against
-  its deployed bytecode; testnet rows and ABIs with no mainnet row, such as `VinuSwapPool`,
-  `TieredDiscount` and `WETH9`, are not compared).
+  its deployed dispatcher; testnet rows and ABIs with no mainnet row, such as `VinuSwapPool`,
+  `TieredDiscount` and `WETH9`, are not compared). The selector check is a heuristic: it
+  counts a selector only where the bytecode has a solc dispatcher case for it (the selector
+  compared with the calldata selector and the result jumped on, legacy and via-IR shapes),
+  stops at the end of the outer contract so a factory's embedded child code does not count,
+  and checks a proxy against its shell and EIP-1967 implementation together.
+- `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
+  absent, for consumers that must not run with a missing address.
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`
   source and ABI from VinuChain/VinuEarn.
+- `contracts/vns/ETHRegistrarControllerPrePause`: the registrar controller source and ABI
+  from before the F3 pause change, now the artifact of the three superseded testnet
+  controllers (Legacy, Previous, Retired), whose deployed dispatchers match it exactly.
+- VinuSwap fee tiers record `tickSpacing.current` for every tier: a number is the
+  Controller's default for new pools, `0` means it has none (`createStandardPool` reverts).
+  An absent generation means the spacing was not recorded; `getTickSpacing` returns
+  `undefined` for it rather than reporting the tier unavailable.
 - `docs/consumers.md`: migration map for VinuSwap-Frontend.
 - Manual `publish-npm.yml` workflow (dry run by default).
 
@@ -37,11 +50,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to `contracts/vinuearn`, and the ten pools the VinuFinance Controller has whitelisted
   (`getProposal` action 2, executed, `poolWhitelisted`) replace them, each with its code hash.
 - `contracts/vinuchain/NodeDriverAuth`: the ABI and source described an undeployed
-  time-locked version (17 of 34 functions absent on chain). They are replaced with the
-  deployed version, whose compiled runtime bytecode equals the code at `0xD100ae…0000`
-  apart from the metadata hash.
+  time-locked version (17 of 34 functions absent on chain). The ABI is replaced with the
+  deployed one, and `NodeDriverAuth.sol` and `NodeDriver.sol` are now the complete flattened
+  upstream source they were compiled from, which compiles on its own (solc 0.5.17, optimizer
+  200 runs, istanbul) to runtime bytecode equal to the code at `0xD100ae…0000` and
+  `0xd100A01E…0000` apart from the metadata hash.
 - `scripts/deploy-vns-oracle-stack.js` writes `generation` on every Legacy and Previous
-  row, dated from the archived contract's deployment block.
+  row, dated from the archived contract's deployment block or transaction, and pins each
+  row's `codeHash` to its own address. All archived rows are dated and hashed before the
+  first transaction; a row that moves to a new address never keeps the old contract's
+  hash, and a curated `artifact` survives a rerun for the same deployment.
+- Testnet `VNSRegistrarController` is the pause-enabled `0x67f98d…1695` (the F3 swap);
+  `0x313b4C…Db14` is archived as `RetiredVNSRegistrarController`. The superseded testnet
+  Quota proxy and `QuotaContract` are tagged `legacy-2024-04`.
 - Package renamed from `vinuchain-lists` to `@vinu/registry`; the published files no
   longer include `scripts/` or the VNS hardhat project (`contracts/vns/source`,
   `contracts/vns/abis`).

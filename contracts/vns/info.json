@@ -161,7 +161,7 @@
     {
       "name": "LegacyVNSRegistrarController",
       "generation": "legacy-2026-05",
-      "artifact": "ETHRegistrarController",
+      "artifact": "ETHRegistrarControllerPrePause",
       "address": "0x24Cf3e3094787c223ee2Ba6b106DC15d4474a844",
       "type": "controller",
       "chainId": 206,
@@ -201,7 +201,7 @@
     {
       "name": "PreviousVNSRegistrarController",
       "generation": "legacy-2026-05",
-      "artifact": "ETHRegistrarController",
+      "artifact": "ETHRegistrarControllerPrePause",
       "address": "0xe793903D6C81ED9E907f3B8EaD820deBEDf63C21",
       "type": "controller",
       "chainId": 206,
@@ -220,7 +220,7 @@
     },
     {
       "name": "RetiredVNSRegistrarController",
-      "artifact": "ETHRegistrarController",
+      "artifact": "ETHRegistrarControllerPrePause",
       "address": "0x313b4C7CDe49a74983205c938f904b4a488bDb14",
       "type": "controller",
       "chainId": 206,

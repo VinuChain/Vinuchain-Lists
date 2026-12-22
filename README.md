@@ -427,7 +427,8 @@ published with:
 
 Releases are cut **automatically**: any push to `main` that changes `tokens/`,
 `contracts/`, `schemas/` or `registry/` publishes a new patch version, gated on `npm run
-validate` and the on-chain cross-check. A release therefore never lags `main` by
+validate`, the on-chain cross-check and the package live check (`npm run
+validate:package:live`). A release therefore never lags `main` by
 more than one CI run — which matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
 address) long after `main` has corrected it. Pushing a `v*` tag by hand still

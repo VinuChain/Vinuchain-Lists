@@ -197,6 +197,9 @@ function checkVinuswap(model) {
     if (!current[role]) errors.push(`vinuswap current deployment has no ${role} (${contractRoles[role]})`);
   }
   for (const tier of feeTiers) {
+    if (tier.tickSpacing[CURRENT] === undefined) {
+      errors.push(`vinuswap fee tier ${tier.fee}: tickSpacing has no ${CURRENT} entry (record 0 if the Controller has no default)`);
+    }
     for (const generation of Object.keys(tier.tickSpacing)) {
       if (!deployments[generation]) {
         errors.push(`vinuswap fee tier ${tier.fee}: generation ${generation} has no contracts`);
@@ -207,20 +210,37 @@ function checkVinuswap(model) {
 }
 
 /**
- * The selectors solc's function dispatcher compares the calldata selector with.
- * Walks the opcodes (so push data is never read as an opcode and nothing is
- * matched at a misaligned offset) and keeps a 1- to 4-byte PUSH immediate only
- * when it feeds a comparison: `PUSHn sel EQ` or `PUSHn sel DUP2 EQ`. solc pushes
- * each selector with the shortest PUSH that fits (PUSH3 for 0x00115269), so the
- * immediate is left-padded to 4 bytes. Selectors the contract only *calls* (pushed
- * to build calldata for another contract) are not dispatcher comparisons and are
- * not counted.
+ * The selectors solc's function dispatcher branches on. Heuristic: it recognises the
+ * shapes solc emits for a dispatcher case, not every way bytecode can compare a value.
+ * Walks the opcodes (so push data is never read as an opcode and nothing is matched at
+ * a misaligned offset) and keeps a 1- to 4-byte PUSH immediate only when it is one
+ * dispatcher case: the selector compared with the calldata selector already on the
+ * stack, and the result feeding a conditional jump to a constant destination:
+ *   `DUPn|SHR|JUMPDEST|JUMPI PUSHn sel EQ|SUB PUSHm dest JUMPI` (legacy codegen's `DUP1 ... EQ`;
+ *     via-IR's `DUP2 ... EQ`, a last case straight after `SHR` or after the previous
+ *     case's `JUMPI`, or a `SUB` that jumps away
+ *     when the selector differs), or
+ *   `PUSHn sel DUP2 EQ PUSHm dest JUMPI`.
+ * solc pushes each selector with the shortest
+ * PUSH that fits (PUSH3 for 0x00115269), so the immediate is left-padded to 4 bytes.
+ * A value the code only compares (`x == 0xcc7a262e` in a function body, whose result
+ * is returned rather than jumped on) or pushes to build calldata for another contract
+ * is not a dispatcher case and is not counted.
+ *
+ * The walk stops where the outer contract's code ends: at the first instruction-
+ * aligned INVALID (0xfe) that is followed by the trailing metadata (0xa264 /
+ * 0xa265) or by another contract's prologue (`PUSH1|PUSH2 <ptr> PUSH1 0x40 MSTORE`).
+ * solc appends the creation code of contracts it deploys (a factory's pools) after
+ * that INVALID, and their dispatchers must not count for the outer contract.
  */
+const CODE_END_AFTER_INVALID = /^(a26[45]|60[0-9a-f]{2}604052|61[0-9a-f]{4}604052)/;
+
 function dispatchedSelectors(code) {
   const hex = String(code || '').toLowerCase().replace(/^0x/, '');
   const ops = [];
   for (let i = 0; i + 2 <= hex.length; ) {
     const op = parseInt(hex.slice(i, i + 2), 16);
+    if (op === 0xfe && CODE_END_AFTER_INVALID.test(hex.slice(i + 2, i + 16))) break;
     i += 2;
     let immediate = null;
     if (op >= 0x60 && op <= 0x7f) {
@@ -230,27 +250,40 @@ function dispatchedSelectors(code) {
     }
     ops.push([op, immediate]);
   }
+  const SUB = 0x03;
   const EQ = 0x14;
+  const SHR = 0x1c;
+  const JUMPI = 0x57;
+  const JUMPDEST = 0x5b;
   const DUP2 = 0x81;
+  const at = k => (ops[k] ? ops[k][0] : undefined);
+  // `PUSHm dest JUMPI` at k: a conditional jump to a constant destination.
+  const jumpsOn = k => at(k) >= 0x60 && at(k) <= 0x62 && at(k + 1) === JUMPI;
+  // What leaves the calldata selector on top of the stack just before a case's PUSH.
+  const selectorOnTop = op => (op >= 0x80 && op <= 0x8f) || op === SHR || op === JUMPDEST || op === JUMPI;
   const selectors = new Set();
   for (let k = 0; k < ops.length; k++) {
     const [op, immediate] = ops[k];
     if (op < 0x60 || op > 0x63 || immediate === null) continue; // PUSH1..PUSH4 only
-    const next = ops[k + 1] && ops[k + 1][0];
-    const after = ops[k + 2] && ops[k + 2][0];
-    if (next === EQ || (next === DUP2 && after === EQ)) selectors.add(immediate.padStart(8, '0'));
+    const compareForm = selectorOnTop(at(k - 1)) && (at(k + 1) === EQ || at(k + 1) === SUB) && jumpsOn(k + 2);
+    const dup2Form = at(k + 1) === DUP2 && at(k + 2) === EQ && jumpsOn(k + 3);
+    if (compareForm || dup2Form) selectors.add(immediate.padStart(8, '0'));
   }
   return selectors;
 }
 
 /**
  * Which of an ABI's function selectors the deployed dispatcher handles. Heuristic
- * evidence, not proof: a missing selector shows the deployed code has no such
- * function; a present one means the code compares that selector, which in solc
- * output is the function dispatcher.
+ * evidence both ways, not proof: a present selector means the code has a
+ * dispatcher-shaped branch on it (see dispatchedSelectors); a missing one means no
+ * such branch was found, which for solc output means the contract has no such
+ * function, but a dispatcher shape the scan does not recognise would also miss.
  */
 function selectorCoverage(abi, code) {
-  const words = dispatchedSelectors(code);
+  // A list of codes is one contract seen through several bytecodes (a proxy shell and
+  // its implementation): a call reaches whichever dispatcher handles the selector.
+  const words = new Set();
+  for (const c of Array.isArray(code) ? code : [code]) for (const w of dispatchedSelectors(c)) words.add(w);
   const present = [];
   const missing = [];
   for (const entry of abi) {
@@ -319,13 +352,18 @@ async function checkRegistryLive(model, options = {}) {
     const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
     if (!abi || result.errors.length) continue;
     await pace();
-    let target = contract.address;
+    // A proxy row's ABI may describe the shell's own functions (admin, upgradeTo) or the
+    // implementation's, so compare against both dispatchers.
+    const codes = [await onchain.getCode(url, contract.address, fetchImpl, timeoutMs)];
     if (contract.implCodeHash) {
-      target = await onchain.readEip1967Impl(url, contract.address, fetchImpl, timeoutMs);
       await pace();
+      const impl = await onchain.readEip1967Impl(url, contract.address, fetchImpl, timeoutMs);
+      if (impl) {
+        await pace();
+        codes.push(await onchain.getCode(url, impl, fetchImpl, timeoutMs));
+      }
     }
-    const code = target ? await onchain.getCode(url, target, fetchImpl, timeoutMs) : '0x';
-    const coverage = selectorCoverage(abi, code);
+    const coverage = selectorCoverage(abi, codes);
     const { present, missing, total } = coverage;
     const verdict = classifyCoverage(coverage);
     const label = `${slug}/${contract.name} ${contract.address}: ${contract.artifact}_abi.json`;
@@ -357,7 +395,7 @@ async function checkRegistryLive(model, options = {}) {
       await pace();
       const raw = await onchain.ethCall(url, controller, data, fetchImpl, timeoutMs);
       const live = Number(coder.decode(['int24'], raw)[0]);
-      const expected = tier.tickSpacing[CURRENT] || 0;
+      const expected = tier.tickSpacing[CURRENT];
       if (live !== expected) {
         errors.push(`vinuswap fee ${tier.fee}: Controller.defaultTickSpacing is ${live}, registry says ${expected}`);
       } else {

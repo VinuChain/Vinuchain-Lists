@@ -1,0 +1,123 @@
+/**
+ * archivedGeneration / archivedGenerations / mergeInfoContract in
+ * scripts/deploy-vns-oracle-stack.js: a superseded VNS contract is tagged by the month
+ * it was deployed and pinned to its own code hash, never guessed or inherited.
+ */
+
+const { expect } = require('chai');
+const { keccak256 } = require('ethers');
+const {
+  archivedGeneration,
+  archivedGenerations,
+  mergeInfoContract,
+  upsertInfoContract,
+} = require('../../scripts/deploy-vns-oracle-stack');
+
+// 2026-05-17T16:49:26Z and 2026-08-21T00:00:00Z
+const MAY = 1779036566;
+const AUG = Date.UTC(2026, 7, 21) / 1000;
+
+function fakeProvider({ blocks = {}, receipts = {}, codes = {} } = {}) {
+  return {
+    getBlock: async n => (n in blocks ? { timestamp: blocks[n] } : null),
+    getTransactionReceipt: async h => receipts[h] || null,
+    getCode: async a => codes[a.toLowerCase()] || '0x',
+  };
+}
+
+const A = '0xa99e68A0E3e78d16252f6C6460b8c8F8D613a0B9';
+const B = '0xb666eDA6Fb0180741923Ef2ff8f35AfE5642eB76';
+
+describe('VNS archived generation', () => {
+  it('dates a record by its block', async () => {
+    const provider = fakeProvider({ blocks: { 100: MAY } });
+    expect(await archivedGeneration(provider, { address: A, blockNumber: 100 }, { contracts: [] }, 'LegacyX')).to.equal(
+      'legacy-2026-05'
+    );
+  });
+
+  it('falls back to the transaction receipt when the block is not recorded', async () => {
+    const provider = fakeProvider({ blocks: { 200: AUG }, receipts: { '0xabc': { blockNumber: 200 } } });
+    expect(
+      await archivedGeneration(provider, { address: A, transactionHash: '0xabc' }, { contracts: [] }, 'PreviousX')
+    ).to.equal('legacy-2026-08');
+  });
+
+  it("reuses the row's tag only when the row is the same contract", async () => {
+    const provider = fakeProvider();
+    const info = { contracts: [{ name: 'PreviousX', address: A.toLowerCase(), generation: 'legacy-2026-05' }] };
+    expect(await archivedGeneration(provider, { address: A }, info, 'PreviousX')).to.equal('legacy-2026-05');
+    // A newer contract archived under the same row name must not inherit the old month.
+    let error;
+    try {
+      await archivedGeneration(provider, { address: B }, info, 'PreviousX');
+    } catch (e) {
+      error = e;
+    }
+    expect(error && error.message).to.include('cannot date the archived contract').and.include(B);
+  });
+
+  it('refuses a row whose tag is not a legacy generation', async () => {
+    const info = { contracts: [{ name: 'PreviousX', address: A, generation: 'current' }] };
+    let error;
+    try {
+      await archivedGeneration(fakeProvider(), { address: A }, info, 'PreviousX');
+    } catch (e) {
+      error = e;
+    }
+    expect(error).to.be.instanceOf(Error);
+  });
+
+  it('dates and hashes every archived row up front, previous rows only on a redeploy', async () => {
+    const codes = { [A.toLowerCase()]: '0x6001', [B.toLowerCase()]: '0x6002' };
+    const provider = fakeProvider({ blocks: { 1: MAY, 2: AUG }, codes });
+    const rec = n => ({ address: n === 1 ? A : B, blockNumber: n });
+    const deployment = {
+      contracts: { DummyOracle: rec(1), ExponentialPremiumPriceOracle: rec(1), VNSRegistrarController: rec(1), VNSBulkRenewal: rec(1) },
+    };
+    const previousActive = { VinuUsdOracle: rec(2), ExponentialPremiumPriceOracle: rec(2), VNSRegistrarController: rec(2), VNSBulkRenewal: rec(2) };
+    const first = await archivedGenerations(provider, deployment, { contracts: [] }, previousActive, false);
+    expect(Object.keys(first)).to.have.length(4);
+    expect(new Set(Object.values(first).map(r => r.generation))).to.deep.equal(new Set(['legacy-2026-05']));
+    expect(first.LegacyVNSRegistrarController.codeHash).to.equal(keccak256('0x6001'));
+    const redeploy = await archivedGenerations(provider, deployment, { contracts: [] }, previousActive, true);
+    expect(redeploy.PreviousVNSRegistrarController).to.deep.equal({ generation: 'legacy-2026-08', codeHash: keccak256('0x6002') });
+    expect(redeploy.LegacyVNSRegistrarController.generation).to.equal('legacy-2026-05');
+  });
+
+  it('stops before any transaction when an archived address has no code', async () => {
+    const provider = fakeProvider({ blocks: { 1: MAY } });
+    const rec = { address: A, blockNumber: 1 };
+    const deployment = { contracts: { DummyOracle: rec, ExponentialPremiumPriceOracle: rec, VNSRegistrarController: rec, VNSBulkRenewal: rec } };
+    let error;
+    try {
+      await archivedGenerations(provider, deployment, { contracts: [] }, {}, false);
+    } catch (e) {
+      error = e;
+    }
+    expect(error && error.message).to.include('no contract code');
+  });
+});
+
+describe('VNS info.json row updates (Codex WH-AI R5-4)', () => {
+  const OLD_HASH = '0x' + 'c0'.repeat(32);
+  const NEW_HASH = '0x' + '56'.repeat(32);
+
+  it('never carries the old codeHash onto a new address', () => {
+    const row = { name: 'PreviousVNSBulkRenewal', address: A, codeHash: OLD_HASH, artifact: 'StaticBulkRenewal' };
+    expect(mergeInfoContract(row, { address: B, codeHash: NEW_HASH }).codeHash).to.equal(NEW_HASH);
+    // No pin for the new contract: the stale one is dropped, not kept.
+    expect(mergeInfoContract(row, { address: B })).to.not.have.property('codeHash');
+    expect(mergeInfoContract(row, { address: B, codeHash: undefined })).to.not.have.property('codeHash');
+  });
+
+  it("keeps a curated artifact for the same deployment, and takes the patch's for a new one", () => {
+    const info = {
+      contracts: [{ name: 'LegacyVNSRegistrarController', address: A, artifact: 'ETHRegistrarControllerPrePause', codeHash: OLD_HASH }],
+    };
+    upsertInfoContract(info, 'LegacyVNSRegistrarController', { artifact: 'ETHRegistrarController', address: A, codeHash: OLD_HASH });
+    expect(info.contracts[0].artifact).to.equal('ETHRegistrarControllerPrePause');
+    upsertInfoContract(info, 'LegacyVNSRegistrarController', { artifact: 'ETHRegistrarController', address: B, codeHash: NEW_HASH });
+    expect(info.contracts[0]).to.include({ artifact: 'ETHRegistrarController', address: B, codeHash: NEW_HASH });
+  });
+});

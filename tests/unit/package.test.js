@@ -130,6 +130,12 @@ describe('@vinu/registry package', function () {
       expect(pv.checkVinuswap(m).join('\n')).to.match(/no quoter/);
     });
 
+    it('reject a fee tier that does not record the current generation', () => {
+      const m = clone(model);
+      delete m.vinuswap.feeTiers[1].tickSpacing.current;
+      expect(pv.checkVinuswap(m).join('\n')).to.match(/fee tier 2500: tickSpacing has no current entry/);
+    });
+
     it('reject a fee tier for a generation with no contracts', () => {
       const m = clone(model);
       m.vinuswap.feeTiers[0].tickSpacing['legacy-1999-01'] = 1;
@@ -143,7 +149,7 @@ describe('@vinu/registry package', function () {
         fs.cpSync(path.join(ROOT, 'registry'), path.join(tmp, 'registry'), { recursive: true });
         const file = path.join(tmp, 'registry', 'vinuswap.json');
         const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-        data.feeTiers[0].tickSpacing = { current: 0 };
+        data.feeTiers[0].tickSpacing = { current: -1 };
         fs.writeFileSync(file, JSON.stringify(data));
         expect(pv.checkSchemas(tmp).join('\n')).to.match(/registry\/vinuswap\.json\/feeTiers\/0\/tickSpacing/);
       } finally {
@@ -172,9 +178,13 @@ describe('@vinu/registry package', function () {
       { type: 'event', name: 'Deposit', inputs: [{ type: 'address', indexed: true }], anonymous: false },
     ];
 
+    // One dispatcher case's tail: PUSH2 0x0100 JUMPI (jump to the function body if equal).
+    const J = '610100' + '57';
+
     it('finds PUSH4 and zero-led PUSH3 selectors and ignores events', () => {
-      // 0x63 = PUSH4, 0x62 = PUSH3; cc7a262e = stakedToken(), 115269 = forceTokenSnapshotCheck(address)
-      const code = '0x6080' + '63cc7a262e' + '14' + '62115269' + '14';
+      // 0x80 = DUP1, 0x63 = PUSH4, 0x62 = PUSH3, 0x14 = EQ;
+      // cc7a262e = stakedToken(), 115269 = forceTokenSnapshotCheck(address)
+      const code = '0x6080' + '80' + '63cc7a262e' + '14' + J + '80' + '62115269' + '14' + J;
       expect(pv.selectorCoverage(abi, code)).to.deep.equal({
         present: ['stakedToken', 'forceTokenSnapshotCheck'],
         missing: ['rewardToken'],
@@ -188,19 +198,39 @@ describe('@vinu/registry package', function () {
 
     it('reads push data as data, not as opcodes or misaligned hex', () => {
       // PUSH5 0xacc7a262ef then EQ: stakedToken's bytes sit inside a wider, misaligned push.
-      expect(pv.selectorCoverage(abi, '0x64acc7a262ef14').present).to.deep.equal([]);
+      expect(pv.selectorCoverage(abi, '0x8064acc7a262ef14' + J).present).to.deep.equal([]);
       // PUSH4 0xff115269 is not forceTokenSnapshotCheck (0x00115269): widths must agree.
-      expect(pv.selectorCoverage(abi, '0x63ff11526914').present).to.deep.equal([]);
+      expect(pv.selectorCoverage(abi, '0x8063ff11526914' + J).present).to.deep.equal([]);
       // A selector straddling two instructions (odd nibble offset) is not dispatched.
-      expect(pv.selectorCoverage(abi, '0x' + '0' + '63cc7a262e' + '14').present).to.deep.equal([]);
+      expect(pv.selectorCoverage(abi, '0x' + '0' + '8063cc7a262e' + '14' + J).present).to.deep.equal([]);
     });
 
-    it('counts dispatcher comparisons only, not selectors the contract calls', () => {
-      // DUP1 PUSH4 sel EQ (solc dispatcher) and PUSH4 sel DUP2 EQ both count.
-      expect([...pv.dispatchedSelectors('0x8063cc7a262e14')]).to.deep.equal(['cc7a262e']);
-      expect([...pv.dispatchedSelectors('0x63cc7a262e8114')]).to.deep.equal(['cc7a262e']);
+    it('counts dispatcher cases only, not selectors the contract calls', () => {
+      // DUP1 PUSH4 sel EQ PUSH2 dest JUMPI and PUSH4 sel DUP2 EQ PUSH2 dest JUMPI both count.
+      expect([...pv.dispatchedSelectors('0x8063cc7a262e14' + J)]).to.deep.equal(['cc7a262e']);
+      expect([...pv.dispatchedSelectors('0x63cc7a262e8114' + J)]).to.deep.equal(['cc7a262e']);
       // PUSH4 sel PUSH1 0xe0 SHL builds calldata for an external call: not a function here.
       expect(pv.selectorCoverage(abi, '0x63cc7a262e60e01b').present).to.deep.equal([]);
+    });
+
+    it('does not count a value the code only compares (Codex WH-AI R5-1)', () => {
+      // same(uint256) returning x == 0xcc7a262e: the comparison's result is returned
+      // (ISZERO ISZERO ... MSTORE), not jumped on, so stakedToken() is not dispatched.
+      expect(pv.selectorCoverage(abi, '0x8063cc7a262e14' + '15' + '15').present).to.deep.equal([]);
+      expect(pv.selectorCoverage(abi, '0x63cc7a262e8114' + '6000' + '52').present).to.deep.equal([]);
+      // EQ followed by a jump, but the PUSH follows another push, not the calldata selector.
+      expect(pv.selectorCoverage(abi, '0x6000' + '63cc7a262e' + '14' + J).present).to.deep.equal([]);
+    });
+
+    it('recognises the via-IR dispatcher shapes', () => {
+      // DUP2 PUSH4 sel EQ PUSH1 dest JUMPI (an earlier case)
+      expect([...pv.dispatchedSelectors('0x8163cc7a262e14' + '60d6' + '57')]).to.deep.equal(['cc7a262e']);
+      // PUSH1 0xe0 SHR PUSH4 sel EQ PUSH1 dest JUMPI (a single or last case)
+      expect([...pv.dispatchedSelectors('0x60e01c63cc7a262e14' + '6023' + '57')]).to.deep.equal(['cc7a262e']);
+      // JUMPDEST PUSH4 sel SUB PUSH2 fallback JUMPI (jumps away when it differs)
+      expect([...pv.dispatchedSelectors('0x5b63cc7a262e03' + J)]).to.deep.equal(['cc7a262e']);
+      // ... PUSH1 dest JUMPI PUSH4 sel EQ PUSH1 dest JUMPI (the last case after an earlier one)
+      expect([...pv.dispatchedSelectors('0x60d65763cc7a262e14' + '604d' + '57')]).to.deep.equal(['cc7a262e']);
     });
 
     it('classifies coverage: under half is an error, exactly half a warning', () => {
@@ -215,7 +245,7 @@ describe('@vinu/registry package', function () {
     const fn = name => ({ type: 'function', name, inputs: [], outputs: [], stateMutability: 'view' });
     const abi = ['a', 'b', 'c', 'd'].map(fn);
     const sel = name => keccak256(Buffer.from(`${name}()`)).slice(2, 10);
-    const codeWith = names => '0x' + names.map(n => `63${sel(n)}14`).join('') + '00';
+    const codeWith = names => '0x' + names.map(n => `8063${sel(n)}14610100` + '57').join('') + '00';
 
     function run(contracts, codes, storage = {}) {
       const fetchImpl = async (url, init) => {
@@ -264,6 +294,40 @@ describe('@vinu/registry package', function () {
       const { errors, warnings } = await run([row(P, codes[P], { implCodeHash: keccak256(codes[I]) })], codes, storage);
       expect(errors).to.deep.equal([]);
       expect(warnings).to.deep.equal([]);
+    });
+
+    it("counts a proxy shell's own functions together with the implementation's", async () => {
+      // Shell dispatches a and b itself (admin functions); implementation dispatches c and d.
+      const P = '0x6666666666666666666666666666666666666666';
+      const I = '0x7777777777777777777777777777777777777777';
+      const codes = { [P]: codeWith(['a', 'b']), [I]: codeWith(['c', 'd']) };
+      const storage = { [P]: '0x' + I.slice(2).padStart(64, '0') };
+      const { errors, warnings } = await run([row(P, codes[P], { implCodeHash: keccak256(codes[I]) })], codes, storage);
+      expect(errors).to.deep.equal([]);
+      expect(warnings).to.deep.equal([]);
+    });
+  });
+
+  describe('dispatcher scan stops at embedded child code', () => {
+    const fn = name => ({ type: 'function', name, inputs: [], outputs: [], stateMutability: 'view' });
+    const sel = name => keccak256(Buffer.from(`${name}()`)).slice(2, 10);
+    const dispatch = names => names.map(n => `8063${sel(n)}14610100` + '57').join('');
+
+    it("ignores a deployed child's dispatcher after the outer code ends", () => {
+      // outer: dispatches parent(); then INVALID, then a child's creation code
+      // (PUSH2 0x0180 PUSH1 0x40 MSTORE ...) whose dispatcher handles childOnly().
+      const code = '0x6080604052' + dispatch(['parent']) + '00' + 'fe' + '610180604052' + dispatch(['childOnly']);
+      const cov = pv.selectorCoverage([fn('parent'), fn('childOnly')], code);
+      expect(cov.present).to.deep.equal(['parent']);
+      expect(cov.missing).to.deep.equal(['childOnly']);
+    });
+
+    it('stops at the trailing metadata, and keeps scanning past an in-code INVALID', () => {
+      // An assert-style INVALID followed by ordinary code does not end the scan.
+      const code = '0x6080604052' + dispatch(['a']) + 'fe5b' + dispatch(['b']) + 'fe' + 'a264' + dispatch(['c']);
+      const cov = pv.selectorCoverage([fn('a'), fn('b'), fn('c')], code);
+      expect(cov.present).to.deep.equal(['a', 'b']);
+      expect(cov.missing).to.deep.equal(['c']);
     });
   });
 
@@ -340,8 +404,10 @@ describe('@vinu/registry package', function () {
       expect(lib.getFeeTiers().map(t => t.fee)).to.deep.equal([500, 3000, 10000]);
       expect(lib.getFeeTiers('legacy-2024-06')).to.deep.equal([]);
       expect(lib.getTickSpacing(3000)).to.equal(60);
-      expect(lib.getTickSpacing(2500)).to.equal(undefined);
+      // 0: known, the current Controller has no default for 0.25%. undefined: not recorded.
+      expect(lib.getTickSpacing(2500)).to.equal(0);
       expect(lib.getTickSpacing(2500, 'legacy-2024-09')).to.equal(undefined);
+      expect(lib.getTickSpacing(123)).to.equal(undefined);
       expect(lib.feeTiers.map(t => t.label)).to.deep.equal(['0.05%', '0.25%', '0.30%', '1.00%']);
     });
 

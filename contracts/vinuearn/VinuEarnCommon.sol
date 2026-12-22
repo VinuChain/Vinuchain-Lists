@@ -149,7 +149,7 @@ abstract contract VinuEarnCommon is Ownable, ReentrancyGuard {
         bonusEndTime = block.timestamp;
     }
 
-    
+
     /// @notice Update pool limit per user
     ///
     /// @dev Only callable by owner
@@ -168,7 +168,7 @@ abstract contract VinuEarnCommon is Ownable, ReentrancyGuard {
         emit NewPoolLimit(poolLimitPerUser);
     }
 
-    
+
     /// @notice Update reward per second
     ///
     /// @dev Only callable by the owner
@@ -200,7 +200,7 @@ abstract contract VinuEarnCommon is Ownable, ReentrancyGuard {
         emit NewStartAndEndTimes(_bonusStartTime, _bonusEndTime);
     }
 
-    
+
     /// @notice View function to see pending reward on frontend.
     ///
     /// @param _user User address
@@ -220,7 +220,7 @@ abstract contract VinuEarnCommon is Ownable, ReentrancyGuard {
         }
     }
 
-    
+
     /// @notice Update reward variables of the given pool to be up-to-date.
     function _updatePool() internal {
         if (block.timestamp <= lastRewardTime) {
@@ -240,7 +240,7 @@ abstract contract VinuEarnCommon is Ownable, ReentrancyGuard {
         lastRewardTime = block.timestamp;
     }
 
-    
+
     /// @notice Return reward multiplier over the given _from to _to time
     ///
     /// @param _from Start timestamp

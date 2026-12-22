@@ -102,8 +102,9 @@ export interface FeeTier {
   readonly fee: number;
   readonly label: string;
   /**
-   * Default tick spacing for NEW pools per generation (Controller.defaultTickSpacing); a generation
-   * that is absent cannot create pools at this fee. Existing pools: read pool.tickSpacing().
+   * Default tick spacing for NEW pools per generation (Controller.defaultTickSpacing). 0: that
+   * Controller has no default for the fee. Absent: not recorded (unknown, not disabled). Every tier
+   * records \`current\`. Existing pools: read pool.tickSpacing().
    */
   readonly tickSpacing: { readonly [G in Generation]?: number };
 }
@@ -274,14 +275,19 @@ export const poolInitCodeHash = ${JSON.stringify(v.poolInitCodeHash)} as const;
 /** Every VinuSwap fee tier any generation supports. */
 export const feeTiers = ${lit(v.feeTiers)} as const satisfies readonly FeeTier[];
 
-/** Fee tiers a generation can create pools at (default: current). */
+/**
+ * Fee tiers with a recorded default tick spacing for NEW pools in a generation (default: current),
+ * i.e. the tiers its Controller's createStandardPool accepts. For a legacy generation the registry
+ * records no defaults, so this is empty: unknown, not a statement that the fee is disabled there.
+ */
 export function getFeeTiers(generation: Generation = 'current'): readonly FeeTier[] {
-  return (feeTiers as readonly FeeTier[]).filter((t) => t.tickSpacing[generation] !== undefined);
+  return (feeTiers as readonly FeeTier[]).filter((t) => (t.tickSpacing[generation] ?? 0) > 0);
 }
 
 /**
- * Default tick spacing for a NEW pool at this fee in a generation, or undefined when that generation
- * cannot create pools at the fee. For an existing pool, read its tickSpacing() on chain instead.
+ * Default tick spacing for a NEW pool at this fee in a generation. 0: the generation's Controller has
+ * no default for the fee (createStandardPool reverts). undefined: not recorded (unknown fee, or a
+ * generation the registry has no creation data for). For an existing pool, read its tickSpacing().
  */
 export function getTickSpacing(fee: number, generation: Generation = 'current'): number | undefined {
   return (feeTiers as readonly FeeTier[]).find((t) => t.fee === fee)?.tickSpacing[generation];
