@@ -263,17 +263,23 @@ function checkVinuswap(model) {
  * outcomes of the same value can count. A constant that changes more than WIDEN_AFTER
  * times at one jump destination in one context reads as unknown there: a loop counter,
  * counting every entry to the loop (so an inner loop of 10 run 10 times widens), or a
- * value reaching it by many different paths. A jump destination reached by more than
- * WIDEN_STATES new stacks is crowded: from then on any constant that differs there reads
- * as unknown at once (independent branches would otherwise double the stacks each time).
- * A case that depends on it can then count although it is unreachable, and a function
- * reads as missing when the widened value is any constant the dispatcher depends on: the
- * selector's shift, mask or calldata offset, the guard's bound, or the constant it is
- * compared with (a shift counted down by a loop of more than WIDEN_AFTER iterations). A
- * jump whose destination is unknown (computed from unknown values, or widened) ends the
- * path, so cases behind it read as missing. Code that is never jumped to (a factory's
- * embedded child creation code, the metadata) is never reached, and a path that would
- * overflow the EVM's 1024-item stack halts as the EVM would.
+ * value reaching it by many different paths. A jump destination that has had more than
+ * WIDEN_STATES distinct stacks (constants by value; a new range or fewer selectors ruled
+ * out is not a new stack) once the analysis has used a quarter of its budget is crowded:
+ * from then on a constant (except a pushed call continuation, the JUMPDEST after a JUMP
+ * that an internal call returns to), unknown, calldata read or length test that differs
+ * there reads as unknown at once (independent branches would otherwise double the stacks
+ * each time). Crowding
+ * can make a case count or a function read as missing like any widening, and since it
+ * waits for the budget, a smaller budget crowds sooner. A case that depends on it can
+ * then count although it is unreachable, and a function reads as missing when the
+ * widened value is any constant the dispatcher depends on: the selector's shift, mask or
+ * calldata offset, the guard's bound, or the constant it is compared with (a shift
+ * counted down by a loop of more than WIDEN_AFTER iterations). A jump whose destination
+ * is unknown (computed from unknown values, or widened) ends the path, so cases behind
+ * it read as missing. Code that is never jumped to (a factory's embedded child creation
+ * code, the metadata) is never reached, and a path that would overflow the EVM's
+ * 1024-item stack halts as the EVM would.
  *
  * A missing selector means no dispatcher branch on it was found, which for solc
  * output means the contract has no such function; a dispatcher built some other way
@@ -315,8 +321,9 @@ const isDispatchOp = (op) => DISPATCH_OPS.has(op) || (op >= 0x60 && op <= 0x9f);
 
 // Constants: `C:<hex>` was pushed by the code, `K:<hex>` was computed from constants (see
 // foldConstants). Both are the same value everywhere except widening, where only a pushed
-// jump destination (a return address) tells call sites apart; a computed one is data, such
-// as a loop counter that happens to equal a JUMPDEST offset. An AND that leaves an operand
+// jump destination (a return address) tells call sites apart, and a crowded JUMPDEST keeps
+// only a pushed call continuation (the JUMPDEST right after a JUMP); a computed one is data,
+// such as a loop counter that happens to equal a JUMPDEST offset. An AND that leaves an operand
 // unchanged keeps its token (a pushed one when both are equal), so a masked
 // internal-function address stays pushed. Hex has no leading zeros.
 const isConst = (token) => token.startsWith('C:') || token.startsWith('K:');
@@ -333,8 +340,12 @@ const EVM_STACK_LIMIT = 1024;
 // shared helper from different sites carry different return addresses and are counted
 // apart, while the iterations of one loop share it.
 const WIDEN_AFTER = 64;
-// A JUMPDEST reached by more new stacks than this is crowded: later arrivals share one
-// context, and a constant that differs there widens at once (see widen).
+// A JUMPDEST with more distinct stacks than this (constants by value), once the analysis
+// has used a quarter of its budget, is crowded: later arrivals share one context, and a
+// value that differs there widens at once, except a pushed call continuation (see widen). The exact values are tuning: the tests pin that crowding
+// happens (independent flags fit a small budget), that it waits for the cost (cheap
+// helpers and joins stay exact), and that 1024 is too late, but not the quarter itself
+// (a half passes too) or 256 against 64.
 const WIDEN_STATES = 256;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
@@ -465,37 +476,70 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   };
   // Per JUMPDEST and context: the stack it last had, and per slot how often its constant
   // changed and whether it is widened. Only constants differ between visits in one context
-  // (everything else is part of the context), and a pushed jump destination is the same on
-  // every visit, so it never widens.
+  // (everything else is part of the context). A pushed jump destination is part of the
+  // context, so it never widens there; a crowded context (below) keeps only a pushed call
+  // continuation (a JUMPDEST right after a JUMP, where an internal call returns to).
   const loopHeads = new Map();
-  const arrivalsAt = new Map();
-  const widen = (k, stack) => {
-    // A JUMPDEST reached by more than WIDEN_STATES new stacks (independent branches, each
-    // doubling them, or data that happens to equal jump destinations and splits contexts)
-    // is crowded: later arrivals share one context with every constant (and unknown)
-    // blanked, and a slot whose constant differs there widens at once.
-    const arrivals = (arrivalsAt.get(k) || 0) + 1;
-    arrivalsAt.set(k, arrivals);
-    const crowded = arrivals > WIDEN_STATES;
-    const context = crowded
-      ? k + '|*|' + stack.map((t) => (isConst(t) || t === '?' ? '#' : t)).join(',')
-      : k + '|' + stack.map((t) => (isConst(t) && !(t.startsWith('C:') && jumpTarget(t) !== null) ? '#' : t)).join(',');
+  // Per JUMPDEST: the distinct stacks (constants by value) that have arrived, up to one more
+  // than WIDEN_STATES.
+  const stacksAt = new Map();
+  const continuation = (t) => {
+    if (!t.startsWith('C:')) return false;
+    const index = jumpTarget(t);
+    return index !== null && index > 0 && ops[index - 1][0] === 0x56;
+  };
+  // Values crowding may blank: constants other than a pushed call continuation, unknowns,
+  // and calldata reads and length tests a branch may or may not have left in a slot. The
+  // selector and its comparisons stay apart.
+  const blankable = (t) => (isConst(t) && !continuation(t)) || t === '?' || t === 'CDS' ||
+    t.startsWith('CD0:') || t.startsWith('G:');
+  const contextOf = (k, stack, crowded) => (crowded
+    ? k + '|*|' + stack.map((t) => (blankable(t) ? '#' : t)).join(',')
+    : k + '|' + stack.map((t) => (isConst(t) && !(t.startsWith('C:') && jumpTarget(t) !== null) ? '#' : t)).join(','));
+  // One arrival in one context: per slot, whether its value is kept (false: widened).
+  const keepIn = (context, stack, crowded) => {
     const prior = loopHeads.get(context);
     if (prior === undefined) {
       loopHeads.set(context, { stack, changes: stack.map(() => 0), wide: stack.map(() => false) });
-      return stack;
+      return stack.map(() => true);
     }
-    const next = stack.map((t, i) => {
-      if (!isConst(t)) return t;
+    const kept = stack.map((t, i) => {
+      if (crowded) {
+        if (!blankable(t)) return true;
+        const before = prior.stack[i];
+        const same = isConst(t) ? constValue(t) === constValue(before) : t === before;
+        if (!same) prior.wide[i] = true;
+        return !prior.wide[i];
+      }
+      if (!isConst(t)) return true;
       if (!prior.wide[i] && constValue(t) !== constValue(prior.stack[i])) {
         prior.changes[i] += 1;
-        prior.wide[i] = crowded || prior.changes[i] > WIDEN_AFTER;
+        prior.wide[i] = prior.changes[i] > WIDEN_AFTER;
       }
       // Once widened, a slot stays unknown here, whatever constant later visits bring.
-      return prior.wide[i] ? '?' : t;
+      return !prior.wide[i];
     });
     prior.stack = stack;
-    return next;
+    return kept;
+  };
+  // `stack` is the arrival as it runs (with the pushed-slot union, see visit) and `raw` as
+  // it came. A JUMPDEST with more than WIDEN_STATES distinct stacks (independent branches
+  // each doubling them, or data that happens to equal jump destinations and splits
+  // contexts) is crowded once the analysis has used a quarter of its budget, so cheap
+  // analyses stay exact: later arrivals share one context with those values blanked, and a
+  // slot whose value differs there widens at once. When the union changed the context, the
+  // arrival is one arrival in both its own and the union's context, and a value either keeps
+  // is kept: the union adds provenance, never takes precision away (Codex WH-AI R22 F1).
+  const widen = (k, stack, raw) => {
+    let distinct = stacksAt.get(k);
+    if (distinct === undefined) stacksAt.set(k, (distinct = new Set()));
+    if (distinct.size <= WIDEN_STATES) distinct.add(raw.map((t) => (isConst(t) ? 'C:' + constValue(t) : t)).join(','));
+    const crowded = distinct.size > WIDEN_STATES && steps > budget / 4;
+    const context = contextOf(k, stack, crowded);
+    const kept = keepIn(context, stack, crowded);
+    const rawContext = contextOf(k, raw, crowded);
+    const rawKept = rawContext === context ? kept : keepIn(rawContext, raw, crowded);
+    return stack.map((t, i) => (kept[i] || rawKept[i] ? t : '?'));
   };
   while (work.length) {
     let [k, stack, had, guard, entry, lo, hi, slo, shi, excl] = work.pop();
@@ -545,7 +589,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         // itself, so it must not cover a later state that happens to equal it.
         const arrived = visit(arrivals, stack);
         if (arrived === null) break;
-        stack = widen(k, arrived);
+        stack = widen(k, arrived, stack);
       }
       const state = visit(seen, stack);
       if (state === null) break;
