@@ -396,10 +396,11 @@ describe('@vinu/registry package', function () {
       // found: a selector ending in a non-zero byte cannot match on 1 to 3 bytes.
       expect([...pv.dispatchedSelectors('0x3615610022576004361015610022575f3560e01c8063aabbccdd0361002057005b005b00')]).to.deep.equal([]);
       // The first guard decides: solc 0.8.24, optimizer 200, `function f()` beside
-      // fallback() { if (msg.data.length != 0) { if (uint32(msg.sig) == 0xcc7a262e) v = 9; } }.
+      // fallback() { if (msg.data.length != 0) { if (uint32(msg.sig) == 0xcc7a2600) v = 9; } }.
       // The fallback sits on the guard's short side; its own CALLDATASIZE ISZERO test must not
-      // make that side long again (Opus R11-2).
-      expect([...pv.dispatchedSelectors('0x6080604052348015600e575f80fd5b50600436106026575f3560e01c806326121ff0146040575b3615603e575f3560e01c63cc7a262e03603e5760095f555b005b603e60015f5556fe')]).to.deep.equal([sel('f')]);
+      // make that side long again (Opus R11-2). The constant ends in a zero byte, so the padding
+      // rule alone does not reject it and only the first-guard rule does (Codex WH-AI R12 F3).
+      expect([...pv.dispatchedSelectors('0x6080604052348015600e575f80fd5b50600436106026575f3560e01c806326121ff0146040575b3615603e575f3560e01c63cc7a260003603e5760095f555b005b603e60015f5556fe')]).to.deep.equal([sel('f')]);
       // A selector test that rules zero out (GT(1, sel) jumping away) leaves no zero selector
       // for a later direct-selector JUMPI; GT(0, sel), which is never true, does not (Codex WH-AI R11 F2).
       expect([...pv.dispatchedSelectors('0x60043610601e575f3560e01c80600111601e57601e5760015f5260205ff35b00')]).to.deep.equal([]);
@@ -409,6 +410,11 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors('0x5f3560e01c805f9010600d57005b63cc7a262e14601857005b00')]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x5f3560e01c8063ffffffff9011601157005b63cc7a262e14601c57005b00')]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x5f3560e01c805f901015600e57005b63cc7a262e14601957005b00')]).to.deep.equal(['cc7a262e']);
+      // A failed case rules its selector out even inside the range: f() jumps to an invalid
+      // target, so a second test for f() cannot match, while another selector still can (Codex WH-AI R12 F2).
+      expect([...pv.dispatchedSelectors('0x60043610601f575f3560e01c806326121ff01460ff576326121ff014601f575b00')]).to.deep.equal([]);
+      expect([...pv.dispatchedSelectors('0x60043610601f575f3560e01c806326121ff01460ff576311223344' + '14601f575b00')]).to.deep.equal(['11223344']);
+      expect([...pv.dispatchedSelectors('0x60043610601e575f3560e01c80600011601457005b6326121ff014601e575b00')]).to.deep.equal([]);
       // solc 0.4.17, optimizer 200: contract C { uint v; function f() public { v = 1; } }. No
       // guard; the selector (DIV by a pushed 2 ** 224, masked) is extracted first thing (Opus R9-1).
       const solc0417 = asm('606060405263ffffffff7c0100000000000000000000000000000000000000000000000000000000600035041663', sel('f'), '81', '14', { to: 'f' }, '57', REVERT, { label: 'f' }, '00');

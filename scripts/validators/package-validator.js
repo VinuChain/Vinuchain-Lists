@@ -365,9 +365,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   const seen = new Set();
   // [instruction index, abstract stack, whether this path has had the selector,
   //  its guard state, whether it has taken no conditional jump yet, and the calldata
-  //  lengths [lo, hi] its length tests so far allow, and the selector values [slo, shi]
-  //  its selector tests so far allow]
-  const work = [[0, [], false, NO_GUARD, true, 0, NO_BOUND, 0, SELECTOR_MAX]];
+  //  lengths [lo, hi] its length tests so far allow, the selector values [slo, shi]
+  //  its selector tests so far allow, and the selectors (sorted, comma-separated) its
+  //  failed cases have ruled out inside that range]
+  const work = [[0, [], false, NO_GUARD, true, 0, NO_BOUND, 0, SELECTOR_MAX, '']];
   let steps = 0;
   const jumpTarget = (token) => {
     const v = constValue(token);
@@ -376,10 +377,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     return index !== undefined && ops[index][0] === 0x5b ? index : null;
   };
   while (work.length) {
-    let [k, stack, had, guard, entry, lo, hi, slo, shi] = work.pop();
+    let [k, stack, had, guard, entry, lo, hi, slo, shi, excl] = work.pop();
     for (;;) {
       if (k >= ops.length || stack.length > EVM_STACK_LIMIT) break;
-      const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' + stack.join(',');
+      const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' + excl + '|' + stack.join(',');
       if (seen.has(key)) break;
       seen.add(key);
       steps += 1;
@@ -510,7 +511,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
           };
           const jump = side(cond);
           const fall = side(negateLengthTest(cond));
-          if (target !== null && jump) work.push([target, stack, had, jump[0], false, jump[1], jump[2], slo, shi]);
+          if (target !== null && jump) work.push([target, stack, had, jump[0], false, jump[1], jump[2], slo, shi, excl]);
           if (!fall) break;
           [guard, lo, hi] = fall;
           entry = false;
@@ -529,7 +530,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
           };
           const jump = side(cond);
           const fall = side(negateRangeTest(cond));
-          if (target !== null && jump) work.push([target, stack, had, guard, false, lo, hi, jump[0], jump[1]]);
+          if (target !== null && jump) work.push([target, stack, had, guard, false, lo, hi, jump[0], jump[1], excl]);
           if (!fall) break;
           [slo, shi] = fall;
           entry = false;
@@ -552,11 +553,14 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
           entry = false;
           const value = parseInt(sel, 16);
           const padding = hi < 4 ? 256 ** (4 - hi) : 1;
-          const feasible = value >= slo && value <= shi && value % padding === 0;
-          // The no-match side rules the value out when it is an end of the range.
+          const ruledOut = excl ? excl.split(',') : [];
+          const feasible = value >= slo && value <= shi && value % padding === 0 && !ruledOut.includes(sel);
+          // The no-match side rules the value out: it narrows the range at an end, and
+          // is remembered inside it.
           const noMatch = () => {
             if (value === slo) slo += 1;
             else if (value === shi) shi -= 1;
+            else if (feasible) excl = [...ruledOut, sel].sort().join(',');
             return slo <= shi;
           };
           if (polarity === 'e') {
@@ -570,7 +574,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
           k = target;
           continue;
         }
-        if (target !== null) work.push([target, stack, had, guard, false, lo, hi, slo, shi]);
+        if (target !== null) work.push([target, stack, had, guard, false, lo, hi, slo, shi, excl]);
         entry = false;
       } else if (STACK_EFFECT[op]) {
         const [pops, pushes] = STACK_EFFECT[op];

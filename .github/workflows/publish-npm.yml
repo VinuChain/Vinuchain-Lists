@@ -103,6 +103,7 @@ jobs:
       - name: Publish
         if: ${{ !inputs.dry_run }}
         env:
-          # Empty when the secret is absent; npm then uses trusted publishing (OIDC).
+          # npm tries trusted publishing (OIDC) first and falls back to this token, which is
+          # empty when the secret is absent.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish ${NPM_TAG_ARGS}
