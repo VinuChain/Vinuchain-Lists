@@ -604,4 +604,61 @@ describe('on-chain validator', () => {
       expect(r.errors).to.equal(1);
     });
   });
+
+  // -------------------------------------------------------------------------
+  describe('transient HTTP retry/backoff', () => {
+    const addr = '0x3333333333333333333333333333333333333333';
+    const contract = { name: 'Proxy', address: addr, chainId: 207, codeHash: hashOf('0x6001') };
+
+    it('retries HTTP 429 on eth_getStorageAt and succeeds', async () => {
+      const base = makeFetch({ chainId: 207, accounts: { [addr]: { code: '0x6001' } } });
+      let storageCalls = 0;
+      const fetchImpl = async (url, init) => {
+        const req = JSON.parse(init.body);
+        if (req.method === 'eth_getStorageAt' && ++storageCalls <= 2) {
+          return {
+            ok: false,
+            status: 429,
+            statusText: 'Too Many Requests',
+            headers: { get: (k) => (k.toLowerCase() === 'retry-after' ? '0' : null) },
+            text: async () => 'rate limited',
+          };
+        }
+        return base(url, init);
+      };
+      const r = await runOnchainChecks({
+        contracts: [{ projectSlug: 'demo', contract }],
+        fetchImpl,
+        log: silentLog,
+      });
+      expect(r.errors).to.equal(0);
+      expect(storageCalls).to.equal(3);
+    });
+
+    it('fails cleanly after exhausting retries on persistent HTTP 429', async () => {
+      const base = makeFetch({ chainId: 207, accounts: { [addr]: { code: '0x6001' } } });
+      let storageCalls = 0;
+      const fetchImpl = async (url, init) => {
+        const req = JSON.parse(init.body);
+        if (req.method === 'eth_getStorageAt') {
+          storageCalls++;
+          return {
+            ok: false,
+            status: 429,
+            statusText: 'Too Many Requests',
+            headers: { get: (k) => (k.toLowerCase() === 'retry-after' ? '0' : null) },
+            text: async () => 'rate limited',
+          };
+        }
+        return base(url, init);
+      };
+      const r = await runOnchainChecks({
+        contracts: [{ projectSlug: 'demo', contract }],
+        fetchImpl,
+        log: silentLog,
+      });
+      expect(r.errors).to.equal(1);
+      expect(storageCalls).to.equal(4);
+    });
+  });
 });
