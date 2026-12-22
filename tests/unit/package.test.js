@@ -415,6 +415,35 @@ describe('@vinu/registry package', function () {
       expect([...pv.dispatchedSelectors('0x60043610601f575f3560e01c806326121ff01460ff576326121ff014601f575b00')]).to.deep.equal([]);
       expect([...pv.dispatchedSelectors('0x60043610601f575f3560e01c806326121ff01460ff576311223344' + '14601f575b00')]).to.deep.equal(['11223344']);
       expect([...pv.dispatchedSelectors('0x60043610601e575f3560e01c80600011601457005b6326121ff014601e575b00')]).to.deep.equal([]);
+      // A constant wider than four bytes is larger than any selector, so a comparison with it is
+      // decided: the side it never takes is dropped, in either operand order and through ISZERO
+      // (Codex WH-AI R13 F1). The stack holds the wide constant above the selector.
+      const wide = (test) => asm(SELECTOR, '80', '640100000000', test, { to: 'next' }, '57', '00', { label: 'next' }, cases(['f']), '00', BODY);
+      expect([...pv.dispatchedSelectors(wide('9011'))]).to.deep.equal([]); // sel > wide: never
+      expect([...pv.dispatchedSelectors(wide('9010'))]).to.deep.equal([sel('f')]); // sel < wide: always
+      expect([...pv.dispatchedSelectors(wide('10'))]).to.deep.equal([]); // wide < sel: never
+      expect([...pv.dispatchedSelectors(wide('11'))]).to.deep.equal([sel('f')]); // wide > sel: always
+      expect([...pv.dispatchedSelectors(wide('901115'))]).to.deep.equal([sel('f')]); // NOT(sel > wide): always
+      expect([...pv.dispatchedSelectors(wide('14'))]).to.deep.equal([]); // EQ: never
+      expect([...pv.dispatchedSelectors(wide('1415'))]).to.deep.equal([sel('f')]); // NOT EQ: always
+      expect([...pv.dispatchedSelectors(wide('03'))]).to.deep.equal([sel('f')]); // SUB: never zero
+      // Paths that rule out different subsets of selectors and then rejoin share one state, so the
+      // work grows with the cases, not with the subsets (Codex WH-AI R13 F2). 18 optional bit tests,
+      // each before its own case, all reachable: before this fix the analysis exceeded 2,000,000 steps.
+      const h4 = (n) => n.toString(16).padStart(4, '0');
+      let subsets = '5f358060e01c';
+      for (let j = 0; j < 18; j += 1) {
+        subsets += '8162' + (2 ** j).toString(16).padStart(6, '0') + '1661' + h4(subsets.length / 2 + 19)
+          + '578061' + h4(j + 1) + '1461' + h4(7 + 18 * 20) + '575b';
+      }
+      expect([...pv.dispatchedSelectors(subsets + '005b00', 5000)]).to.have.length(18);
+      // A shared state is visited again when a later path rules out fewer selectors: here the path
+      // that failed f() at an invalid target arrives first, the one that skipped that test second,
+      // and f()'s later case still counts.
+      const rejoin = asm('5f358060e01c', '81', '62000001', '16', { to: 'join' }, '57', '80', '63' + sel('f'), '14', '6100ff', '57',
+        { label: 'join' }, '80', '63' + sel('f'), '14', { to: 'f' }, '57', '00', { label: 'f' }, '00');
+      expect([...pv.dispatchedSelectors(rejoin)]).to.deep.equal([sel('f')]);
+      expect([...pv.dispatchedSelectors('0x600436106024575f3560e01c806401000000009011601957005b6326121ff014602457005b00')]).to.deep.equal([]);
       // solc 0.4.17, optimizer 200: contract C { uint v; function f() public { v = 1; } }. No
       // guard; the selector (DIV by a pushed 2 ** 224, masked) is extracted first thing (Opus R9-1).
       const solc0417 = asm('606060405263ffffffff7c0100000000000000000000000000000000000000000000000000000000600035041663', sel('f'), '81', '14', { to: 'f' }, '57', REVERT, { label: 'f' }, '00');

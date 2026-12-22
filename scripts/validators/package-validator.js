@@ -338,6 +338,13 @@ const isSelectorConst = (token) => {
   const v = constValue(token);
   return v !== null && v.length <= 8;
 };
+// A constant wider than four bytes: larger than any selector, so a comparison with it is
+// decided (constValue has no leading zeros).
+const isWideConst = (token) => {
+  const v = constValue(token);
+  return v !== null && v.length > 8;
+};
+const ALL_SELECTORS = rangeTest(0, SELECTOR_MAX);
 
 function decodeOps(code) {
   const hex = String(code || '').toLowerCase().replace(/^0x/, '');
@@ -362,7 +369,7 @@ function decodeOps(code) {
 function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   const { ops, indexAt } = decodeOps(code);
   const selectors = new Set();
-  const seen = new Set();
+  const seen = new Map();
   // [instruction index, abstract stack, whether this path has had the selector,
   //  its guard state, whether it has taken no conditional jump yet, and the calldata
   //  lengths [lo, hi] its length tests so far allow, the selector values [slo, shi]
@@ -380,9 +387,20 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     let [k, stack, had, guard, entry, lo, hi, slo, shi, excl] = work.pop();
     for (;;) {
       if (k >= ops.length || stack.length > EVM_STACK_LIMIT) break;
-      const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' + excl + '|' + stack.join(',');
-      if (seen.has(key)) break;
-      seen.add(key);
+      // A state is visited again only when this path rules out fewer selectors than every
+      // earlier visit did: it then continues with what all of them rule out (their
+      // intersection), so a case counts when some path reaching here could match it. Each
+      // revisit shrinks the stored set, which keeps the work linear in the cases, not
+      // exponential in the subsets of failed cases.
+      const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' + stack.join(',');
+      const prior = seen.get(key);
+      if (prior !== undefined) {
+        const mine = new Set(excl ? excl.split(',') : []);
+        const common = prior.filter((v) => mine.has(v));
+        if (common.length === prior.length) break; // nothing new reachable from here
+        excl = common.join(',');
+        seen.set(key, common);
+      } else seen.set(key, excl ? excl.split(',') : []);
       steps += 1;
       if (steps > budget) {
         throw new Error(`dispatcher analysis exceeded ${budget} steps (incomplete, not a missing selector)`);
@@ -436,7 +454,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
           const c = parseInt(constValue(a) || '0', 16);
           if (lt) stack.push(c === SELECTOR_MAX ? NO_SELECTOR : rangeTest(c + 1, SELECTOR_MAX));
           else stack.push(c === 0 ? NO_SELECTOR : rangeTest(0, c - 1));
-        } else stack.push('?');
+        } else if (isSelector(a) && isWideConst(b)) stack.push(lt ? ALL_SELECTORS : NO_SELECTOR); // sel < wide always, sel > wide never
+        else if (isWideConst(a) && isSelector(b)) stack.push(lt ? NO_SELECTOR : ALL_SELECTORS); // wide < sel never, wide > sel always
+        else stack.push('?');
       } else if (op === 0x35) { // CALLDATALOAD
         const offset = pop();
         if (offset === undefined) break;
@@ -474,7 +494,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         const q = (x, c) => `Q:${constValue(c).padStart(8, '0')}:${polarity}:${x.slice(2)}`;
         if (compares(a, b)) stack.push(q(a, b));
         else if (compares(b, a)) stack.push(q(b, a));
-        else stack.push('?');
+        else if ((isSelector(a) && isWideConst(b)) || (isWideConst(a) && isSelector(b))) {
+          // No selector equals a constant wider than four bytes: EQ is never true, SUB never zero.
+          stack.push(op === 0x14 ? NO_SELECTOR : ALL_SELECTORS);
+        } else stack.push('?');
       } else if (op === 0x15) { // ISZERO
         const a = pop();
         if (a === undefined) break;
