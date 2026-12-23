@@ -212,7 +212,8 @@ function checkVinuswap(model) {
 /**
  * The selectors the contract's function dispatcher branches on. Heuristic, but
  * driven by data flow rather than byte patterns: a small abstract interpreter runs
- * the code from offset 0 along constant jumps (both sides of every JUMPI), tracking
+ * the code from offset 0 along constant jumps (both sides of a JUMPI whose condition it
+ * cannot decide; see below for the sides it rules out), tracking
  * one value: the calldata selector, `CALLDATALOAD(0) >> 224`, or on pre-Constantinople
  * targets `CALLDATALOAD(0) / 2**224` (the divisor pushed or built as `2 ** 0xe0`,
  * optionally masked with `0xffffffff`). A selector counts only when that value is
@@ -265,12 +266,12 @@ function checkVinuswap(model) {
  * counting every entry to the loop (so an inner loop of 10 run 10 times widens), or a
  * value reaching it by many different paths. A jump destination that has had more than
  * WIDEN_STATES distinct stacks (constants by value, and a jump-destination value by how
- * it was made too; a new range or fewer selectors ruled out is not a new stack) once the
+ * it was made too; a new range or exclusion set is not a new stack) once the
  * analysis has used a quarter of its budget is crowded: from then on a constant (except
  * a return address: a pushed value that was on the stack when a JUMP or JUMPI ran and
  * that equals the next JUMPDEST in the code after the jump; data equal to that JUMPDEST
  * while such a jump runs counts as one, which can only cost steps), unknown, calldata
- * read or length test that differs there reads as unknown at once (independent branches
+ * read or length test that differs there a second time reads as unknown (independent branches
  * would otherwise double the stacks each time), and once the values arriving there have
  * come in more than KIND_VARIANTS patterns of how their jump-destination values were made,
  * further patterns merge with each other (return addresses kept apart), so a widening
@@ -351,7 +352,8 @@ const EVM_STACK_LIMIT = 1024;
 const WIDEN_AFTER = 64;
 // A JUMPDEST with more distinct stacks than this (as keyOf gives them), once the analysis
 // has used a quarter of its budget, is crowded: later arrivals share one context, and a
-// value that differs there widens at once, except a return address (see widen). The exact
+// value that differs there a second time widens (CROWDED_CHANGES), except a return address
+// (see widen). The exact
 // values are tuning: the tests pin that crowding happens (independent flags fit a small
 // budget), that it waits for the cost (cheap helpers and joins stay exact), and that 1024
 // is too late, but not the quarter itself (a half passes too) or 256 against 64.
@@ -361,6 +363,9 @@ const WIDEN_STATES = 256;
 // merges further ones (see collapseAt). 16 is tuning: 15 independent flags that are each a
 // JUMPDEST pushed or computed are 2 ** 15 patterns, and the tests pin that they fit.
 const KIND_VARIANTS = 16;
+// In a crowded context a slot may change CROWDED_CHANGES times before it widens, so one
+// stray arrival before the dispatcher's own does not widen its shift (Codex WH-AI R27).
+const CROWDED_CHANGES = 1;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
 const LONG = 1;
@@ -470,8 +475,11 @@ function decodeOps(code) {
   return { ops, indexAt };
 }
 
-// `kindVariants` is for tests only: a smaller cap reaches merged states with small contracts.
-function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, kindVariants = KIND_VARIANTS) {
+// `options` is for tests only: `kindVariants` lowers the cap, so small contracts reach merged
+// states, `crowdedChanges` sets the crowded allowance, and `stats.steps` reports the steps a
+// completed analysis used.
+function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) {
+  const { kindVariants = KIND_VARIANTS, crowdedChanges = CROWDED_CHANGES, stats } = options;
   const { ops, indexAt } = decodeOps(code);
   const selectors = new Set();
   const seen = new Map();
@@ -504,11 +512,12 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, kindVariants =
     const index = indexAt.get(parseInt(v || '0', 16));
     return index !== undefined && ops[index][0] === 0x5b ? index : null;
   };
-  // Per JUMPDEST and context: the stack it last had, and per slot how often its constant
-  // changed and whether it is widened. Only constants differ between visits in one context
-  // (everything else is part of the context). A pushed jump destination is part of the
-  // context, so it never widens there; a crowded context (below) keeps only a `J:` one, a
-  // pushed call continuation (see isPushed).
+  // Per JUMPDEST and context: the stack it last had, and per slot how often its value
+  // changed and whether it is widened. In a normal context only constants differ between
+  // visits (everything else is part of the context), and a pushed jump destination is part
+  // of it, so it never widens there. A crowded context (below) also leaves out unknowns,
+  // calldata reads and length tests, and of jump destinations keeps only a `J:` one (a
+  // pushed call continuation); return addresses and selector values still tell it apart.
   const loopHeads = new Map();
   // Per JUMPDEST: the distinct stacks (as keyOf gives them) that have arrived, up to one more
   // than WIDEN_STATES.
@@ -535,7 +544,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, kindVariants =
         if (!blankable(t)) return true;
         const before = prior.stack[i];
         const same = isConst(t) ? constValue(t) === constValue(before) : t === before;
-        if (!same) prior.wide[i] = true;
+        if (!same && !prior.wide[i]) {
+          prior.changes[i] += 1;
+          prior.wide[i] = prior.changes[i] > crowdedChanges;
+        }
         return !prior.wide[i];
       }
       if (!isConst(t)) return true;
@@ -552,9 +564,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, kindVariants =
   // A JUMPDEST with more than WIDEN_STATES distinct stacks (independent branches
   // each doubling them, or data that happens to equal jump destinations and splits
   // contexts) is crowded once the analysis has used a quarter of its budget, so cheap
-  // analyses stay exact: later arrivals share one context with those values blanked, and a
-  // slot whose value differs there widens at once. Each arrival is widened in its own context
-  // (its own provenance), and paths whose provenance differs are separate states (see keyOf).
+  // analyses stay exact: later arrivals share one context with blankable values left out,
+  // and a slot whose value differs there more than CROWDED_CHANGES times widens. Paths whose
+  // provenance differs are separate states (see keyOf), up to the KIND_VARIANTS cap.
   // A stack as a key: constants by value, except that a jump-destination-valued one keeps its
   // provenance (`C:` pushed, `J:` a return address, `K:` computed), which decides its widening
   // context. With `collapsed` (see collapseAt) only a return address is told apart.
@@ -571,8 +583,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, kindVariants =
     return distinct.size > WIDEN_STATES && steps > budget / 4;
   };
   // At a crowded JUMPDEST k, whether this arrival's segment merges kinds: once the values it
-  // brings have come in more than KIND_VARIANTS kind patterns. Exact until then, so a later
-  // uncrowded join still gets each pattern's own widening context (Codex WH-AI R26 F1, F2).
+  // brings have come in more than KIND_VARIANTS kind patterns, and only for a pattern beyond
+  // the first KIND_VARIANTS: those stay exact whenever they return (Opus R26-1), so a later
+  // uncrowded join still gets each one's own widening context (Codex WH-AI R26 F1, F2).
   // Merged states carry a `*` in their key and never cover an exact one.
   const collapseAt = (k, stack) => {
     let byValue = variantsAt.get(k);
@@ -580,8 +593,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, kindVariants =
     const values = keyOf(stack, true);
     let kinds = byValue.get(values);
     if (kinds === undefined) byValue.set(values, (kinds = new Set()));
-    if (kinds.size <= kindVariants) kinds.add(keyOf(stack, false));
-    return kinds.size > kindVariants;
+    const exact = keyOf(stack, false);
+    if (kinds.size < kindVariants) kinds.add(exact);
+    return !kinds.has(exact);
   };
   const widen = (k, stack, crowded) => {
     const context = contextOf(k, stack, crowded);
@@ -590,16 +604,17 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, kindVariants =
   };
   while (work.length) {
     let [k, stack, had, guard, entry, lo, hi, slo, shi, excl] = work.pop();
-    // Whether this path's last JUMPDEST merged kinds (see collapseAt). A path resumed from
-    // the work list starts exact, which costs steps only: exact keys never cover merged ones.
+    // Whether this path's last JUMPDEST merged kinds (see collapseAt). Set at each JUMPDEST;
+    // every path resumed from the work list starts at one.
     let collapsed = false;
     for (;;) {
       if (k >= ops.length || stack.length > EVM_STACK_LIMIT) break;
       // The guard's short side never becomes long again and has no cases, so nothing
       // reached only from it can count: it is not followed.
       if (guard === SHORT) break;
-      // A state is visited again when this path rules out fewer selectors than every earlier
-      // visit did. It then continues with what all of them rule out (their intersection).
+      // A state is visited again when this path does not rule out every selector that all
+      // earlier visits ruled out (their intersection would shrink). It then continues with the
+      // smaller intersection.
       // Within this abstraction (an unknown condition takes either side, independently of any
       // other test of the same value), a case counts when some abstract path reaching here
       // could match it, exactly as with one state per exclusion set. Each revisit shrinks the
@@ -867,6 +882,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, kindVariants =
       k += 1;
     }
   }
+  if (stats) stats.steps = steps;
   return selectors;
 }
 
