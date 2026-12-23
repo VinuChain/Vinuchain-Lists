@@ -264,26 +264,24 @@ function checkVinuswap(model) {
  * times at one jump destination in one context reads as unknown there: a loop counter,
  * counting every entry to the loop (so an inner loop of 10 run 10 times widens), or a
  * value reaching it by many different paths. A jump destination that has had more than
- * WIDEN_STATES distinct stacks (constants by value; a new range or fewer selectors ruled
- * out is not a new stack) once the analysis has used a quarter of its budget is crowded:
- * from then on a constant (except a return address: a pushed value that was on the stack
- * when a JUMP or JUMPI ran and that equals the next JUMPDEST in the code after the jump;
- * data equal to that JUMPDEST while such a jump runs counts as one, which can only cost
- * steps), unknown, calldata read or length test that differs there reads as unknown at
- * once (independent branches would otherwise double the stacks each time). Crowding can
- * make a case count or a function read as missing like any widening, and since it waits
- * for the budget, a smaller budget crowds sooner. A case that depends on it can then
- * count although it is unreachable, and a function reads as missing when the widened
- * value is any constant the dispatcher depends on: the selector's shift, mask or
- * calldata offset, the guard's bound, or the constant it is compared with (a shift
- * counted down by a loop of more than WIDEN_AFTER iterations). Provenance is not part of
- * a state: a path that reaches one with the same values, bringing no slot pushed where
- * none was or computed where every path brought it pushed, runs as it did, so where the
- * two would widen differently later a case can read as missing. A jump whose destination
- * is unknown (computed from unknown values, or widened) ends the path, so cases behind
- * it read as missing. Code that is never jumped to (a factory's embedded child creation
- * code, the metadata) is never reached, and a path that would overflow the EVM's
- * 1024-item stack halts as the EVM would.
+ * WIDEN_STATES distinct stacks (constants by value, and a jump-destination value by how
+ * it was made too; a new range or fewer selectors ruled out is not a new stack) once the
+ * analysis has used a quarter of its budget is crowded: from then on a constant (except
+ * a return address: a pushed value that was on the stack when a JUMP or JUMPI ran and
+ * that equals the next JUMPDEST in the code after the jump; data equal to that JUMPDEST
+ * while such a jump runs counts as one, which can only cost steps), unknown, calldata
+ * read or length test that differs there reads as unknown at once (independent branches
+ * would otherwise double the stacks each time). Crowding can make a case count or a
+ * function read as missing like any widening, and since it waits for the budget, a
+ * smaller budget crowds sooner. A case that depends on it can then count although it is
+ * unreachable, and a function reads as missing when the widened value is any constant
+ * the dispatcher depends on: the selector's shift, mask or calldata offset, the guard's
+ * bound, or the constant it is compared with (a shift counted down by a loop of more
+ * than WIDEN_AFTER iterations). A jump whose destination is unknown (computed from
+ * unknown values, or widened) ends the path, so cases behind it read as missing. Code
+ * that is never jumped to (a factory's embedded child creation code, the metadata) is
+ * never reached, and a path that would overflow the EVM's 1024-item stack halts as the
+ * EVM would.
  *
  * A missing selector means no dispatcher branch on it was found, which for solc
  * output means the contract has no such function; a dispatcher built some other way
@@ -348,18 +346,13 @@ const EVM_STACK_LIMIT = 1024;
 // to a shared helper from different sites carry different return addresses and are counted
 // apart, while the iterations of one loop share it.
 const WIDEN_AFTER = 64;
-// A JUMPDEST with more distinct stacks than this (constants by value), once the analysis
+// A JUMPDEST with more distinct stacks than this (as keyOf gives them), once the analysis
 // has used a quarter of its budget, is crowded: later arrivals share one context, and a
 // value that differs there widens at once, except a return address (see widen). The exact
 // values are tuning: the tests pin that crowding happens (independent flags fit a small
 // budget), that it waits for the cost (cheap helpers and joins stay exact), and that 1024
 // is too late, but not the quarter itself (a half passes too) or 256 against 64.
 const WIDEN_STATES = 256;
-// A state's per-slot provenance byte (see visit).
-const PUSHED_C = 1;
-const PUSHED_J = 2;
-const KIND = 3;
-const ALWAYS = 4;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
 const LONG = 1;
@@ -508,7 +501,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   // context, so it never widens there; a crowded context (below) keeps only a `J:` one, a
   // pushed call continuation (see isPushed).
   const loopHeads = new Map();
-  // Per JUMPDEST: the distinct stacks (constants by value) that have arrived, up to one more
+  // Per JUMPDEST: the distinct stacks (as keyOf gives them) that have arrived, up to one more
   // than WIDEN_STATES.
   const stacksAt = new Map();
   const continuation = (t) => t.startsWith('J:');
@@ -551,99 +544,71 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   // contexts) is crowded once the analysis has used a quarter of its budget, so cheap
   // analyses stay exact: later arrivals share one context with those values blanked, and a
   // slot whose value differs there widens at once. Each arrival is widened in its own context
-  // (its own provenance); one whose pattern is new runs again where an earlier one lost a
-  // value (see visit).
-  const widen = (k, stack) => {
+  // (its own provenance), and paths whose provenance differs are separate states (see keyOf).
+  // A stack as a key: constants by value, except that a jump-destination-valued one keeps its
+  // provenance (`C:` pushed, `J:` a return address, `K:` computed), which decides its widening
+  // context. In a crowded segment only a return address is told apart (crowding blanks the
+  // others alike), and such a state may share a key with an exact one of the same values: it
+  // would differ only in kinds that crowding already gives up.
+  const keyOf = (stack, crowded) => stack.map((t) => {
+    if (!isConst(t)) return t;
+    if (jumpTarget(t) === null) return 'C:' + constValue(t);
+    return (crowded ? (t[0] === 'J' ? 'J' : 'C') : t[0]) + ':' + constValue(t);
+  }).join(',');
+  // Records an arrival's stack at JUMPDEST k and says whether k is crowded.
+  const crowdedAt = (k, stack) => {
     let distinct = stacksAt.get(k);
     if (distinct === undefined) stacksAt.set(k, (distinct = new Set()));
-    if (distinct.size <= WIDEN_STATES) distinct.add(stack.map((t) => (isConst(t) ? 'C:' + constValue(t) : t)).join(','));
-    const crowded = distinct.size > WIDEN_STATES && steps > budget / 4;
+    if (distinct.size <= WIDEN_STATES) distinct.add(keyOf(stack, false));
+    return distinct.size > WIDEN_STATES && steps > budget / 4;
+  };
+  const widen = (k, stack, crowded) => {
     const context = contextOf(k, stack, crowded);
     const kept = keepIn(context, stack, crowded);
     return stack.map((t, i) => (kept[i] ? t : '?'));
   };
   while (work.length) {
     let [k, stack, had, guard, entry, lo, hi, slo, shi, excl] = work.pop();
+    // Whether this path's last JUMPDEST was crowded (see keyOf).
+    let crowdedSegment = false;
     for (;;) {
       if (k >= ops.length || stack.length > EVM_STACK_LIMIT) break;
       // The guard's short side never becomes long again and has no cases, so nothing
       // reached only from it can count: it is not followed.
       if (guard === SHORT) break;
       // A state is visited again when this path rules out fewer selectors than every earlier
-      // visit did, or brings new provenance (below). It then continues with what all of them
-      // rule out (their intersection). Within this abstraction (an unknown condition takes
-      // either side, independently of any other test of the same value), a case counts when
-      // some abstract path reaching here could match it, exactly as with one state per
-      // exclusion set. Each revisit shrinks the stored set or changes a slot's provenance one
-      // way, so a state runs at most once per selector ruled out and three times per slot,
-      // plus once: no longer exponential in the subsets of failed cases. An arrival where a run
-      // widened a value also runs once per new provenance pattern, which can be exponential in
-      // the slots, but only there and only by provenance; the step budget bounds it.
-      // Constants are keyed by value, so a pushed and a computed one are the same state, and
-      // provenance (which matters only to widening) is kept beside the key: per slot, a byte
-      // with its strongest pushed kind (PUSHED_C, or PUSHED_J for a return address) and whether
-      // every path brought it pushed (ALWAYS); null when no path brought a pushed slot. A
-      // revisit runs again, as it came, when it brings a slot pushed that none did, a `J:`
-      // where only `C:` came, or computed a slot every earlier path brought pushed (Codex WH-AI
-      // R23 F1). An arrival also keeps, once a run there widened a value, the provenance
-      // patterns that have run, and runs a new one (Codex WH-AI R21 F1, R22 F1, R24 F1): two
-      // paths can each bring one slot pushed and lose the other to widening, while a third
-      // bringing both survives in its own context. A rerun whose stack after widening equals an
-      // executed state's, and whose provenance brings nothing new by slot, is covered by it.
-      let entryNow = null;
-      const visit = (map, stackNow, pattern = null) => {
+      // visit did. It then continues with what all of them rule out (their intersection).
+      // Within this abstraction (an unknown condition takes either side, independently of any
+      // other test of the same value), a case counts when some abstract path reaching here
+      // could match it, exactly as with one state per exclusion set. Each revisit shrinks the
+      // stored set, so a state runs at most once per selector ruled out, plus once: no longer
+      // exponential in the subsets of failed cases. A state is keyed by its stack as keyOf
+      // gives it: provenance is part of it only where widening tells it apart, so paths whose
+      // jump-destination values differ only in how they were made are separate states (exact,
+      // where a union or a per-slot summary lost a case: Codex WH-AI R21 to R25, Opus R24-1), and their
+      // stacks count toward crowding like any others.
+      const visit = (map, stackNow) => {
         const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' +
-          stackNow.map((t) => (isConst(t) ? 'C:' + constValue(t) : t)).join(',');
-        const kindOf = (t) => (isPushed(t) && jumpTarget(t) !== null ? (t[0] === 'J' ? PUSHED_J : PUSHED_C) : 0);
+          keyOf(stackNow, crowdedSegment);
         const prior = map.get(key);
         if (prior === undefined) {
-          let prov = null;
-          stackNow.forEach((t, i) => {
-            const kind = kindOf(t);
-            if (kind) (prov || (prov = new Uint8Array(stackNow.length)))[i] = kind | ALWAYS;
-          });
-          entryNow = { excl: excl ? excl.split(',') : [], prov, patterns: null };
-          map.set(key, entryNow);
+          map.set(key, excl ? excl.split(',') : []);
           return stackNow;
         }
-        entryNow = prior;
         const mine = new Set(excl ? excl.split(',') : []);
-        const common = prior.excl.filter((v) => mine.has(v));
-        let changed = common.length !== prior.excl.length;
-        stackNow.forEach((t, i) => {
-          const kind = kindOf(t);
-          const was = prior.prov ? prior.prov[i] : 0;
-          // A slot pushed that none brought, or a `J:` where only `C:` came: run with it.
-          if (kind > (was & KIND)) {
-            if (!prior.prov) prior.prov = new Uint8Array(stackNow.length);
-            prior.prov[i] = kind | (was & ALWAYS);
-            changed = true;
-          }
-          // A slot every earlier path brought pushed comes computed: its widening contexts from
-          // here on are its own, so it runs (Codex WH-AI R23 F1).
-          if (!kind && (was & ALWAYS)) {
-            prior.prov[i] = was & KIND;
-            changed = true;
-          }
-        });
-        if (!changed && !(pattern !== null && prior.patterns !== null && !prior.patterns.has(pattern))) {
-          return null; // nothing new reachable from here
-        }
+        const common = prior.filter((v) => mine.has(v));
+        if (common.length === prior.length) return null; // nothing new reachable from here
         excl = common.join(',');
-        prior.excl = common;
+        map.set(key, common);
         return stackNow;
       };
       if (ops[k][0] === 0x5b) {
         // An arrival already covered ends here, before it can count as a change for
         // widening. Arrivals have their own map: a raw stack that was widened never ran as
         // itself, so it must not cover a later state that happens to equal it.
-        const pattern = stack.map((t) => (isConst(t) && jumpTarget(t) !== null ? t[0] : '')).join(',');
-        if (visit(arrivals, stack, pattern) === null) break;
-        const arrival = entryNow;
-        const before = stack;
-        stack = widen(k, stack);
-        if (arrival.patterns === null && stack.some((t, i) => t === '?' && before[i] !== '?')) arrival.patterns = new Set();
-        if (arrival.patterns !== null) arrival.patterns.add(pattern);
+        crowdedSegment = crowdedAt(k, stack);
+        if (visit(arrivals, stack) === null) break;
+        stack = widen(k, stack, crowdedSegment);
       }
       if (visit(seen, stack) === null) break;
       // A step costs more on a deep stack: each state keeps its whole stack (up to 1024
