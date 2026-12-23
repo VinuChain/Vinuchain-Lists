@@ -483,6 +483,9 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
     return { errors, warnings };
   }
 
+  // The bytes checked here are returned, so a caller analyses the same code (Neon substitute R4 1).
+  let implCode;
+
   // Bytecode-type pin (proxy shell or non-proxy contract).
   if (contract.codeHash) {
     const onChainHash = keccak256(code);
@@ -515,7 +518,7 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
         );
       } else {
         // implCodeHash present — verify the implementation.
-        const implCode = await getCode(url, implAddr, fetchImpl, timeoutMs);
+        implCode = await getCode(url, implAddr, fetchImpl, timeoutMs);
         if (!implCode || implCode === '0x') {
           errors.push(
             `${label}: implementation at ${implAddr} has no code`
@@ -546,7 +549,7 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
     errors.push(`${label}: EIP-1967 proxy slot check failed: ${e.message}`);
   }
 
-  return { errors, warnings };
+  return { errors, warnings, code, implCode };
 }
 
 /**

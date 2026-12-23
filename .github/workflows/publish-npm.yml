@@ -15,8 +15,10 @@ name: Publish @vinu/registry to npm
 #     environment (not a repository secret, so only the publish job sees it): read
 #     and write on @vinu/registry (or the @vinu scope), with "Bypass 2FA" set.
 #     Use it only when trusted publishing cannot be set up yet (for example the
-#     package's first version), and delete it afterwards: npm ends direct
-#     publishing with granular tokens in January 2027.
+#     package's first version), and delete it afterwards: npm is targeting
+#     February 28, 2027 to end direct publishing with bypass-2FA granular tokens
+#     and expire them; after that such a token can only stage a version for a
+#     maintainer to approve with 2FA (GitHub changelog, 2026-12-14).
 # With neither, the publish step fails.
 #
 # Only the publish job gets an OIDC token (id-token: write) or the secret, and it

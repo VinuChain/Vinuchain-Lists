@@ -870,8 +870,8 @@ deliberately not repeated here: the previous list duplicated package.json,
 fell silently behind it, and ended up naming a `chai` major the repo no longer
 used.
 
-**Dependency Status:** run `npm audit`. As of 2026-12-24 it reports 7 high
-advisories, all dev-only (`npm audit --omit=dev` reports none): zod below 4.6.6,
+**Dependency Status:** run `npm audit`. As of 2026-12-24 it reports 7 high-severity
+findings from one advisory, all dev-only (`npm audit --omit=dev` reports none): zod below 4.6.6,
 reached through hardhat (GHSA-mrhx-c7xc-m3w5), tracked in
 [#123](https://github.com/VinuChain/Vinuchain-Lists/issues/123). None is reachable
 from the published `@vinu/registry` package, which ships the registry data

@@ -88,21 +88,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   although it is unreachable, and when a lost value (a widened one, or one computed from it;
   arithmetic and comparisons on constants are evaluated as the EVM does) decides the
   selector (the selector's shift, divisor or mask, or the calldata word it is extracted from,
-  which a widened number never is; a constant compared with it; a jump destination; a case on a
-  word read at a lost offset where the dispatcher's cases count; the unguarded entry when a lost
-  condition decided its first jump; the dispatcher guard when a length was lost (its bound
-  counted down by a loop, also after a `callvalue()` check, or calldatasize or its length test
-  widened; an equality with calldatasize is no bound), a lost condition decided a jump before
-  it and a case was rejected for having no guard; or arithmetic on a lost value that reaches
-  the selector, a case or a range, while arithmetic that does not continues; a shift counted
+  which a widened number never is; a constant compared with it; a jump destination; and,
+  for only the selectors of the cases it set aside, a case on a word read at a lost offset where
+  the dispatcher's cases count (behind the guard or at the unguarded entry), a case rejected for
+  having no guard on the unguarded entry when a lost condition decided its first jump, and every
+  case rejected for having no guard when the dispatcher guard may have been lost: a length was lost
+  (its bound counted down by a loop, also after a `callvalue()` check, or calldatasize or its
+  length test widened; an equality with calldatasize is no bound) and a lost condition decided
+  a jump before it, while another selector with no case still reads as missing (a word read at a
+  lost offset may be a payload field, so it is otherwise a lost number: storing, popping or
+  range-testing it neither ends nor narrows the dispatcher, and a case on it is followed both
+  ways); or arithmetic, other than the dispatcher's
+  own operations, on a lost value that reaches the selector, a case or a range, while
+  arithmetic that does not continues (of the dispatcher's operations, `EQ`, `SUB` and `AND`
+  of the selector and a lost value are lost, `DIV` and `SHR` only on the selector's word,
+  and `LT`/`GT` against a lost bound leave the jump undecided, both sides followed); a shift counted
   down by a loop of more than 64 iterations, say; a fallback's own loops, which lose no length
   and decide no dispatcher case, do not count)
   a function can read as missing, and the check then reports itself incomplete (below); a
   selector, shift or compared constant passed through memory or storage is not modelled, so its
   case reads as missing (solc never does this), and so does a selector compared in its high bits
   (`and(calldataload(0), shl(224, 0xffffffff))` against `shl(224, c)`) or extracted again after
-  the first was popped (a range check, then a fresh extraction, with the optimizer off; both
-  hand-written, tracked in #126); a jump whose destination is unknown but not lost
+  the first was popped (a range check, then a fresh extraction, with the optimizer off), or read
+  at a lost offset after a branch with no guard and compared with a lost value while the guard
+  was lost too (a `callvalue()` check, then a loop counting both; all hand-written, tracked in
+  #126); a jump whose destination is unknown but not lost
   (computed from values the check does not model) ends the path, so cases behind it read as
   missing; and a function
   the optimizer compiles away (solc 0.8.28 via-IR drops a revert-only function into the
@@ -111,9 +121,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   state held at once, a measure rather than bytes: every program tried stayed under 800 MB),
   or in which a lost value decided the selector (above; a value the check never models,
   such as `callvalue()`, memory, storage or a call's result, does not count) while an ABI function reads as missing
-  across all the codes checked, is reported as "selector check incomplete", never as missing
+  across all the codes checked, or whose set-aside cases include a missing function's selector, is reported as "selector check incomplete", never as missing
   functions; the unmodelled and hand-written shapes above are not detected, and read as missing. A proxy is checked against its shell
-  and EIP-1967 implementation together.
+  and EIP-1967 implementation together, using the bytes whose code hashes were just checked, read
+  once, so an upgrade between two reads cannot make the two checks cover different code.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`
