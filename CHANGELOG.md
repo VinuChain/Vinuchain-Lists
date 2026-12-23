@@ -15,7 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ABIs, and VinuSwap fee tiers, tick spacings, role-keyed deployments, pool blacklist and
   pool init code hash.
 - `registry/chains.json`, `registry/token-blacklist.json`, `registry/vinuswap.json` and
-  their schemas.
+  their schemas. The token blacklist holds the VinuSwap frontend's three hidden tokens and the
+  VIR look-alike `0x6BC30Ebb…4d00` (`symbol()` VIR, `name()` VinuRepublic) that the
+  blacklisted pool pairs with WVC.
 - Optional `generation` on contract entries (`current` when omitted, `legacy-YYYY-MM`
   for superseded deployments). The legacy-2024-09 and legacy-2024-06 VinuSwap factory,
   router, position manager, quoter and descriptor are now listed, with code hashes.
@@ -78,20 +80,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   256 distinct stacks, once a quarter of the step budget is used, is crowded: from then on a
   constant other than an internal call's pushed return address (a pushed value on the stack when
   a jump ran and that equals the next jump destination in the code after the jump), an unknown,
-  a calldata read or a length test that differs there more than 16 times reads as unknown, and past 16
-  patterns of how the same values' jump destinations were made, further ones merge, so a
-  widening context further on can lose a case), and then a case
-  that depends on it can count although it is unreachable, and a function reads as missing when
-  the widened value is any constant the dispatcher depends on (the selector's shift, mask or
-  calldata offset, the guard's bound, or the constant it is compared with) (a shift counted down
-  by a loop of more than 64 iterations); a jump whose destination is unknown (computed from
-  unknown values, or widened) ends the path, so cases behind it read as missing; and a function
+  a calldata read or a length test that differs there more than 16 times reads as unknown, and
+  past 16 patterns of how the same values' jump destinations were made, further ones merge, so a
+  widening context further on can lose a case), and then a case that depends on it can count
+  although it is unreachable, and when a lost value (a widened one, one computed from it, or
+  arithmetic on the code's own constants the check does not fold) decides the
+  selector (the selector's shift, divisor, mask or calldata offset, a constant compared with it,
+  a jump destination, or the unguarded entry's first jump condition; a shift counted down by a
+  loop of more than 64 iterations, say) a function can read as missing, and the check then
+  reports itself incomplete (below; a contract with no functions whose fallback masks `msg.sig`
+  with constants the check does not fold, as solc 0.8.24 via-IR without the optimizer does, then
+  reads as incomplete with a wrong ABI); a jump whose destination is unknown but not lost
+  (computed from values the check does not model) ends the path, so cases behind it read as
+  missing; and a function
   the optimizer compiles away (solc 0.8.28 via-IR drops a revert-only function into the
   fallback's revert) reads as missing. An analysis that exceeds its step budget (a step on a
-  stack deeper than 15 items costs more) or its memory budget (about 100 million characters
-  of stored state), or that widened a value deciding the selector (its shift, divisor or
-  mask, or a constant compared with it) while an ABI function reads as missing, is reported
-  as "selector check incomplete", never as missing functions. A proxy is checked against its shell
+  stack deeper than 15 items costs more) or its memory budget (150 million characters of
+  state held at once, a measure rather than bytes: every program tried stayed under 800 MB),
+  or in which a lost value decided the selector (above; a value the check never models,
+  such as `callvalue()`, storage or a call's result, does not count) while an ABI function reads as missing
+  across all the codes checked, is reported as "selector check incomplete", never as missing
+  functions. A proxy is checked against its shell
   and EIP-1967 implementation together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.

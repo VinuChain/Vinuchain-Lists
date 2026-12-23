@@ -25,6 +25,15 @@
       "reason": "counterfeit",
       "impersonates": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
       "note": "Counterfeit Wrapped VC; the canonical WVC is 0xEd8c5530a0A086a12f57275728128a60DFf04230."
+    },
+    {
+      "chainId": 207,
+      "address": "0x6BC30Ebb0A095A590D6d351C4065A922e0214d00",
+      "symbol": "VIR",
+      "name": "VinuRepublic",
+      "reason": "counterfeit",
+      "impersonates": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "note": "Counterfeit VinuRepublic; the canonical VIR is 0x71B4E99547Ad8b307C1313284b4bAc64988C53BB. The blacklisted pool 0x2a37AD012f5B6638f58445CA596d778cE4d1bc6F pairs it with WVC."
     }
   ]
 }
