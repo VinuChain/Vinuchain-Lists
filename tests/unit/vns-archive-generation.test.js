@@ -36,7 +36,7 @@ const B = '0xb666eDA6Fb0180741923Ef2ff8f35AfE5642eB76';
 describe('VNS archived generation', () => {
   it('dates a record by its block', async () => {
     const provider = fakeProvider({ blocks: { 100: MAY } });
-    expect(await archivedGeneration(provider, { address: A, blockNumber: 100 }, { contracts: [] }, 'LegacyX')).to.equal(
+    expect(await archivedGeneration(provider, { address: A, blockNumber: 100 }, { contracts: [] }, 'LegacyX', 206)).to.equal(
       'legacy-2026-05'
     );
   });
@@ -44,18 +44,18 @@ describe('VNS archived generation', () => {
   it('falls back to the transaction receipt when the block is not recorded', async () => {
     const provider = fakeProvider({ blocks: { 200: AUG }, receipts: { '0xabc': { blockNumber: 200 } } });
     expect(
-      await archivedGeneration(provider, { address: A, transactionHash: '0xabc' }, { contracts: [] }, 'PreviousX')
+      await archivedGeneration(provider, { address: A, transactionHash: '0xabc' }, { contracts: [] }, 'PreviousX', 206)
     ).to.equal('legacy-2026-08');
   });
 
   it("reuses the row's tag only when the row is the same contract", async () => {
     const provider = fakeProvider();
-    const info = { contracts: [{ name: 'PreviousX', address: A.toLowerCase(), generation: 'legacy-2026-05' }] };
-    expect(await archivedGeneration(provider, { address: A }, info, 'PreviousX')).to.equal('legacy-2026-05');
+    const info = { contracts: [{ name: 'PreviousX', chainId: 206, address: A.toLowerCase(), generation: 'legacy-2026-05' }] };
+    expect(await archivedGeneration(provider, { address: A }, info, 'PreviousX', 206)).to.equal('legacy-2026-05');
     // A newer contract archived under the same row name must not inherit the old month.
     let error;
     try {
-      await archivedGeneration(provider, { address: B }, info, 'PreviousX');
+      await archivedGeneration(provider, { address: B }, info, 'PreviousX', 206);
     } catch (e) {
       error = e;
     }
@@ -64,24 +64,24 @@ describe('VNS archived generation', () => {
 
   it('refuses a same-address row tagged with an impossible month (Codex WH-AI round-6 F4)', async () => {
     for (const generation of ['legacy-2026-13', 'legacy-2026-00']) {
-      const info = { contracts: [{ name: 'PreviousX', address: A, generation }] };
+      const info = { contracts: [{ name: 'PreviousX', chainId: 206, address: A, generation }] };
       let error;
       try {
-        await archivedGeneration(fakeProvider(), { address: A }, info, 'PreviousX');
+        await archivedGeneration(fakeProvider(), { address: A }, info, 'PreviousX', 206);
       } catch (e) {
         error = e;
       }
       expect(error && error.message, generation).to.include('cannot date the archived contract');
     }
-    const ok = { contracts: [{ name: 'PreviousX', address: A, generation: 'legacy-2026-12' }] };
-    expect(await archivedGeneration(fakeProvider(), { address: A }, ok, 'PreviousX')).to.equal('legacy-2026-12');
+    const ok = { contracts: [{ name: 'PreviousX', chainId: 206, address: A, generation: 'legacy-2026-12' }] };
+    expect(await archivedGeneration(fakeProvider(), { address: A }, ok, 'PreviousX', 206)).to.equal('legacy-2026-12');
   });
 
   it('refuses a row whose tag is not a legacy generation', async () => {
-    const info = { contracts: [{ name: 'PreviousX', address: A, generation: 'current' }] };
+    const info = { contracts: [{ name: 'PreviousX', chainId: 206, address: A, generation: 'current' }] };
     let error;
     try {
-      await archivedGeneration(fakeProvider(), { address: A }, info, 'PreviousX');
+      await archivedGeneration(fakeProvider(), { address: A }, info, 'PreviousX', 206);
     } catch (e) {
       error = e;
     }
@@ -96,11 +96,11 @@ describe('VNS archived generation', () => {
       contracts: { DummyOracle: rec(1), ExponentialPremiumPriceOracle: rec(1), VNSRegistrarController: rec(1), VNSBulkRenewal: rec(1) },
     };
     const previousActive = { VinuUsdOracle: rec(2), ExponentialPremiumPriceOracle: rec(2), VNSRegistrarController: rec(2), VNSBulkRenewal: rec(2) };
-    const first = await archivedGenerations(provider, deployment, { contracts: [] }, previousActive, false);
+    const first = await archivedGenerations(provider, deployment, { contracts: [] }, previousActive, false, 206);
     expect(Object.keys(first)).to.have.length(4);
     expect(new Set(Object.values(first).map(r => r.generation))).to.deep.equal(new Set(['legacy-2026-05']));
     expect(first.LegacyVNSRegistrarController.codeHash).to.equal(keccak256('0x6001'));
-    const redeploy = await archivedGenerations(provider, deployment, { contracts: [] }, previousActive, true);
+    const redeploy = await archivedGenerations(provider, deployment, { contracts: [] }, previousActive, true, 206);
     expect(redeploy.PreviousVNSRegistrarController).to.deep.equal({ generation: 'legacy-2026-08', codeHash: keccak256('0x6002') });
     expect(redeploy.LegacyVNSRegistrarController.generation).to.equal('legacy-2026-05');
   });
@@ -111,7 +111,7 @@ describe('VNS archived generation', () => {
     const deployment = { contracts: { DummyOracle: rec, ExponentialPremiumPriceOracle: rec, VNSRegistrarController: rec, VNSBulkRenewal: rec } };
     let error;
     try {
-      await archivedGenerations(provider, deployment, { contracts: [] }, {}, false);
+      await archivedGenerations(provider, deployment, { contracts: [] }, {}, false, 206);
     } catch (e) {
       error = e;
     }
@@ -133,7 +133,7 @@ describe('VNS info.json row updates (Codex WH-AI R5-4)', () => {
 
   it("keeps a curated artifact for the same deployment, and takes the patch's for a new one", () => {
     const info = {
-      contracts: [{ name: 'LegacyVNSRegistrarController', address: A, artifact: 'ETHRegistrarControllerPrePause', codeHash: OLD_HASH }],
+      contracts: [{ name: 'LegacyVNSRegistrarController', chainId: 206, address: A, artifact: 'ETHRegistrarControllerPrePause', codeHash: OLD_HASH }],
     };
     upsertInfoContract(info, 206, 'LegacyVNSRegistrarController', { artifact: 'ETHRegistrarController', address: A, codeHash: OLD_HASH });
     expect(info.contracts[0].artifact).to.equal('ETHRegistrarControllerPrePause');
@@ -174,6 +174,31 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
     upsertInfoContract(info, 206, 'PreviousVNSRegistrarController', archive(B, 'ETHRegistrarController'));
     upsertInfoContract(info, 206, 'VNSBulkRenewal', { artifact: 'StaticBulkRenewal', address: A, codeHash: HASH, type: 'helper', description: 'New.' });
     assertValid(info);
+  });
+
+  it('matches rows by chain and name, never touching a same-name row on another chain (Neon substitute R3 1)', () => {
+    const OLD_HASH = '0x' + 'c0'.repeat(32);
+    const NEW_HASH = '0x' + '56'.repeat(32);
+    const info = { contracts: [
+      { name: 'VinuUsdOracle', chainId: 207, address: A, codeHash: OLD_HASH },
+      { name: 'VinuUsdOracle', chainId: 206, address: A, codeHash: OLD_HASH },
+    ] };
+    upsertInfoContract(info, 206, 'VinuUsdOracle', { address: B, codeHash: NEW_HASH });
+    expect(info.contracts.map(c => [c.chainId, c.address, c.codeHash])).to.deep.equal([[207, A, OLD_HASH], [206, B, NEW_HASH]]);
+    renameInfoContract(info, 206, 'VinuUsdOracle', 'PreviousVinuUsdOracle', {});
+    expect(info.contracts.map(c => [c.chainId, c.name])).to.deep.equal([[207, 'VinuUsdOracle'], [206, 'PreviousVinuUsdOracle']]);
+  });
+
+  it('reads an archived row on its own chain only (Neon substitute R3 1)', async () => {
+    const info = { contracts: [{ name: 'PreviousX', chainId: 207, address: A, generation: 'legacy-2026-05' }] };
+    let error;
+    try {
+      await archivedGeneration(fakeProvider(), { address: A }, info, 'PreviousX', 206);
+    } catch (e) {
+      error = e;
+    }
+    expect(error && error.message).to.include('cannot date the archived contract');
+    expect(await archivedGeneration(fakeProvider(), { address: A }, info, 'PreviousX', 207)).to.equal('legacy-2026-05');
   });
 
   it('refuses to write a row without the verified chain id', () => {

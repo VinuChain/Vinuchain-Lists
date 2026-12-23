@@ -10,7 +10,7 @@ VinuNFT) should import these facts instead of keeping its own copy.
 
 | Fact | JSON source | Import |
 |---|---|---|
-| Chain metadata (207, 206), viem-shaped, incl. multicall3 | `registry/chains.json` | `vinuchain`, `vinuchainTestnet`, `chains`, `getChain` from `@vinu/registry/chains` |
+| Chain metadata (207, 206), viem-shaped, incl. multicall3 on mainnet (207) | `registry/chains.json` | `vinuchain`, `vinuchainTestnet`, `chains`, `getChain` from `@vinu/registry/chains` |
 | Verified tokens (address, symbol, name, decimals, coingeckoId, logo) | `tokens/*/*.json` | `tokens`, `tokensBySymbol`, `getToken` from `@vinu/registry/tokens` |
 | Token blacklist and token status | `registry/token-blacklist.json` | `blacklistedTokens`, `isBlacklistedToken`, `getTokenStatus` |
 | Contract addresses per product and generation | `contracts/*/info.json` (`generation`, default `current`) | `vinuswapContracts`, `vinufinanceContracts`, …, `getContracts`, `getContract` (returns `undefined` for a missing row), `requireContract` (throws instead) from `@vinu/registry/contracts` |

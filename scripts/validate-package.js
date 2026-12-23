@@ -4,10 +4,16 @@
  * Validates what the @vinu/registry package exports.
  *
  *   node scripts/validate-package.js          off-chain: schemas, checksums, duplicates, ABIs
- *   node scripts/validate-package.js --live   also checks live, read-only: every listed RPC of every
- *                                             chain answers that chain's eth_chainId, and the mainnet
- *                                             (207) contracts, code hashes, EIP-1967 implementations
- *                                             and ABIs match (eth_getCode, eth_getStorageAt, eth_call)
+ *   node scripts/validate-package.js --live   also checks live, read-only: probes every listed RPC of
+ *                                             every chain for that chain's eth_chainId (a mainnet
+ *                                             failure or a wrong chain is an error, an unreachable
+ *                                             testnet RPC a warning); checks mainnet (207) code,
+ *                                             pinned code hashes and EIP-1967 implementations; and
+ *                                             compares each mainnet ABI's selectors with the deployed
+ *                                             dispatcher, a heuristic (under half present is an error,
+ *                                             any missing a warning, "incomplete" an error).
+ *                                             RPC methods: eth_chainId, eth_getCode, eth_getStorageAt,
+ *                                             eth_call
  *
  * Override the RPC with VINUCHAIN_MAINNET_RPC_URL (comma-separated fallbacks), as for
  * validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
@@ -30,7 +36,7 @@ async function main() {
   console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles).');
 
   if (!live) return;
-  console.log('\nLive checks against VinuChain mainnet (207):');
+  console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207):');
   const liveErrors = await checkRegistryLive(loadRegistry(ROOT), {
     log: line => console.log(line),
     warn: line => console.warn(`WARN ${line}`),

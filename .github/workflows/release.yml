@@ -69,6 +69,8 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
+          # package.json's devEngines would turn npm caching on by default; it stays off.
+          package-manager-cache: false
 
       # Only registry *data* warrants a new artifact. Edits to scripts, tests or
       # docs do not change what consumers read, so they must not cut a release.

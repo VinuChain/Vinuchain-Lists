@@ -218,12 +218,13 @@ function assertChainId(chainId, name) {
 
 /**
  * Writes row `name` for a contract on `chainId` (the chain the run verified it is
- * talking to). A new row gets every field the contract schema requires, chainId
+ * talking to). Rows are matched by chain and name, so a same-name row on another chain is
+ * never touched (Neon substitute R3 1). A new row gets every field the contract schema requires, chainId
  * included; an existing row is updated with mergeInfoContract.
  */
 function upsertInfoContract(info, chainId, name, patch) {
   assertChainId(chainId, name);
-  const index = info.contracts.findIndex((contract) => contract.name === name);
+  const index = info.contracts.findIndex((contract) => contract.chainId === chainId && contract.name === name);
   if (index === -1) {
     info.contracts.push(mergeInfoContract({ name }, { ...patch, chainId }));
   } else {
@@ -234,7 +235,7 @@ function upsertInfoContract(info, chainId, name, patch) {
 /** Renames row `from` to `to` (or writes `to` if `from` is absent); chainId as for upsertInfoContract. */
 function renameInfoContract(info, chainId, from, to, patch) {
   assertChainId(chainId, to);
-  const index = info.contracts.findIndex((contract) => contract.name === from);
+  const index = info.contracts.findIndex((contract) => contract.chainId === chainId && contract.name === from);
   if (index !== -1) {
     info.contracts[index] = mergeInfoContract({ ...info.contracts[index], name: to }, { ...patch, chainId });
   } else {
@@ -275,7 +276,8 @@ async function deployedCodeHash(provider, address, label) {
  * generation the row already has; never guesses, because a wrong or missing tag
  * would export a superseded contract as `current`.
  */
-async function archivedGeneration(provider, record, info, rowName) {
+async function archivedGeneration(provider, record, info, rowName, chainId) {
+  assertChainId(chainId, rowName);
   let blockNumber = record && record.blockNumber;
   if (blockNumber == null && record && record.transactionHash) {
     const receipt = await provider.getTransactionReceipt(record.transactionHash);
@@ -286,8 +288,8 @@ async function archivedGeneration(provider, record, info, rowName) {
     if (!block) throw new Error(`${rowName}: block ${blockNumber} not found`);
     return legacyGeneration(block.timestamp);
   }
-  // Reuse the row's tag only when the row already describes this very contract.
-  const row = info.contracts.find((contract) => contract.name === rowName);
+  // Reuse the row's tag only when the row already describes this very contract, on this chain.
+  const row = info.contracts.find((contract) => contract.chainId === chainId && contract.name === rowName);
   const sameContract =
     row && record && row.address && record.address && row.address.toLowerCase() === record.address.toLowerCase();
   if (sameContract && /^legacy-\d{4}-(0[1-9]|1[0-2])$/.test(row.generation || '')) return row.generation;
@@ -302,7 +304,7 @@ async function archivedGeneration(provider, record, info, rowName) {
  * hash is read from the archived address itself, never carried over from the row
  * that previously held that name.
  */
-async function archivedGenerations(provider, deployment, info, previousActive, isOracleStackRedeploy) {
+async function archivedGenerations(provider, deployment, info, previousActive, isOracleStackRedeploy, chainId) {
   const c = deployment.contracts;
   const records = {
     LegacyDummyOracle: c.LegacyDummyOracle || c.DummyOracle,
@@ -319,7 +321,7 @@ async function archivedGenerations(provider, deployment, info, previousActive, i
   const archived = {};
   for (const [rowName, record] of Object.entries(records)) {
     archived[rowName] = {
-      generation: await archivedGeneration(provider, record, info, rowName),
+      generation: await archivedGeneration(provider, record, info, rowName, chainId),
       codeHash: await codeHashAt(provider, record.address, rowName),
     };
   }
@@ -410,6 +412,7 @@ async function main() {
     info,
     previousActive,
     isOracleStackRedeploy,
+    targetChainId,
   );
 
   if (

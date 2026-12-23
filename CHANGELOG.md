@@ -23,8 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   router, position manager and quoter are now listed, with code hashes, and the legacy-2024-06
   position descriptor (legacy-2024-09 has none).
 - `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address pairs,
-  strict ABI parsing) and `npm run validate:package:live` (read-only comparison with VinuChain
-  mainnet: `eth_chainId`, `eth_getCode`/codeHash, Controller `defaultTickSpacing`, and the
+  strict ABI parsing) and `npm run validate:package:live` (read-only: every chain's RPCs probed
+  for its own `eth_chainId`, then a comparison with VinuChain mainnet: `eth_getCode`/codeHash, Controller `defaultTickSpacing`, and the
   function selectors of each mainnet contract row's ABI against its deployed dispatcher; testnet
   rows and ABIs with no mainnet row, such as `VinuSwapPool`, `TieredDiscount` and `WETH9`, are
   not compared). The selector check is a heuristic built on a small abstract interpreter: it
@@ -87,12 +87,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   widening context further on can lose a case), and then a case that depends on it can count
   although it is unreachable, and when a lost value (a widened one, or one computed from it;
   arithmetic and comparisons on constants are evaluated as the EVM does) decides the
-  selector (the selector's shift, divisor, mask or calldata offset, a constant compared with it,
-  a jump destination, the dispatcher guard when a length was lost (its bound counted down by a
-  loop, also after a `callvalue()` check, or calldatasize or its length test widened) and a lost
-  condition decided a jump before it, or the input of other code that ends a path while the
-  selector waits on the stack; a shift counted down by a loop of more than 64 iterations, say;
-  a fallback's own loops, which lose no length, do not count)
+  selector (the selector's shift, divisor or mask, or the calldata word it is extracted from,
+  which a widened number never is; a constant compared with it; a jump destination; a case on a
+  word read at a lost offset where the dispatcher's cases count; the unguarded entry when a lost
+  condition decided its first jump; the dispatcher guard when a length was lost (its bound
+  counted down by a loop, also after a `callvalue()` check, or calldatasize or its length test
+  widened; an equality with calldatasize is no bound), a lost condition decided a jump before
+  it and a case was rejected for having no guard; or arithmetic on a lost value that reaches
+  the selector, a case or a range, while arithmetic that does not continues; a shift counted
+  down by a loop of more than 64 iterations, say; a fallback's own loops, which lose no length
+  and decide no dispatcher case, do not count)
   a function can read as missing, and the check then reports itself incomplete (below); a
   selector, shift or compared constant passed through memory or storage is not modelled, so its
   case reads as missing (solc never does this), and so does a selector compared in its high bits
@@ -147,7 +151,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row's `codeHash` to its own address. All archived rows are dated and hashed before the
   first transaction; a row that moves to a new address never keeps the old contract's
   hash, a curated `artifact` survives a rerun for the same deployment, and every row it
-  writes carries the verified target `chainId`, so newly inserted rows pass the schema.
+  writes carries the verified target `chainId`, so newly inserted rows pass the schema. Rows
+  are found by chain and name, so a same-name row on another chain is never overwritten or
+  read.
 - Testnet `VNSRegistrarController` is the pause-enabled `0x67f98d…1695` (the F3 swap);
   `0x313b4C…Db14` is archived as `RetiredVNSRegistrarController`. The superseded testnet
   Quota proxy and `QuotaContract` are tagged `legacy-2024-04`.
@@ -155,6 +161,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer include `scripts/` or the VNS hardhat project (`contracts/vns/source`,
   `contracts/vns/abis`).
 - Duplicate contract-name warnings are scoped per chain and generation.
+- CI and publishing set `package-manager-cache: false` on `actions/setup-node`: the
+  `devEngines.packageManager` field would otherwise turn npm caching on, including in the
+  publish job. The VNS oracle workflows keep their explicit `cache: 'npm'`.
 
 ## [1.1.0] - 2026-01-03
 

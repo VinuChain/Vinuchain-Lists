@@ -1074,8 +1074,9 @@ describe('@vinu/registry package', function () {
         expect([...found]).to.deep.equal(['26121ff0']);
         expect(found.lost).to.equal(false);
       }
-      // A loop that runs while the selector waits on the stack (Opus R29 `afterSel`, solc 0.8.24 Yul):
-      // other code ends the path, and a widened input there makes it `lost`. 10 iterations stay exact.
+      // A loop that runs while the selector waits on the stack (Opus R29 `afterSel`, solc 0.8.24 Yul): the
+      // counter's arithmetic continues once it widens, and its sum with 0x26121ff0, compared with the
+      // selector, makes the result `lost` (Codex WH-AI R32a 1). 10 iterations stay exact.
       const afterSel = (n) => asm(GUARD, '6000', '35', '60e0', '1c', '60' + h2(n), { label: 'L' }, '6001', '90', '03', '80', { to: 'L' }, '57',
         '6326121ff0', '01', '14', D, '57', tail);
       expect([...pv.dispatchedSelectors(afterSel(10))]).to.deep.equal(['26121ff0']);
@@ -1102,6 +1103,36 @@ describe('@vinu/registry package', function () {
       const stale = pv.selectorCoverage([g, { ...retired[0], name: 'stale', stateMutability: 'nonpayable' }], legacyLoop);
       expect(stale).to.deep.include({ present: ['g'], missing: ['stale'] });
       expect(pv.classifyCoverage(stale)).to.equal('warn');
+      // Functionless solc 0.8.28 via-IR fallbacks (optimizer 200, no metadata) are not lost either (Codex
+      // WH-AI R32b; `f56b3c4` reported each incomplete; on Hardhat retired() reverts or succeeds as the
+      // fallback decides): a loop's `require(i != msg.data.length)` then a `msg.sig` filter (an equality
+      // with calldatasize is no length bound), a loop over 4-byte payload fields from offset 4 (a word
+      // read at a lost offset is a case only where the dispatcher's would be), and `(11 ** 65) >> 224`
+      // with no calldata read (a widened number is never the calldata word).
+      for (const code of ['0x34601c575f5b6041811060205763112233445f3560e01c14601c57005b5f80fd5b368114601c57600101600556',
+        '0x34602a5760045b60048101368111602e578111602a57803560e01c631122334414602a576004016006565b5f80fd5b00',
+        '0x3460235760015f5b604181106016575060e01c5f55005b90600b6001910291016007565b5f80fd']) {
+        expect(pv.dispatchedSelectors(code).lost, code).to.equal(false);
+        expect(pv.selectorCoverage(retired, code)).to.deep.include({ present: [], missing: ['retired'] });
+      }
+      // A lost loop before an unguarded dispatcher is lost (Opus R31-1; Yul, solc 0.8.24: `for {let i:=n}
+      // i {i:=sub(i,1)} {}` then `if eq(shr(224,calldataload(0)),0x26121ff0)`; on Hardhat f() returns 42
+      // for both). 64 iterations stay exact; at 65 the entry's first jump is decided by a lost condition,
+      // and `f56b3c4` reported f() missing, an error.
+      const unguarded = (n) => `0x60${h2(n)}805b6021576326121ff05f3560e01c146018575f80fd5b602a5f5260205ff35b6001900380600356`;
+      expect(pv.selectorCoverage(fOnly, unguarded(64))).to.deep.include({ present: ['f'], missing: [] });
+      expect(pv.dispatchedSelectors(unguarded(65)).lost).to.equal(true);
+      expect(() => pv.selectorCoverage(fOnly, unguarded(65))).to.throw(/incomplete, not a missing selector/);
+      // Each of the three guard conditions is needed (Opus R31-2; Yul, solc 0.8.24; on Hardhat f()
+      // returns 42 for both, from a case after a conditional jump with no guard, which is fallback code
+      // and reads as missing): a lost counter that meets calldatasize only behind the guard (no length
+      // lost before one), and one that meets it outside any jump (no lost condition).
+      for (const code of ['0x5f546046576064805b603d5734602a576326121ff05f3560e01c146021575f80fd5b602a5f5260205ff35b6004361060395736015f555f80fd5b5f80fd5b60019003806008565b5f80fd',
+        '0x5f5b3460245736015f556326121ff05f3560e01c14601b575f80fd5b602a5f5260205ff35b600101600156']) {
+        const found = pv.dispatchedSelectors(code);
+        expect([...found], code).to.deep.equal([]);
+        expect(found.lost, code).to.equal(false);
+      }
     });
 
     it('ends a path whose selector was popped, keeps a mismatch-jumping case with a bad target, and allows a deep stack (Terra R8)', () => {

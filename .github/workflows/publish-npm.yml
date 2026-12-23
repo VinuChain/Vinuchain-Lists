@@ -64,6 +64,8 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
+          # package.json's devEngines would turn npm caching on by default; it stays off.
+          package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
       - name: Use the publish job's npm
@@ -82,7 +84,7 @@ jobs:
           npm run validate:package
           npm run test:mocha
 
-      - name: Live check against VinuChain mainnet
+      - name: Live checks (every chain's RPCs, VinuChain mainnet)
         run: |
           npm run validate:onchain
           npm run validate:package:live
@@ -131,6 +133,8 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
+          # package.json's devEngines would turn npm caching on by default; it stays off.
+          package-manager-cache: false
           registry-url: 'https://registry.npmjs.org'
 
       - name: Use npm with trusted publishing

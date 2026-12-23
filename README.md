@@ -43,7 +43,7 @@ programmatically — an address without a chainId is half an address.
 | **Chain Name** | VinuChain | VinuChain Testnet |
 | **Chain ID** (`chainId`) | `207` | `206` |
 | **RPC Endpoint** | https://rpc.vinuchain.org | https://testnet-rpc.vinuchain.org |
-| **Block Explorer** | [VinuExplorer](https://vinuexplorer.org/) | — |
+| **Block Explorer** | [VinuExplorer](https://vinuexplorer.org/) | [VinuExplorer Testnet](https://testnet.vinuexplorer.org/) |
 | **Native Token** | VC | VC |
 
 Most listed content is mainnet-207 (the bridged tokens, VinuSwap, VinuFinance,
@@ -124,7 +124,7 @@ npm run validate:onchain   # Cross-check every entry against the live chain it d
 npm run capture:codehashes # Pin each entry's deployed-bytecode keccak256 as codeHash
 npm run build              # Generate the @vinu/registry package into lib/
 npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs)
-npm run validate:package:live  # ...and compare it with VinuChain mainnet (read-only)
+npm run validate:package:live  # ...and probe every chain's RPCs, then compare with VinuChain mainnet (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
 npm test                   # Run all tests (mocha + hardhat)
 npm run test:unit          # Run unit tests only
@@ -146,7 +146,7 @@ REQUIRE_QUOTA_LISTS_CURRENT=true npm run audit:vinuchain-quota
 
 ```
 vinuchain-lists/
-├── tokens/                     # Token registry (7 tokens)
+├── tokens/                     # Token registry (9 tokens)
 │   └── {address}/              # EIP-55 checksummed address
 │       ├── {address}.json      # Token metadata
 │       └── {address}.png       # Token logo (REQUIRED - .png/.jpg/.webp)
@@ -870,12 +870,14 @@ deliberately not repeated here: the previous list duplicated package.json,
 fell silently behind it, and ended up naming a `chai` major the repo no longer
 used.
 
-**Dependency Status:** run `npm audit`. As of 2026-08-19 it reports three
-advisories (`diff`, `serialize-javascript`), all dev-only and all reached
-through mocha's own dependency tree at its latest release. None is reachable
-from the published artifact, which ships data and scripts with no runtime
-dependencies, and npm's suggested remediation is a mocha *downgrade* — so they
-stand until mocha ships a patched tree.
+**Dependency Status:** run `npm audit`. As of 2026-12-24 it reports 7 high
+advisories, all dev-only (`npm audit --omit=dev` reports none): zod below 4.6.6,
+reached through hardhat (GHSA-mrhx-c7xc-m3w5), tracked in
+[#123](https://github.com/VinuChain/Vinuchain-Lists/issues/123). None is reachable
+from the published `@vinu/registry` package, which ships the registry data
+(`registry/`, `tokens/`, `contracts/`, `schemas/`), the generated ES modules
+and type declarations in `lib/`, and `docs/consumers.md`, with no runtime
+dependencies and no `scripts/`.
 
 ---
 
