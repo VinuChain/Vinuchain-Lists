@@ -77,7 +77,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   256 distinct stacks, once a quarter of the step budget is used, is crowded: from then on a
   constant other than an internal call's pushed return address (a pushed value on the stack when
   a jump ran and that equals the next jump destination in the code after the jump), an unknown,
-  a calldata read or a length test that differs there reads as unknown at once), and then a case
+  a calldata read or a length test that differs there reads as unknown at once, and past 16
+  patterns of how the same values' jump destinations were made, further ones merge, so a
+  widening context further on can lose a case), and then a case
   that depends on it can count although it is unreachable, and a function reads as missing when
   the widened value is any constant the dispatcher depends on (the selector's shift, mask or
   calldata offset, the guard's bound, or the constant it is compared with) (a shift counted down

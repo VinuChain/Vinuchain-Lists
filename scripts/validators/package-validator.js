@@ -271,7 +271,10 @@ function checkVinuswap(model) {
  * that equals the next JUMPDEST in the code after the jump; data equal to that JUMPDEST
  * while such a jump runs counts as one, which can only cost steps), unknown, calldata
  * read or length test that differs there reads as unknown at once (independent branches
- * would otherwise double the stacks each time). Crowding can make a case count or a
+ * would otherwise double the stacks each time), and once the values arriving there have
+ * come in more than KIND_VARIANTS patterns of how their jump-destination values were made,
+ * further patterns merge with each other (return addresses kept apart), so a widening
+ * context further on can lose a case. Crowding can make a case count or a
  * function read as missing like any widening, and since it waits for the budget, a
  * smaller budget crowds sooner. A case that depends on it can then count although it is
  * unreachable, and a function reads as missing when the widened value is any constant
@@ -353,6 +356,11 @@ const WIDEN_AFTER = 64;
 // budget), that it waits for the cost (cheap helpers and joins stay exact), and that 1024
 // is too late, but not the quarter itself (a half passes too) or 256 against 64.
 const WIDEN_STATES = 256;
+// A crowded JUMPDEST keeps provenance exact for up to KIND_VARIANTS kind patterns of one
+// set of values (a pushed and a computed copy of the same jump destination, say), then
+// merges further ones (see collapseAt). 16 is tuning: 15 independent flags that are each a
+// JUMPDEST pushed or computed are 2 ** 15 patterns, and the tests pin that they fit.
+const KIND_VARIANTS = 16;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
 const LONG = 1;
@@ -462,7 +470,8 @@ function decodeOps(code) {
   return { ops, indexAt };
 }
 
-function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
+// `kindVariants` is for tests only: a smaller cap reaches merged states with small contracts.
+function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, kindVariants = KIND_VARIANTS) {
   const { ops, indexAt } = decodeOps(code);
   const selectors = new Set();
   const seen = new Map();
@@ -504,6 +513,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   // Per JUMPDEST: the distinct stacks (as keyOf gives them) that have arrived, up to one more
   // than WIDEN_STATES.
   const stacksAt = new Map();
+  const variantsAt = new Map();
   const continuation = (t) => t.startsWith('J:');
   // Values crowding may blank: constants other than a pushed call continuation, unknowns,
   // and calldata reads and length tests a branch may or may not have left in a slot. The
@@ -547,13 +557,11 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   // (its own provenance), and paths whose provenance differs are separate states (see keyOf).
   // A stack as a key: constants by value, except that a jump-destination-valued one keeps its
   // provenance (`C:` pushed, `J:` a return address, `K:` computed), which decides its widening
-  // context. In a crowded segment only a return address is told apart (crowding blanks the
-  // others alike), and such a state may share a key with an exact one of the same values: it
-  // would differ only in kinds that crowding already gives up.
-  const keyOf = (stack, crowded) => stack.map((t) => {
+  // context. With `collapsed` (see collapseAt) only a return address is told apart.
+  const keyOf = (stack, collapsed) => stack.map((t) => {
     if (!isConst(t)) return t;
     if (jumpTarget(t) === null) return 'C:' + constValue(t);
-    return (crowded ? (t[0] === 'J' ? 'J' : 'C') : t[0]) + ':' + constValue(t);
+    return (collapsed ? (t[0] === 'J' ? 'J' : 'C') : t[0]) + ':' + constValue(t);
   }).join(',');
   // Records an arrival's stack at JUMPDEST k and says whether k is crowded.
   const crowdedAt = (k, stack) => {
@@ -562,6 +570,19 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
     if (distinct.size <= WIDEN_STATES) distinct.add(keyOf(stack, false));
     return distinct.size > WIDEN_STATES && steps > budget / 4;
   };
+  // At a crowded JUMPDEST k, whether this arrival's segment merges kinds: once the values it
+  // brings have come in more than KIND_VARIANTS kind patterns. Exact until then, so a later
+  // uncrowded join still gets each pattern's own widening context (Codex WH-AI R26 F1, F2).
+  // Merged states carry a `*` in their key and never cover an exact one.
+  const collapseAt = (k, stack) => {
+    let byValue = variantsAt.get(k);
+    if (byValue === undefined) variantsAt.set(k, (byValue = new Map()));
+    const values = keyOf(stack, true);
+    let kinds = byValue.get(values);
+    if (kinds === undefined) byValue.set(values, (kinds = new Set()));
+    if (kinds.size <= kindVariants) kinds.add(keyOf(stack, false));
+    return kinds.size > kindVariants;
+  };
   const widen = (k, stack, crowded) => {
     const context = contextOf(k, stack, crowded);
     const kept = keepIn(context, stack, crowded);
@@ -569,8 +590,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
   };
   while (work.length) {
     let [k, stack, had, guard, entry, lo, hi, slo, shi, excl] = work.pop();
-    // Whether this path's last JUMPDEST was crowded (see keyOf).
-    let crowdedSegment = false;
+    // Whether this path's last JUMPDEST merged kinds (see collapseAt). A path resumed from
+    // the work list starts exact, which costs steps only: exact keys never cover merged ones.
+    let collapsed = false;
     for (;;) {
       if (k >= ops.length || stack.length > EVM_STACK_LIMIT) break;
       // The guard's short side never becomes long again and has no cases, so nothing
@@ -583,13 +605,13 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
       // could match it, exactly as with one state per exclusion set. Each revisit shrinks the
       // stored set, so a state runs at most once per selector ruled out, plus once: no longer
       // exponential in the subsets of failed cases. A state is keyed by its stack as keyOf
-      // gives it: provenance is part of it only where widening tells it apart, so paths whose
-      // jump-destination values differ only in how they were made are separate states (exact,
-      // where a union or a per-slot summary lost a case: Codex WH-AI R21 to R25, Opus R24-1), and their
+      // gives it: paths whose jump-destination values differ only in how they were made are
+      // separate states (where a union or a per-slot summary lost a case: Codex WH-AI R21 to
+      // R26, Opus R24-1), except past KIND_VARIANTS patterns at a crowded JUMPDEST, and their
       // stacks count toward crowding like any others.
       const visit = (map, stackNow) => {
         const key = k + '|' + (had ? 1 : 0) + guard + (entry ? 1 : 0) + '|' + lo + '-' + hi + '|' + slo + '-' + shi + '|' +
-          keyOf(stackNow, crowdedSegment);
+          (collapsed ? '*' : '') + keyOf(stackNow, collapsed);
         const prior = map.get(key);
         if (prior === undefined) {
           map.set(key, excl ? excl.split(',') : []);
@@ -606,9 +628,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET) {
         // An arrival already covered ends here, before it can count as a change for
         // widening. Arrivals have their own map: a raw stack that was widened never ran as
         // itself, so it must not cover a later state that happens to equal it.
-        crowdedSegment = crowdedAt(k, stack);
+        const crowded = crowdedAt(k, stack);
+        collapsed = crowded && collapseAt(k, stack);
         if (visit(arrivals, stack) === null) break;
-        stack = widen(k, stack, crowdedSegment);
+        stack = widen(k, stack, crowded);
       }
       if (visit(seen, stack) === null) break;
       // A step costs more on a deep stack: each state keeps its whole stack (up to 1024
