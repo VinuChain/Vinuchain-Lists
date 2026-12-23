@@ -3,8 +3,9 @@ name: Publish @vinu/registry to npm
 # Manual only. Nothing publishes on merge or on the automatic GitHub releases cut
 # by release.yml: a maintainer runs this from the Actions tab with the version
 # to publish. The @vinu scope must belong to the npm user or organization that
-# publishes. Two ways to authenticate (npm removed legacy and automation tokens
-# in November 2025):
+# publishes. Two ways to authenticate (npm stopped creating classic tokens, legacy
+# and automation ones included, on November 5, 2025, and revoked the remaining
+# ones on December 9, 2025: GitHub changelog, 2025-11-05 and 2025-12-09):
 #   - Trusted publishing (preferred, no secret): on npmjs.com, in the package's
 #     settings, add a trusted publisher for GitHub Actions with owner VinuChain,
 #     repository Vinuchain-Lists, workflow publish-npm.yml and environment npm,
@@ -16,8 +17,9 @@ name: Publish @vinu/registry to npm
 #     and write on @vinu/registry (or the @vinu scope), with "Bypass 2FA" set.
 #     Use it only when trusted publishing cannot be set up yet (for example the
 #     package's first version), and delete it afterwards: npm is targeting
-#     February 28, 2027 to end direct publishing with bypass-2FA granular tokens
-#     and expire them; after that such a token can only stage a version for a
+#     February 28, 2027 to end direct publishing with bypass-2FA granular tokens:
+#     it will then expire every such token with direct-publishing access, and a
+#     workflow can use a new bypass-2FA token only to stage a version for a
 #     maintainer to approve with 2FA (GitHub changelog, 2026-12-14).
 # With neither, the publish step fails.
 #
@@ -86,10 +88,15 @@ jobs:
           npm run validate:package
           npm run test:mocha
 
+      # The public RPC answers HTTP 429 under load: pace requests and back off at the
+      # settings verified on this registry (3000 ms each; the 250 ms defaults hit 429).
       - name: Live checks (every chain's RPCs, VinuChain mainnet)
         run: |
           npm run validate:onchain
           npm run validate:package:live
+        env:
+          ONCHAIN_RPC_RETRY_BASE_MS: '3000'
+          PACKAGE_LIVE_PACE_MS: '3000'
 
       - name: Set version
         env:

@@ -27,7 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for its own `eth_chainId`, then a comparison with VinuChain mainnet: `eth_getCode`/codeHash, Controller `defaultTickSpacing`, and the
   function selectors of each mainnet contract row's ABI against its deployed dispatcher; testnet
   rows and ABIs with no mainnet row, such as `VinuSwapPool`, `TieredDiscount` and `WETH9`, are
-  not compared). The selector check is a heuristic built on a small abstract interpreter: it
+  not compared). The validation, release and npm publish workflows run both live checks with
+  `PACKAGE_LIVE_PACE_MS` and `ONCHAIN_RPC_RETRY_BASE_MS` at 3000, because the public RPC answers
+  HTTP 429 at the 250 ms defaults. The selector check is a heuristic built on a small abstract interpreter: it
   follows the code's control flow from offset 0, tracks the calldata selector (`CALLDATALOAD(0)
   >> 224`, or the pre-Constantinople `DIV` by `2**224`, pushed or built with `EXP`, masked or
   not), and counts a selector only where that value is compared with it (`EQ`, `SUB`, or for
@@ -87,22 +89,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   widening context further on can lose a case), and then a case that depends on it can count
   although it is unreachable, and when a lost value (a widened one, or one computed from it;
   arithmetic and comparisons on constants are evaluated as the EVM does) decides the
-  selector (the selector's shift, divisor or mask, or the calldata word it is extracted from,
-  which a widened number never is; a constant compared with it; a jump destination; and,
+  selector (the selector's mask, or the calldata word it is extracted from, which a widened
+  number never is; a lost number compared with it, which with no guard, on a selector
+  extracted past the entry, counts only when the dispatcher guard may have been lost; a jump
+  destination; two calldata values compared with each other, such as two payload fields or a
+  field and `msg.sig`, are never a case; the selector's word shifted or divided by a lost
+  amount, such as a fallback's `w >> i` in a loop, may be the selector, so a lost number compared
+  with it is lost and a case on it is hidden; and,
   for only the selectors of the cases it set aside, a case on a word read at a lost offset where
-  the dispatcher's cases count (behind the guard or at the unguarded entry), a case rejected for
+  the dispatcher's cases count (behind the guard or at the unguarded entry) and every case on
+  its matched side, which may be a function body (so a `require` on a payload field behind the
+  guard makes the check incomplete for the functions after it), a case rejected for
   having no guard on the unguarded entry when a lost condition decided its first jump, and every
-  case rejected for having no guard when the dispatcher guard may have been lost: a length was lost
+  case rejected for having no guard (its path goes on past it as fallback code, so later cases
+  are recorded too) when the dispatcher guard may have been lost: a length was lost
   (its bound counted down by a loop, also after a `callvalue()` check, or calldatasize or its
   length test widened; an equality with calldatasize is no bound) and a lost condition decided
   a jump before it, while another selector with no case still reads as missing (a word read at a
   lost offset may be a payload field, so it is otherwise a lost number: storing, popping or
-  range-testing it neither ends nor narrows the dispatcher, and a case on it is followed both
-  ways); or arithmetic, other than the dispatcher's
+  range-testing it neither ends nor narrows the dispatcher, it never equals a constant wider
+  than four bytes, and a case on it is followed both ways); or arithmetic, other than the dispatcher's
   own operations, on a lost value that reaches the selector, a case or a range, while
   arithmetic that does not continues (of the dispatcher's operations, `EQ`, `SUB` and `AND`
-  of the selector and a lost value are lost, `DIV` and `SHR` only on the selector's word,
-  and `LT`/`GT` against a lost bound leave the jump undecided, both sides followed); a shift counted
+  of the selector and a lost number are lost, `DIV` and `SHR` only on the selector's word,
+  and `LT`/`GT` against a lost bound leave the jump undecided, both sides followed; each,
+  like other arithmetic, loses a length when it combines calldatasize with a lost value before
+  any guard, as a shift of calldatasize by a loop's counter does); a shift counted
   down by a loop of more than 64 iterations, say; a fallback's own loops, which lose no length
   and decide no dispatcher case, do not count)
   a function can read as missing, and the check then reports itself incomplete (below); a
@@ -162,7 +174,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row's `codeHash` to its own address. All archived rows are dated and hashed before the
   first transaction; a row that moves to a new address never keeps the old contract's
   hash, a curated `artifact` survives a rerun for the same deployment, and every row it
-  writes carries the verified target `chainId`, so newly inserted rows pass the schema. Rows
+  writes carries the verified target `chainId`. Newly inserted rows pass the schema once
+  their `codeHash` is pinned: if the just-deployed code cannot be read after three tries,
+  the row is written without one (the transactions are already on chain), the schema
+  rejects it, and `npm run capture:codehashes` pins it from the live code. Rows
   are found by chain and name, so a same-name row on another chain is never overwritten or
   read.
 - Testnet `VNSRegistrarController` is the pause-enabled `0x67f98d…1695` (the F3 swap);

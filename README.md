@@ -82,8 +82,8 @@ hard error, regardless of whether `codeHash` matches. `decimals()` is always a h
 check too. A cleanly-decoded but mismatching `symbol()` or `name()` is also a hard
 error — that is the phishing-substitution signal this validator exists to catch.
 
-**`implCodeHash`** (contract entries only) adds depth for EIP-1967 transparent/UUPS
-proxy contracts. When present, the validator reads the implementation slot
+**`implCodeHash`** (optional, on contract and token entries) adds depth for EIP-1967
+transparent/UUPS proxies. When present, the validator reads the implementation slot
 (`0x360894…`) via `eth_getStorageAt` and hard-errors if the implementation address's
 bytecode keccak256 differs from the pinned value — catching an implementation upgrade
 or replacement that leaves the proxy shell's `codeHash` unchanged.
@@ -257,7 +257,10 @@ Each token submission requires **two files** in `tokens/{address}/`:
   "symbol": "TOKEN",              // Uppercase, 1-20 chars
   "name": "Token Name",           // 1-100 chars
   "address": "0x...",             // EIP-55 checksummed
-  "decimals": 18                  // 0-77 (values >18 trigger warning)
+  "decimals": 18,                 // 0-77 (values >18 trigger warning)
+  "chainId": 207,                 // 207 = mainnet, 206 = testnet
+  "codeHash": "0x..."             // keccak256 of deployed bytecode (pins type, not instance — see above);
+                                  // `npm run capture:codehashes` fills it in
 }
 ```
 
@@ -266,7 +269,7 @@ Each token submission requires **two files** in `tokens/{address}/`:
 ```json
 {
   "description": "Brief description of the token and its purpose (10-500 chars)",
-  "codeHash": "0x...",            // keccak256 of deployed bytecode (pins type, not instance — see above)
+  "implCodeHash": "0x...",        // EIP-1967 implementation pin, for proxy tokens (see above)
   "project": "project-slug",      // Reference to contracts/{project-slug}/
   "logoURI": "https://...",       // HTTPS URL to logo (200x200px PNG recommended).
                                   // Prefer this repo's own copy of your logo file
@@ -342,8 +345,11 @@ contracts/{project-slug}/
       "name": "Factory",                                    // PascalCase only
       "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe", // EIP-55 checksummed
       "type": "factory",                                    // See contract types below
-      "codeHash": "0x...",                                  // Optional bytecode-type pin (see above)
-      "implCodeHash": "0x...",                              // Optional EIP-1967 impl pin (proxy contracts only)
+      "chainId": 207,                                       // Required: 207 = mainnet, 206 = testnet
+      "codeHash": "0x...",                                  // Required bytecode-type pin (see above)
+      "implCodeHash": "0x...",                              // Optional EIP-1967 impl pin (proxy contracts)
+      "generation": "legacy-2024-05",                       // Optional: omit for the current deployment
+      "artifact": "FactoryV2",                              // Optional: name of the .sol/_abi.json files when they differ from `name`
       "description": "Factory contract description"
     }
   ],
@@ -428,8 +434,10 @@ published with:
 Releases are cut **automatically**: any push to `main` that changes `tokens/`,
 `contracts/`, `schemas/` or `registry/` publishes a new patch version, gated on `npm run
 validate`, the on-chain cross-check and the package live check (`npm run
-validate:package:live`). A release therefore never lags `main` by
-more than one CI run — which matters, because a pinned artifact that silently
+validate:package:live`). A release therefore lags `main` by one CI run when those
+checks pass; when one fails (an RPC outage, say, or rate limiting the checks' pacing and
+retries do not absorb), no release is cut until the release workflow is re-run or a
+later qualifying push passes — which matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
 address) long after `main` has corrected it. Pushing a `v*` tag by hand still
 cuts that exact version, and the workflow can also be run manually from the
@@ -563,11 +571,16 @@ if it points elsewhere). Consumers that read `main` pick it up automatically.
 - `{ContractName}.sol` - Solidity source for each contract
 - `{ContractName}_abi.json` - ABI for each contract
 
+Each file is named after the row's `artifact` when it has one, otherwise after its `name`
+(several rows, such as the generations of one contract, can share an artifact's files).
+
 **Contract Name Rules:**
-- Must be PascalCase (e.g., `Factory`, `TokenRouter`)
-- Alphanumeric only (no special characters)
-- Must match the declaration in .sol file
-- No duplicates within same project
+- `name` and `artifact` must be PascalCase (e.g., `Factory`, `TokenRouter`), alphanumeric only
+- The `.sol` file must declare a contract, abstract contract, interface or library named after
+  the artifact (or `name`); the declared contract may differ from the row's `name` when `artifact` names its files
+- A name may repeat within a project only on another chain or generation: superseded deployments
+  keep the current deployment's name with `generation: "legacy-YYYY-MM"`. A repeat on the same
+  chain and generation is reported as a warning
 
 ---
 

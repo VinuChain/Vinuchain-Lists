@@ -253,7 +253,9 @@ async function codeHashAt(provider, address, label) {
 /**
  * codeHash for a contract this run just deployed. Its transactions are already on
  * chain, so a failed read must not stop the records being written: retry, then
- * return undefined (the row is written without a pin and validate:onchain flags it).
+ * return undefined. The row is then written without a pin, which the schema rejects
+ * (`codeHash` is required), so `npm run validate` fails until `npm run capture:codehashes`
+ * pins it from the live code (Codex WH-AI R34a F2).
  */
 async function deployedCodeHash(provider, address, label) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -261,7 +263,7 @@ async function deployedCodeHash(provider, address, label) {
       return await codeHashAt(provider, address, label);
     } catch (error) {
       if (attempt === 3) {
-        console.warn(`${label}: could not read the deployed code hash (${error.message}); recording no codeHash`);
+        console.warn(`${label}: could not read the deployed code hash (${error.message}); recording no codeHash; run \`npm run capture:codehashes\` before \`npm run validate\``);
         return undefined;
       }
       await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));

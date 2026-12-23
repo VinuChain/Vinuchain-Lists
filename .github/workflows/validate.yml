@@ -118,11 +118,15 @@ jobs:
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
 
+      # The public RPC answers HTTP 429 under load: pace requests and back off at the
+      # settings verified on this registry (3000 ms each; the 250 ms defaults hit 429).
       # Asserts every entry's address has code on the chain it declares (and that
       # token decimals/symbol match) against the live RPC. Catches a deliberately
       # substituted-but-checksummed address that all off-chain checks miss.
       - name: Run on-chain cross-check
         run: npm run validate:onchain
+        env:
+          ONCHAIN_RPC_RETRY_BASE_MS: '3000'
 
       # Same RPC, package view: chain metadata, multicall3, blacklisted
       # tokens/pools, the Controller's live fee-tier tick spacings, and, for
@@ -130,6 +134,9 @@ jobs:
       # the deployed dispatcher (heuristic; testnet drift is tracked in #110).
       - name: Run package live check
         run: npm run validate:package:live
+        env:
+          ONCHAIN_RPC_RETRY_BASE_MS: '3000'
+          PACKAGE_LIVE_PACE_MS: '3000'
 
   comment:
     name: Comment on PR

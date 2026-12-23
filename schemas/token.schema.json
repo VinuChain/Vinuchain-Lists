@@ -47,7 +47,7 @@
     },
     "codeHash": {
       "type": "string",
-      "description": "Optional bytecode-type pin: keccak256 of the deployed runtime bytecode (eth_getCode) for this address on its declared chainId. Proves the expected contract TYPE is deployed here; a mismatch hard-errors. NOTE: codeHash pins type, not a unique instance \u2014 multiple tokens can share identical bytecode (e.g. tokens from the same factory). Per-instance identity for ERC-20 tokens always requires a matching symbol() or name() in addition. When absent, the validator emits a warning. Capture/refresh with `npm run capture:codehashes`.",
+      "description": "Required bytecode-type pin: keccak256 of the deployed runtime bytecode (eth_getCode) for this address on its declared chainId. Proves the expected contract TYPE is deployed here; a mismatch hard-errors. NOTE: codeHash pins type, not a unique instance \u2014 multiple tokens can share identical bytecode (e.g. tokens from the same factory). Per-instance identity for ERC-20 tokens always requires a matching symbol() or name() in addition. Capture/refresh with `npm run capture:codehashes`.",
       "pattern": "^0x[a-fA-F0-9]{64}$"
     },
     "implCodeHash": {

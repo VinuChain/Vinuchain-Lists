@@ -271,11 +271,15 @@ jobs:
         if: steps.gate.outputs.proceed == 'true'
         run: npm run validate
 
+      # The public RPC answers HTTP 429 under load: pace requests and back off at the
+      # settings verified on this registry (3000 ms each; the 250 ms defaults hit 429).
       # The on-chain cross-check is the AUD-01 defense (substituted-but-
       # checksummed addresses); a release artifact must never ship without it.
       - name: On-chain cross-check
         if: steps.gate.outputs.proceed == 'true'
         run: npm run validate:onchain
+        env:
+          ONCHAIN_RPC_RETRY_BASE_MS: '3000'
 
       # The tarball also ships registry/ (chains, token blacklist, VinuSwap
       # facts), which neither check above reads. The package live check runs the
@@ -284,6 +288,9 @@ jobs:
       - name: Package checks
         if: steps.gate.outputs.proceed == 'true'
         run: npm run validate:package:live
+        env:
+          ONCHAIN_RPC_RETRY_BASE_MS: '3000'
+          PACKAGE_LIVE_PACE_MS: '3000'
 
       - name: Build pinned tokenlist
         if: steps.gate.outputs.proceed == 'true'
