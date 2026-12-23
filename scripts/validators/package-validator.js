@@ -271,8 +271,8 @@ function checkVinuswap(model) {
  * a return address: a pushed value that was on the stack when a JUMP or JUMPI ran and
  * that equals the next JUMPDEST in the code after the jump; data equal to that JUMPDEST
  * while such a jump runs counts as one, which can only cost steps), unknown, calldata
- * read or length test that differs there a second time reads as unknown (independent branches
- * would otherwise double the stacks each time), and once the values arriving there have
+ * read or length test that differs there more than CROWDED_CHANGES (16) times reads as
+ * unknown (independent branches would otherwise double the stacks each time), and once the values arriving there have
  * come in more than KIND_VARIANTS patterns of how their jump-destination values were made,
  * further patterns merge with each other (return addresses kept apart), so a widening
  * context further on can lose a case. Crowding can make a case count or a
@@ -292,11 +292,19 @@ function checkVinuswap(model) {
  * (a computed jump table, Vyper) would miss, and so would a function the optimizer
  * compiled away (solc 0.8.28 via-IR folds a function whose body only reverts into the
  * fallback's revert, leaving no branch on its selector at all), and so would one behind
- * a widened dispatcher constant (above). If the analysis exceeds its step budget
- * it throws instead of returning a partial set; a step on a stack deeper than 15 items
- * costs more, so the budget bounds memory as well as time.
+ * a widened dispatcher constant (above). The returned set's `lost` is true when widening
+ * took away a value that decides the selector (an unknown shift, divisor or mask applied
+ * to it, or an unknown constant compared with it), so a selector may be missing because of
+ * the analysis: selectorCoverage then reports the check as incomplete rather than naming
+ * missing functions (Codex WH-AI R28 F1). If the analysis exceeds its step budget, or
+ * stores more than DISPATCH_MEMORY_BUDGET characters of states (Codex WH-AI R28 F3), it
+ * throws instead of returning a partial set; a step on a stack deeper than 15 items costs
+ * more.
  */
 const DISPATCH_STEP_BUDGET = 2000000;
+// Characters of stored state keys, widening contexts and queued stacks: about 100 MB of
+// strings, which bounds the heap to well under 1 GB whatever the step count.
+const DISPATCH_MEMORY_BUDGET = 100000000;
 
 // [pops, pushes] for every opcode handled generically; absent = handled below or stops.
 const STACK_EFFECT = (() => {
@@ -341,8 +349,8 @@ const constValue = (token) => (isConst(token) ? token.slice(2) : null);
 const hasValue = (token, hex) => constValue(token) === hex;
 const TWO_POW_224 = 'C:1' + '0'.repeat(56);
 const EVM_STACK_LIMIT = 1024;
-// After a stack slot's constant has changed this many times between visits to one JUMPDEST
-// in one context (a loop counter), it reads as unknown there from then on, so loops
+// After a stack slot's constant has changed more than this many times between visits to one
+// JUMPDEST in one context (a loop counter), it reads as unknown there from then on, so loops
 // converge. Changes are counted per slot, so an inner loop's iterations do not count
 // against an outer loop's counter, which changes at the inner head only once per outer
 // iteration: it widens there only after more than WIDEN_AFTER outer iterations in all. The
@@ -351,8 +359,9 @@ const EVM_STACK_LIMIT = 1024;
 // apart, while the iterations of one loop share it.
 const WIDEN_AFTER = 64;
 // A JUMPDEST with more distinct stacks than this (as keyOf gives them), once the analysis
-// has used a quarter of its budget, is crowded: later arrivals share one context, and a
-// value that differs there a second time widens (CROWDED_CHANGES), except a return address
+// has used a quarter of its budget, is crowded: later arrivals whose return addresses,
+// selector values, comparisons and stack shape agree share one context (see contextOf), and a
+// value that differs there more than CROWDED_CHANGES times widens, except a return address
 // (see widen). The exact
 // values are tuning: the tests pin that crowding happens (independent flags fit a small
 // budget), that it waits for the cost (cheap helpers and joins stay exact), and that 1024
@@ -363,9 +372,11 @@ const WIDEN_STATES = 256;
 // merges further ones (see collapseAt). 16 is tuning: 15 independent flags that are each a
 // JUMPDEST pushed or computed are 2 ** 15 patterns, and the tests pin that they fit.
 const KIND_VARIANTS = 16;
-// In a crowded context a slot may change CROWDED_CHANGES times before it widens, so one
-// stray arrival before the dispatcher's own does not widen its shift (Codex WH-AI R27).
-const CROWDED_CHANGES = 1;
+// In a crowded context a slot may change CROWDED_CHANGES times before it widens, so up to 16
+// stray arrivals before the dispatcher's own do not widen its shift (Codex WH-AI R27 and R28,
+// Opus R27); a 17th widens it, and the result is then marked `lost` (an incomplete check, not a
+// missing function). The added cost grows with slots times the allowance, not as a product of them.
+const CROWDED_CHANGES = 16;
 // A path's guard state: no dispatcher guard seen yet, or on its long or short side.
 const NO_GUARD = 0;
 const LONG = 1;
@@ -476,10 +487,19 @@ function decodeOps(code) {
 }
 
 // `options` is for tests only: `kindVariants` lowers the cap, so small contracts reach merged
-// states, `crowdedChanges` sets the crowded allowance, and `stats.steps` reports the steps a
-// completed analysis used.
+// states, `crowdedChanges` sets the crowded allowance, `memoryBudget` the stored characters
+// allowed, and `stats.steps` and `stats.stored` report what a completed analysis used.
 function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) {
   const { kindVariants = KIND_VARIANTS, crowdedChanges = CROWDED_CHANGES, stats } = options;
+  const memoryBudget = options.memoryBudget === undefined ? DISPATCH_MEMORY_BUDGET : options.memoryBudget;
+  let stored = 0;
+  let lost = false;
+  const store = (chars) => {
+    stored += chars;
+    if (stored > memoryBudget) {
+      throw new Error(`dispatcher analysis exceeded its memory budget (incomplete, not a missing selector)`);
+    }
+  };
   const { ops, indexAt } = decodeOps(code);
   const selectors = new Set();
   const seen = new Map();
@@ -488,7 +508,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
   //  its guard state, whether it has taken no conditional jump yet, and the calldata
   //  lengths [lo, hi] its length tests so far allow, the selector values [slo, shi]
   //  its selector tests so far allow, and the selectors (sorted, comma-separated) its
-  //  failed cases have ruled out inside that range]
+  //  failed cases have ruled out]
   const work = [[0, [], false, NO_GUARD, true, 0, NO_BOUND, 0, SELECTOR_MAX, '']];
   let steps = 0;
   // Per instruction, the index of the next JUMPDEST after it in code order, or -1.
@@ -537,6 +557,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
     const prior = loopHeads.get(context);
     if (prior === undefined) {
       loopHeads.set(context, { stack, changes: stack.map(() => 0), wide: stack.map(() => false) });
+      store(context.length + stack.length * 8);
       return stack.map(() => true);
     }
     const kept = stack.map((t, i) => {
@@ -630,6 +651,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const prior = map.get(key);
         if (prior === undefined) {
           map.set(key, excl ? excl.split(',') : []);
+          store(key.length);
           return stackNow;
         }
         const mine = new Set(excl ? excl.split(',') : []);
@@ -725,12 +747,14 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const shift = pop();
         const value = pop();
         if (value === undefined) break;
+        if (value.startsWith('CD0:') && !isConst(shift)) lost = true;
         stack.push(hasValue(shift, 'e0') && value.startsWith('CD0:') ? 'S' + value.slice(3) : '?');
       } else if (op === 0x04) { // DIV(a, b)
         const a = pop();
         const b = pop();
         if (b === undefined) break;
         // The quotient already fits in 32 bits: it is the selector, with or without a mask.
+        if (a.startsWith('CD0:') && !isConst(b)) lost = true;
         stack.push(a.startsWith('CD0:') && hasValue(b, TWO_POW_224.slice(2)) ? 'S' + a.slice(3) : '?');
       } else if (op === 0x0a) { // EXP(base, exponent): fold 2 ** 0xe0, the divisor at low runs
         const base = pop();
@@ -742,6 +766,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const b = pop();
         if (b === undefined) break;
         const masked = (x, y) => isSelector(x) && hasValue(y, 'ffffffff');
+        if ((isSelector(a) && b === '?') || (isSelector(b) && a === '?')) lost = true;
         stack.push(masked(a, b) ? a : masked(b, a) ? b : '?');
       } else if (op === 0x14 || op === 0x03) { // EQ, SUB
         const a = pop();
@@ -751,6 +776,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         // (EQ), `n` is non-zero when it differs (SUB); the mark is the selector's.
         const polarity = op === 0x14 ? 'e' : 'n';
         const compares = (x, y) => isSelector(x) && isSelectorConst(y);
+        if ((isSelector(a) && b === '?') || (isSelector(b) && a === '?')) lost = true;
         const q = (x, c) => `Q:${constValue(c).padStart(8, '0')}:${polarity}:${x.slice(2)}`;
         if (compares(a, b)) stack.push(q(a, b));
         else if (compares(b, a)) stack.push(q(b, a));
@@ -806,7 +832,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           };
           const jump = side(cond);
           const fall = side(negateLengthTest(cond));
-          if (target !== null && jump) work.push([target, stack, had, jump[0], false, jump[1], jump[2], slo, shi, excl]);
+          if (target !== null && jump) {
+            store(stack.length * 8);
+            work.push([target, stack, had, jump[0], false, jump[1], jump[2], slo, shi, excl]);
+          }
           if (!fall) break;
           [guard, lo, hi] = fall;
           entry = false;
@@ -825,7 +854,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           };
           const jump = side(cond);
           const fall = side(negateRangeTest(cond));
-          if (target !== null && jump) work.push([target, stack, had, guard, false, lo, hi, jump[0], jump[1], excl]);
+          if (target !== null && jump) {
+            store(stack.length * 8);
+            work.push([target, stack, had, guard, false, lo, hi, jump[0], jump[1], excl]);
+          }
           if (!fall) break;
           [slo, shi] = fall;
           entry = false;
@@ -869,7 +901,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           k = target;
           continue;
         }
-        if (target !== null) work.push([target, stack, had, guard, false, lo, hi, slo, shi, excl]);
+        if (target !== null) {
+          store(stack.length * 8);
+          work.push([target, stack, had, guard, false, lo, hi, slo, shi, excl]);
+        }
         entry = false;
       } else if (STACK_EFFECT[op]) {
         const [pops, pushes] = STACK_EFFECT[op];
@@ -882,7 +917,11 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
       k += 1;
     }
   }
-  if (stats) stats.steps = steps;
+  if (stats) {
+    stats.steps = steps;
+    stats.stored = stored;
+  }
+  selectors.lost = lost;
   return selectors;
 }
 
@@ -897,7 +936,12 @@ function selectorCoverage(abi, code, budget = DISPATCH_STEP_BUDGET) {
   // A list of codes is one contract seen through several bytecodes (a proxy shell and
   // its implementation): a call reaches whichever dispatcher handles the selector.
   const words = new Set();
-  for (const c of Array.isArray(code) ? code : [code]) for (const w of dispatchedSelectors(c, budget)) words.add(w);
+  let lost = false;
+  for (const c of Array.isArray(code) ? code : [code]) {
+    const found = dispatchedSelectors(c, budget);
+    if (found.lost) lost = true;
+    for (const w of found) words.add(w);
+  }
   const present = [];
   const missing = [];
   for (const entry of abi) {
@@ -905,6 +949,10 @@ function selectorCoverage(abi, code, budget = DISPATCH_STEP_BUDGET) {
     const fn = Fragment.from(entry);
     const selector = keccakId(fn.format('sighash')).slice(2, 10);
     (words.has(selector) ? present : missing).push(fn.name);
+  }
+  // Widening may have hidden these: an incomplete check, never missing functions.
+  if (missing.length && lost) {
+    throw new Error('dispatcher analysis widened a value that decides the selector (incomplete, not a missing selector)');
   }
   return { present, missing, total: present.length + missing.length };
 }

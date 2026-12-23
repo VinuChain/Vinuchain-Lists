@@ -78,7 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   256 distinct stacks, once a quarter of the step budget is used, is crowded: from then on a
   constant other than an internal call's pushed return address (a pushed value on the stack when
   a jump ran and that equals the next jump destination in the code after the jump), an unknown,
-  a calldata read or a length test that differs there a second time reads as unknown, and past 16
+  a calldata read or a length test that differs there more than 16 times reads as unknown, and past 16
   patterns of how the same values' jump destinations were made, further ones merge, so a
   widening context further on can lose a case), and then a case
   that depends on it can count although it is unreachable, and a function reads as missing when
@@ -88,8 +88,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unknown values, or widened) ends the path, so cases behind it read as missing; and a function
   the optimizer compiles away (solc 0.8.28 via-IR drops a revert-only function into the
   fallback's revert) reads as missing. An analysis that exceeds its step budget (a step on a
-  stack deeper than 15 items costs more, so the budget bounds memory too) is reported as
-  "selector check incomplete", never as missing functions. A proxy is checked against its shell
+  stack deeper than 15 items costs more) or its memory budget (about 100 million characters
+  of stored state), or that widened a value deciding the selector (its shift, divisor or
+  mask, or a constant compared with it) while an ABI function reads as missing, is reported
+  as "selector check incomplete", never as missing functions. A proxy is checked against its shell
   and EIP-1967 implementation together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.
