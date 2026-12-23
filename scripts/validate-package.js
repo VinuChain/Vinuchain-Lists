@@ -4,8 +4,10 @@
  * Validates what the @vinu/registry package exports.
  *
  *   node scripts/validate-package.js          off-chain: schemas, checksums, duplicates, ABIs
- *   node scripts/validate-package.js --live   also compares against VinuChain mainnet (read-only:
- *                                             eth_chainId, eth_getCode, eth_call)
+ *   node scripts/validate-package.js --live   also checks live, read-only: every listed RPC of every
+ *                                             chain answers that chain's eth_chainId, and the mainnet
+ *                                             (207) contracts, code hashes, EIP-1967 implementations
+ *                                             and ABIs match (eth_getCode, eth_getStorageAt, eth_call)
  *
  * Override the RPC with VINUCHAIN_MAINNET_RPC_URL (comma-separated fallbacks), as for
  * validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.

@@ -42,8 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`CALLDATALOAD` pads them), and `LT`/`GT` comparisons of the selector (binary-search splits)
   narrow the selector values a path allows, so a case outside them does not count (a comparison
   no selector passes, such as `sel < 0` or an equality with a constant wider than four bytes,
-  never jumps, and a jump condition that is a constant, or is computed from constants by
-  `ISZERO`, `LT`, `GT`, `EQ`, `SUB`, `AND`, `DIV` or `SHR`, is decided; once a stack slot's
+  never jumps, and a jump condition that is a constant, or is computed from constants by any
+  arithmetic, comparison or bitwise opcode (`0x01`–`0x0b` and `0x10`–`0x1d`, `ADD` to
+  `SIGNEXTEND` and `LT` to `SAR`, with the EVM's wrap-around, signed and zero-divisor results), is decided; once a stack slot's
   constant has changed more than 64 times at one jump destination in one context (the same
   pushed return addresses on the stack, so calls to a shared helper from different sites are not
   a loop; a constant computed by those operations is data, even when it equals a jump
@@ -87,12 +88,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   although it is unreachable, and when a lost value (a widened one, or one computed from it;
   arithmetic and comparisons on constants are evaluated as the EVM does) decides the
   selector (the selector's shift, divisor, mask or calldata offset, a constant compared with it,
-  a jump destination, the guard's bound, also after a `callvalue()` check, the unguarded
-  entry's first jump condition, a jump before the guard whose cases then have no guard, or the
-  input of other code that ends a path while the selector waits on the stack; a shift counted down by a loop of more than 64 iterations, say)
+  a jump destination, the dispatcher guard when a length was lost (its bound counted down by a
+  loop, also after a `callvalue()` check, or calldatasize or its length test widened) and a lost
+  condition decided a jump before it, or the input of other code that ends a path while the
+  selector waits on the stack; a shift counted down by a loop of more than 64 iterations, say;
+  a fallback's own loops, which lose no length, do not count)
   a function can read as missing, and the check then reports itself incomplete (below); a
   selector, shift or compared constant passed through memory or storage is not modelled, so its
-  case reads as missing (solc never does this); a jump whose destination is unknown but not lost
+  case reads as missing (solc never does this), and so does a selector compared in its high bits
+  (`and(calldataload(0), shl(224, 0xffffffff))` against `shl(224, c)`) or extracted again after
+  the first was popped (a range check, then a fresh extraction, with the optimizer off; both
+  hand-written, tracked in #126); a jump whose destination is unknown but not lost
   (computed from values the check does not model) ends the path, so cases behind it read as
   missing; and a function
   the optimizer compiles away (solc 0.8.28 via-IR drops a revert-only function into the
@@ -102,7 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or in which a lost value decided the selector (above; a value the check never models,
   such as `callvalue()`, memory, storage or a call's result, does not count) while an ABI function reads as missing
   across all the codes checked, is reported as "selector check incomplete", never as missing
-  functions. A proxy is checked against its shell
+  functions; the unmodelled and hand-written shapes above are not detected, and read as missing. A proxy is checked against its shell
   and EIP-1967 implementation together.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
   absent, for consumers that must not run with a missing address.

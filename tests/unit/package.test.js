@@ -877,9 +877,10 @@ describe('@vinu/registry package', function () {
       for (const snippet of [[GUARD, '6000', '35', '34', '1c'], [GUARD, '34', '6000', '35', '04'], ['34', SELECTOR, '16'], ['34', SELECTOR, '14'], ['5f54', SELECTOR, '14']]) {
         expect(pv.dispatchedSelectors(asm(snippet, '00')).lost).to.equal(false);
       }
-      // A call's result is never lost, whatever its inputs: a functionless proxy fallback (solc 0.8.24
-      // via-IR, optimizer 200) delegates to `address(uint160(k))`, whose mask `sub(shl(160, 1), 1)` is
-      // lost, then branches on the call's result at its unguarded entry (Opus R28 matrix, `none/proxy`).
+      // A call's result is unmodelled, never lost, whatever its inputs: a functionless proxy fallback (solc
+      // 0.8.24 via-IR, optimizer 200) delegates to `address(uint160(k))` (its mask `sub(shl(160, 1), 1)` is
+      // now folded to a constant, and `k` comes from storage), then branches on the call's result at its
+      // unguarded entry (Opus R28 matrix, `none/proxy`).
       expect(pv.dispatchedSelectors('0x60806040525f805481906001600160a01b0316368280378136915af43d5f803e156027573d5ff35b3d5ffdfea2646970667358221220b9112f074e336ced274c2988851f0417f6fe6815e48265681e47a7626278ab5164736f6c63430008180033').lost).to.equal(false);
       // Each place a lost value can decide the selector: a loop counts the value down to the dispatcher's
       // in n iterations, then uses it; f() returns 42 and anything else reverts (on Hardhat's EVM, f()
@@ -934,6 +935,15 @@ describe('@vinu/registry package', function () {
       // A jump whose destination is computed from constants (`not(0)`) is evaluated, not lost, and a
       // constant-false condition never takes it; the shift `add(0xdf, 1)` is 224 (Codex WH-AI R30a 2, 4).
       for (const code of ['0x5f5f195700', '0x600160df015f35901c00']) expect(pv.dispatchedSelectors(code).lost).to.equal(false);
+      // Nor is a widened destination whose jump is never taken: the countdown's value as the destination
+      // of `PUSH0 SWAP1 JUMPI`, then the dispatcher (Codex WH-AI R31a 1; 9b92a8d reported 65 iterations
+      // incomplete; on Hardhat f() returns 42 at 64 and 65, and g() reverts).
+      const fg = [fOnly[0], { ...fOnly[0], name: 'g' }];
+      for (const n of [64, 65]) {
+        const neverTaken = countDown('', 0x1234n, n, ['5f', '90', '57', SELECTOR, isF]);
+        expect(pv.dispatchedSelectors(neverTaken).lost, String(n)).to.equal(false);
+        expect(pv.selectorCoverage(fg, neverTaken), String(n)).to.deep.include({ present: ['f'], missing: ['g'] });
+      }
       // The guard's bound is lost after a `callvalue()` check too, and a bound computed from constants is
       // evaluated (Codex WH-AI R30b, both confirmed on Hardhat's EVM: f() returns 42): `add(2, 2)` as the
       // bound finds f(); a bound counted down by 65 iterations behind `callvalue()` is `lost`.
@@ -944,9 +954,10 @@ describe('@vinu/registry package', function () {
       expect(pv.dispatchedSelectors(paidBound).lost).to.equal(true);
       expect(() => pv.selectorCoverage(fOnly, paidBound)).to.throw(/incomplete, not a missing selector/);
       expect([...pv.dispatchedSelectors(countDown(NONPAYABLE, 4n, 64, ['80', '36', '10', { to: 'r' }, '57', '6000', '35', '60e0', '1c', isF, { label: 'r' }, '5f5ffd']))]).to.deep.equal(['26121ff0']);
-      // Every arithmetic and comparison opcode on constants is evaluated as the EVM does (each expression
-      // below is 0xe0, checked on Hardhat's EVM: f() returns 42 for every program), so the shift it
-      // computes extracts the selector. Negative operands are two's complement.
+      // Arithmetic, comparison and bitwise opcodes on constants are evaluated as the EVM does: 22
+      // expressions below, each 0xe0 (checked on Hardhat's EVM: f() returns 42 for every program), so the
+      // shift it computes extracts the selector; GT, ISZERO and SHR are covered by the `folds` rows above.
+      // Negative operands are two's complement.
       const neg = (hex) => '7f' + 'f'.repeat(64 - hex.length) + hex; // PUSH32 of 2 ** 256 - n, given its low hex
       const shifts = {
         add: '6070607001', mul: '6002607002', sub: '602061010003', div: '60026101c004',
@@ -970,9 +981,10 @@ describe('@vinu/registry package', function () {
       const implAbi = ['ping', 'disabled', 'retired'].map((name) => ({ type: 'function', name, inputs: [], outputs: [], stateMutability: 'view' }));
       expect(pv.dispatchedSelectors(shellCode).lost).to.equal(false);
       expect(pv.selectorCoverage(implAbi, [shellCode, implCode])).to.deep.include({ present: ['ping'], missing: ['disabled', 'retired'] });
-      // Arithmetic on the code's own constants that the analysis does not fold is lost too (Opus R28-1,
+      // A loop counter the analysis widened is lost where the selector's extraction uses it (Opus R28-1,
       // solc 0.8.24 optimized Yul: `let i := 100 for {} i { i := sub(i, 1) } {}` compiles to `add(i,
-      // not(0))`, then `shr(add(i, 224), calldataload(0))` or `shr(224, calldataload(i))`).
+      // not(0))`, which widens after 64 changes, then `shr(add(i, 224), calldataload(0))` or
+      // `shr(224, calldataload(i))`).
       for (const code of ['0x6064805b602f5760043610602b576326121ff09060e05f3591011c146022575f80fd5b602a5f5260205ff35b5f80fd5b5f190180600356',
         '0x6064805b602b57600436106027573560e01c6326121ff014601e575f80fd5b602a5f5260205ff35b5f80fd5b5f190180600356']) {
         expect(() => pv.selectorCoverage(fOnly, code)).to.throw(/incomplete, not a missing selector/);
@@ -1001,9 +1013,13 @@ describe('@vinu/registry package', function () {
       // Opus R29-1 (f() returns 42 on Hardhat's EVM for each): flags crowd a join that the guard's bound,
       // calldatasize or its length test crosses, after n stray values; the guard follows. 16 strays stay
       // exact; with 17 the crossing value widens, a jump decides on it before any guard, and the cases
-      // then rejected for having no guard make the result `lost`.
-      const crowd = (n, value, use) => {
+      // then rejected for having no guard make the result `lost`. With `pre`, a `callvalue()` branch first
+      // jumps to the dispatcher (Opus R30-1: the order in which paths reach it must not matter; 9b92a8d
+      // reported f() missing for the calldatasize and length-test rows, and Hardhat returns 42 for f()
+      // with or without value on each).
+      const crowd = (n, value, use, pre = false) => {
         const p = [];
+        if (pre) p.push('34', { to: 'main' }, '57', { to: 'disp' }, '56', { label: 'main' });
         const sh = (v) => '61' + v.toString(16).padStart(4, '0');
         const ne = (i, l) => p.push('600435', sh(i), '1415', { to: l }, '57');
         ne(1, 'c2');
@@ -1027,16 +1043,21 @@ describe('@vinu/registry package', function () {
           }
           p.push('56');
         }
-        p.push({ label: 'B' }, use, { to: 'rev' }, '57', disp, tail);
+        p.push({ label: 'B' }, use, { to: 'rev' }, '57');
+        if (pre) p.push('50'.repeat(9), { label: 'disp' });
+        p.push(disp, tail);
         return asm(p);
       };
       const crossing = { bound: ['6004', ['80', '36', '10']], calldatasize: ['36', ['6004', '81', '10']], lengthTest: [['60043610'], ['80']] };
       for (const [name, [value, use]] of Object.entries(crossing)) {
-        expect([...pv.dispatchedSelectors(crowd(16, value, use))], name).to.deep.equal(['26121ff0']);
-        const lost = pv.dispatchedSelectors(crowd(17, value, use));
-        expect([...lost], name).to.deep.equal([]);
-        expect(lost.lost, name).to.equal(true);
-        expect(() => pv.selectorCoverage(fOnly, crowd(17, value, use)), name).to.throw(/incomplete, not a missing selector/);
+        for (const pre of [false, true]) {
+          const row = `${name}${pre ? ' after callvalue' : ''}`;
+          expect([...pv.dispatchedSelectors(crowd(16, value, use, pre))], row).to.deep.equal(['26121ff0']);
+          const lost = pv.dispatchedSelectors(crowd(17, value, use, pre));
+          expect([...lost], row).to.deep.equal([]);
+          expect(lost.lost, row).to.equal(true);
+          expect(() => pv.selectorCoverage(fOnly, crowd(17, value, use, pre)), row).to.throw(/incomplete, not a missing selector/);
+        }
       }
       // A `callvalue()` check, a 100-step loop, then a guard whose bound is the loop's counter less 4 (Opus
       // R29-1's first row); 10 steps stay exact.
@@ -1061,6 +1082,26 @@ describe('@vinu/registry package', function () {
       const cut = pv.dispatchedSelectors(afterSel(100));
       expect([...cut]).to.deep.equal([]);
       expect(cut.lost).to.equal(true);
+      // A loop in a functionless fallback is not a lost guard (Codex WH-AI R31b, solc 0.8.28 via-IR, optimizer
+      // 200, 65 iterations; on Hardhat retired() reverts or succeeds as the fallback decides, never as a
+      // function): a counter compared with calldatasize, a loop then a `msg.sig` filter, and a payable loop.
+      // Only a lost value that came from calldatasize or a length test decides a guard, so a stale ABI entry
+      // reads as missing, not incomplete.
+      const retired = [{ type: 'function', name: 'retired', inputs: [], outputs: [], stateMutability: 'view' }];
+      for (const code of ['0x34601b575f5b60418110600e57005b368114601b576001016005565b5f80fdfea164736f6c634300081c000a',
+        '0x34601c575f5b6041811060205763112233445f3560e01c14601c57005b5f80fd5b806001915f5501600556fea164736f6c634300081c000a',
+        '0x5f5b60418110600a57005b806001915f5501600156fea164736f6c634300081c000a']) {
+        expect(pv.dispatchedSelectors(code).lost).to.equal(false);
+        expect(pv.selectorCoverage(retired, code)).to.deep.include({ present: [], missing: ['retired'] });
+      }
+      // Nor is a fallback loop with the selector still on the stack (Opus R30-2; solc 0.8.24, optimizer 200:
+      // `g(uint)` and a fallback that sums 0..99 into slot 0). 9b92a8d reported it incomplete; on Hardhat
+      // `stale()` runs the fallback (slot 0 = 4950) and `g(7)` stores 7, so `stale` is missing: a warning.
+      const legacyLoop = '0x608060405260043610601b575f3560e01c8063e420264a14603f575b5f805b6064811015603757602e8183605b565b9150600101601e565b50805f819055005b3480156049575f80fd5b5060596055366004607f565b5f55565b005b80820180821115607957634e487b7160e01b5f52601160045260245ffd5b92915050565b5f60208284031215608e575f80fd5b503591905056fea2646970667358221220d2514917230d3e7ca6149676106b3f59cbf73d09265233d1819193c578d1f5c764736f6c63430008180033';
+      const g = { type: 'function', name: 'g', inputs: [{ type: 'uint256', name: 'x' }], outputs: [], stateMutability: 'nonpayable' };
+      const stale = pv.selectorCoverage([g, { ...retired[0], name: 'stale', stateMutability: 'nonpayable' }], legacyLoop);
+      expect(stale).to.deep.include({ present: ['g'], missing: ['stale'] });
+      expect(pv.classifyCoverage(stale)).to.equal('warn');
     });
 
     it('ends a path whose selector was popped, keeps a mismatch-jumping case with a bad target, and allows a deep stack (Terra R8)', () => {

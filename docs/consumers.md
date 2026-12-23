@@ -1,8 +1,9 @@
 # Consuming `@vinu/registry`
 
 `@vinu/registry` is this repository packaged for apps. The JSON files here are the
-single source; `npm run build` generates the TypeScript modules in `lib/`, which are
-never committed. Every VinuChain app (VinuSwap, VinuScan, VinuEarn, VinuFinance,
+single source; `npm run build` generates TypeScript sources from them and compiles those to
+the ES modules (`.mjs`) and type declarations (`.d.mts`) in `lib/` that the package ships,
+which are never committed. Every VinuChain app (VinuSwap, VinuScan, VinuEarn, VinuFinance,
 VinuNFT) should import these facts instead of keeping its own copy.
 
 ## What the package owns
@@ -88,7 +89,7 @@ files that import from `@/config` do not change in the same PR.
 | `src/features/lend/constants.ts` | `LEND_CHAIN_INFO[207]` `CONTROLLER`, `MULTICLAIM`, `EMERGENCY_WITHDRAWAL` | `requireContract('vinufinance', 'Controller').address`, `requireContract('vinufinance', 'MultiClaim').address`, `requireContract('vinufinance', 'EmergencyWithdrawal').address`. Use `requireContract` rather than `getContract(...)!` under `strict`: it throws at import time if a row is ever missing. |
 | `src/features/lend/constants.ts` | `WVC`, `MULTICALL3` | `tokensBySymbol[207].WVC.address`, `vinuchain.contracts.multicall3.address`. `DEPLOYMENT_BLOCK` stays. |
 | `src/features/lend/services/backendInfo.ts` | `COINGECKO_IDS_BY_TOKEN` | `getToken(207, address)?.coingeckoId` |
-| `src/components/earnInfo/earnInfo.tsx` | `https://vinuexplorer.org/address/` | `vinuchain.blockExplorers.default.url` |
+| `src/components/earnInfo/earnInfo.tsx` | `https://vinuexplorer.org/address/` | `` `${vinuchain.blockExplorers.default.url}/address/` `` (the URL has no trailing slash) |
 | `src/features/lend` pool discovery (`getPools`) | whitelisted pools from Controller `getProposal` | Keep the on-chain discovery. `getContracts('vinufinance').filter(c => c.name === 'BasePool')` lists the 10 pools whitelisted at the time of this release; governance can whitelist more at any time. All 10 run code hash `0xac6c…7601`, which `src/features/lend/services/poolSafety.ts` flags as `LEGACY_UNSAFE_POOL_CODEHASH` (exit-only in the UI). That safety call stays in the frontend: the registry records what is deployed, not whether to fund it. |
 
 ### ABIs

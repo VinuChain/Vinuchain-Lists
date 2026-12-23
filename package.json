@@ -69,7 +69,8 @@
     "contracts",
     "!contracts/vns/source",
     "!contracts/vns/abis",
-    "schemas"
+    "schemas",
+    "docs/consumers.md"
   ],
   "scripts": {
     "validate": "node scripts/validate.js",

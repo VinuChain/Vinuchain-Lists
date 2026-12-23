@@ -71,7 +71,8 @@ jobs:
         run: npm install -g npm@11.21.3 && npm --version
 
       - name: Install dependencies
-        run: npm ci
+        # No dependency install scripts, as in the publish job (the build needs none).
+        run: npm ci --ignore-scripts
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
 
@@ -137,7 +138,9 @@ jobs:
         run: npm install -g npm@11.21.3 && npm --version
 
       - name: Install dependencies
-        run: npm ci
+        # No dependency install scripts run in the job that holds the OIDC token and the
+        # secret (Opus R30-3); npm publish still runs the package's own prepack build.
+        run: npm ci --ignore-scripts
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
 

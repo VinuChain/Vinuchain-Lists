@@ -274,7 +274,7 @@ export const vinuswapAddresses = vinuswapDeployments.current;
 /** keccak256 of the pool creation code the current factory deploys (CREATE2 pool addresses). */
 export const poolInitCodeHash = ${JSON.stringify(v.poolInitCodeHash)} as const;
 
-/** Every VinuSwap fee tier any generation supports. */
+/** Every recorded VinuSwap fee tier, for any generation (getFeeTiers gives one generation's). */
 export const feeTiers = ${lit(v.feeTiers)} as const satisfies readonly FeeTier[];
 
 /**

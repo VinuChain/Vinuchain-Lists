@@ -9,7 +9,7 @@
  * Live (checkRegistryLive, read-only): compares what the package exports with
  * VinuChain mainnet (chain 207). Every contract, the chain's multicall3 and the
  * blacklisted tokens and pools must have code, pinned codeHashes must match
- * eth_getCode, every listed RPC of every chain must answer that chain's eth_chainId
+ * eth_getCode (a proxy's implementation found through its EIP-1967 slot with eth_getStorageAt), every listed RPC of every chain must answer that chain's eth_chainId
  * (an unreachable testnet RPC is a warning), and the current
  * Controller's defaultTickSpacing must agree with the current fee tiers, and each
  * mainnet contract row's ABI must describe its deployed bytecode: fewer than half
@@ -285,10 +285,10 @@ function checkVinuswap(model) {
  * marked as lost (unlike a value the analysis never models, such as `callvalue()`,
  * memory, storage or a call's result); when a lost value decides the selector (the selector's
  * shift, divisor, mask or calldata offset, a constant compared with it, a jump destination,
- * the guard's bound (calldatasize compared or combined with a lost value before any guard,
- * after a `callvalue()` check too), the condition of the unguarded entry's first jump, any
- * jump before a guard whose condition is lost when a case is then rejected for having no
- * guard (the guard, calldatasize or its length test crossed a crowded join), or a lost input
+ * the dispatcher guard (a selector case rejected for having no guard, after a lost condition
+ * decided a jump before any guard and a length was lost: calldatasize met a lost value before
+ * any guard, as when a loop counts the guard's bound down, after a `callvalue()` check too,
+ * or widening took calldatasize or a length test at a crowded join), or a lost input
  * to other code that ends a path holding the selector (a loop counter that widens while the
  * selector waits); a shift counted down by a loop of more than WIDEN_AFTER iterations,
  * say), a function can read as missing from the set, but the result is `lost` (below).
@@ -296,7 +296,12 @@ function checkVinuswap(model) {
  * constant computed after the extraction); other code ends the path. A selector, shift or
  * compared constant passed through memory or storage is a value the analysis never models:
  * the case reads as missing and the result is not `lost` (solc never does this; Codex
- * WH-AI R30b's hand-written `mstore`/`mload` dispatchers). A jump whose
+ * WH-AI R30b's hand-written `mstore`/`mload` dispatchers). Two more hand-written shapes
+ * read as missing without `lost` (Opus R29, VinuChain/Vinuchain-Lists#126): a selector
+ * compared in its high bits (`and(calldataload(0), shl(224, 0xffffffff))` against
+ * `shl(224, c)`, never shifted down), and a selector extracted again after the first was
+ * popped (`if gt(shr(224, calldataload(0)), c) { revert }` then a fresh extraction, with
+ * the optimizer off: the pop ends the dispatcher). A jump whose
  * destination is unknown but not lost (computed from values the analysis does not
  * model) ends the path, so cases behind it read as missing. Code
  * that is never jumped to (a factory's embedded child creation code, the metadata) is
@@ -312,7 +317,9 @@ function checkVinuswap(model) {
  * value decided the selector (above), so a selector may be missing because of the
  * analysis; a value the analysis never models does not set it, so a dispatcher that
  * compares the selector with a stored value (a proxy's blocked selector) still reads its
- * missing functions as missing (Codex WH-AI R29b 1). selectorCoverage combines every
+ * missing functions as missing (Codex WH-AI R29b 1), and so do the unmodelled and
+ * hand-written shapes above: "incomplete" covers a lost value and an exhausted budget, not
+ * every way the analysis can miss a function. selectorCoverage combines every
  * code it is given and, only when some ABI function is then missing and some code's
  * result is `lost`, reports the check as incomplete rather than naming missing functions
  * (Codex WH-AI R28 F1, R29 2). If the
@@ -462,8 +469,9 @@ const isWideConst = (token) => {
 };
 const ALL_SELECTORS = rangeTest(0, SELECTOR_MAX);
 
-// The constant result of ISZERO, LT, GT, EQ, SUB, AND, DIV or SHR on constant operands (a
-// is the top of the stack), or null when an operand is not a constant or the op is another.
+// The constant result of an arithmetic or comparison opcode (0x01 to 0x0b, 0x10 to 0x1d) on
+// constant operands (a is the top of the stack), or null when an operand is not a constant or
+// the op is another. `2 ** 0xe0`, the divisor at low runs, is one.
 const WORD = 1n << 256n;
 const SIGN_BIT = 1n << 255n;
 // Operands each arithmetic and comparison opcode (0x01 to 0x1d) pops: foldConstants evaluates
@@ -588,15 +596,23 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
   let stored = 0;
   let peak = 0;
   let lost = false;
-  // Whether a lost condition decided a jump before any dispatcher guard (Opus R29-1): the
-  // guard, its bound, calldatasize or its length test may be what was lost, so a selector case
-  // that is later rejected for having no guard is `lost`, not a missing function.
-  let guardLost = false;
-  // Calldatasize compared or combined with a lost value before any dispatcher guard: the
-  // guard's bound may be what widened, so the side that reaches the cases may not count
-  // (Codex WH-AI R30b: a guard after a `callvalue()` check, its bound counted down by a loop).
-  const boundLost = (guard, inputs) => {
-    if (guard === NO_GUARD && inputs.includes('CDS') && inputs.some(isWidened)) lost = true;
+  // The dispatcher guard may have been lost when both happened: a lost condition decided a
+  // jump before any guard (`lostJump`), and a length was lost (`lengthLost`: widening took
+  // calldatasize or a length test, or calldatasize met a lost value before any guard). When a
+  // selector case was also rejected for having no guard, the result is `lost`, not a missing function (Opus
+  // R29-1; Codex WH-AI R30b, a guard after a `callvalue()` check whose bound a loop counts
+  // down). A fallback's unrelated loop loses no length, and one that never reads the selector
+  // rejects no case, so neither is `lost` (Codex WH-AI R31b 1 to 3).
+  let lostJump = false;
+  let lengthLost = false;
+  // Whether some selector case was rejected for having no guard. All three are recorded over the
+  // whole analysis and combined at the end, so the order paths run in does not matter: a path
+  // that would reject a case after the others is pruned when an earlier one covered its state
+  // (Opus R30-1).
+  let unguardedCase = false;
+  const lengthFrom = (guard, inputs) => {
+    if (guard === NO_GUARD && inputs.includes('CDS') && inputs.some(isWidened)) lengthLost = true;
+    return computedFrom(...inputs);
   };
   const store = (chars) => {
     stored += chars;
@@ -753,7 +769,11 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
   const widen = (k, stack, crowded) => {
     const context = contextOf(k, stack, crowded);
     const kept = keepIn(context, stack, crowded);
-    return stack.map((t, i) => (kept[i] ? t : WIDENED));
+    return stack.map((t, i) => {
+      if (kept[i]) return t;
+      if (t === 'CDS' || t.startsWith('G:')) lengthLost = true;
+      return WIDENED;
+    });
   };
   while (work.length) {
     let [k, stack, had, guard, entry, lo, hi, slo, shi, excl, queued = 0] = work.pop();
@@ -821,12 +841,18 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
       else if (had) break; // the selector was popped: the fallback
       // Other code ends a path that holds the selector, except arithmetic on constants, which is
       // evaluated (a compared constant computed after the selector's extraction: Neon substitute
-      // R1 1). Code that ends it with a lost input (a loop counter widened while the selector
-      // waits on the stack: Opus R29's `afterSel`) may have computed a case: `lost`.
+      // R1 1), and arithmetic on a lost value, which goes on lost (a loop counter widened while
+      // the selector waits on the stack: Opus R29's `afterSel`), so only a comparison with the
+      // selector makes it matter (the EQ, SUB and AND rules) and a fallback's own loop does not
+      // (Opus R30-2). Arithmetic on the selector itself with a lost value may hide a case: `lost`.
       if (hasSelector && !isDispatchOp(op) && !(isArithmetic(op) && foldConstants(op, stack) !== null)) {
         const effect = STACK_EFFECT[op];
-        if (effect && stack.slice(stack.length - effect[0]).some(isWidened)) lost = true;
-        break;
+        const inputs = effect ? stack.slice(stack.length - effect[0]) : [];
+        if (!isArithmetic(op) || !inputs.some(isWidened)) break;
+        if (inputs.some((t) => isSelector(t) || t.startsWith('Q:') || t.startsWith('R:'))) {
+          lost = true;
+          break;
+        }
       }
       const pop = () => (stack.length ? stack.pop() : undefined);
       if (op === 0x5f || (op >= 0x60 && op <= 0x7f)) {
@@ -884,8 +910,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         } else if (isSelector(a) && isWideConst(b)) stack.push(lt ? ALL_SELECTORS : NO_SELECTOR); // sel < wide always, sel > wide never
         else if (isWideConst(a) && isSelector(b)) stack.push(lt ? NO_SELECTOR : ALL_SELECTORS); // wide < sel never, wide > sel always
         else {
-          boundLost(guard, [a, b]);
-          stack.push(computedFrom(a, b));
+          stack.push(lengthFrom(guard, [a, b]));
         }
       } else if (op === 0x35) { // CALLDATALOAD
         const offset = pop();
@@ -908,11 +933,6 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         if ((a.startsWith('CD0:') || isWidened(a)) && (hasValue(b, TWO_POW_224.slice(2)) || isWidened(b)) &&
           (isWidened(a) || isWidened(b))) lost = true;
         stack.push(a.startsWith('CD0:') && hasValue(b, TWO_POW_224.slice(2)) ? extracted(a, guard === NO_GUARD && entry) : computedFrom(a, b));
-      } else if (op === 0x0a) { // EXP(base, exponent): fold 2 ** 0xe0, the divisor at low runs
-        const base = pop();
-        const exponent = pop();
-        if (exponent === undefined) break;
-        stack.push(hasValue(base, '2') && hasValue(exponent, 'e0') ? TWO_POW_224 : computedFrom(base, exponent));
       } else if (op === 0x16) { // AND
         const a = pop();
         const b = pop();
@@ -936,8 +956,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           // No selector equals a constant wider than four bytes: EQ is never true, SUB never zero.
           stack.push(op === 0x14 ? NO_SELECTOR : ALL_SELECTORS);
         } else {
-          boundLost(guard, [a, b]);
-          stack.push(computedFrom(a, b));
+          stack.push(lengthFrom(guard, [a, b]));
         }
       } else if (op === 0x15) { // ISZERO
         const a = pop();
@@ -965,10 +984,11 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         if (cond === undefined) break;
         stack = tagReturns(k, stack);
         const target = jumpTarget(dest);
-        // A widened destination, or a widened condition deciding the unguarded entry (the
-        // guard's bound widened): cases the code reaches may not count.
-        if (isWidened(dest) || (isWidened(cond) && guard === NO_GUARD && entry)) lost = true;
-        if (isWidened(cond) && guard === NO_GUARD) guardLost = true;
+        // A widened destination of a jump that may be taken: cases the code reaches may not
+        // count (a constant-false condition never takes it: Codex WH-AI R31a 1). A widened
+        // condition before any guard may be the guard's (see lostJump).
+        if (isWidened(dest) && !(isConst(cond) && constValue(cond) === '')) lost = true;
+        if (isWidened(cond) && guard === NO_GUARD) lostJump = true;
         if (isConst(cond)) {
           // A constant condition decides the jump: it is a JUMP, or no jump at all. Either way
           // it is not a conditional jump, so the path's entry state is kept, as for JUMP.
@@ -1033,7 +1053,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           // code, and the path ends.
           const [, sel, polarity, mark] = cond.split(':');
           if (!(guard === LONG || (guard === NO_GUARD && mark === 'u'))) {
-            if (guard === NO_GUARD && guardLost) lost = true;
+            if (guard === NO_GUARD) unguardedCase = true;
             break;
           }
           // A dispatcher case. The matched side is a function body and is not followed;
@@ -1074,8 +1094,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const inputs = stack.slice(stack.length - pops);
         // Anything else (storage, memory, calls, the environment) is never modelled, whatever
         // its inputs: its result is unknown, not lost.
-        if (isArithmetic(op)) boundLost(guard, inputs);
-        const result = isArithmetic(op) ? computedFrom(...inputs) : '?';
+        const result = isArithmetic(op) ? lengthFrom(guard, inputs) : '?';
         stack.length -= pops;
         for (let n = 0; n < pushes; n += 1) stack.push(result);
       } else {
@@ -1089,7 +1108,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
     stats.stored = peak;
     stats.held = stored;
   }
-  selectors.lost = lost;
+  selectors.lost = lost || (lostJump && lengthLost && unguardedCase);
   return selectors;
 }
 
