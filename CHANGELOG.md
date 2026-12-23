@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blacklisted pool pairs with WVC.
 - Optional `generation` on contract entries (`current` when omitted, `legacy-YYYY-MM`
   for superseded deployments). The legacy-2024-09 and legacy-2024-06 VinuSwap factory,
-  router, position manager, quoter and descriptor are now listed, with code hashes.
+  router, position manager and quoter are now listed, with code hashes, and the legacy-2024-06
+  position descriptor (legacy-2024-09 has none).
 - `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address pairs,
   strict ABI parsing) and `npm run validate:package:live` (read-only comparison with VinuChain
   mainnet: `eth_chainId`, `eth_getCode`/codeHash, Controller `defaultTickSpacing`, and the
@@ -60,7 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   context), which runs again only when a path does not rule out every selector all earlier
   ones did (their intersection shrinks), so the work is no
   longer exponential in the subsets of failed cases (it can still grow quadratically in the
-  number of cases). With no guard, a case counts only when the selector was read first thing,
+  number of cases). With no guard, a case counts only when the selector was read and extracted
   before any conditional jump (a jump on a constant is a `JUMP` or none, so it is not one) (solc
   before 0.4.18 emits no guard for 5 or fewer functions and no fallback). The matched side of a
   case is a function body and is not followed, so a comparison in a body (including one that
@@ -83,14 +84,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a calldata read or a length test that differs there more than 16 times reads as unknown, and
   past 16 patterns of how the same values' jump destinations were made, further ones merge, so a
   widening context further on can lose a case), and then a case that depends on it can count
-  although it is unreachable, and when a lost value (a widened one, one computed from it, or
-  arithmetic on the code's own constants the check does not fold) decides the
+  although it is unreachable, and when a lost value (a widened one, or one computed from it;
+  arithmetic and comparisons on constants are evaluated as the EVM does) decides the
   selector (the selector's shift, divisor, mask or calldata offset, a constant compared with it,
-  a jump destination, or the unguarded entry's first jump condition; a shift counted down by a
-  loop of more than 64 iterations, say) a function can read as missing, and the check then
-  reports itself incomplete (below; a contract with no functions whose fallback masks `msg.sig`
-  with constants the check does not fold, as solc 0.8.24 via-IR without the optimizer does, then
-  reads as incomplete with a wrong ABI); a jump whose destination is unknown but not lost
+  a jump destination, the guard's bound, also after a `callvalue()` check, the unguarded
+  entry's first jump condition, a jump before the guard whose cases then have no guard, or the
+  input of other code that ends a path while the selector waits on the stack; a shift counted down by a loop of more than 64 iterations, say)
+  a function can read as missing, and the check then reports itself incomplete (below); a
+  selector, shift or compared constant passed through memory or storage is not modelled, so its
+  case reads as missing (solc never does this); a jump whose destination is unknown but not lost
   (computed from values the check does not model) ends the path, so cases behind it read as
   missing; and a function
   the optimizer compiles away (solc 0.8.28 via-IR drops a revert-only function into the
@@ -98,7 +100,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stack deeper than 15 items costs more) or its memory budget (150 million characters of
   state held at once, a measure rather than bytes: every program tried stayed under 800 MB),
   or in which a lost value decided the selector (above; a value the check never models,
-  such as `callvalue()`, storage or a call's result, does not count) while an ABI function reads as missing
+  such as `callvalue()`, memory, storage or a call's result, does not count) while an ABI function reads as missing
   across all the codes checked, is reported as "selector check incomplete", never as missing
   functions. A proxy is checked against its shell
   and EIP-1967 implementation together.
@@ -116,9 +118,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tickSpacing.current` a required number. Generation tags must name a real month
   (`legacy-YYYY-01` to `-12`).
 - `docs/consumers.md`: migration map for VinuSwap-Frontend.
-- Manual `publish-npm.yml` workflow (dry run by default). It publishes with npm trusted publishing
-  (OIDC, npm 11.5.1 or later, no secret) or, until that is set up, a granular access token in the
-  `NPM_TOKEN` secret.
+- Manual `publish-npm.yml` workflow (dry run by default). A read-only check job validates, tests
+  and packs; a separate publish job, the only one with an OIDC token, runs only for a real publish
+  from main in the `npm` environment (restrict its deployment branches to main). It publishes with
+  npm trusted publishing (OIDC, npm 11.5.1 or later, no secret) or, until that is set up, a
+  granular access token in that environment's `NPM_TOKEN` secret.
 
 ### Changed
 

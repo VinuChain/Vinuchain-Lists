@@ -33,7 +33,7 @@
     {
       "address": "0x2a37AD012f5B6638f58445CA596d778cE4d1bc6F",
       "reason": "counterfeit",
-      "note": "Pairs WVC with 0x6BC30Ebb0A095A590D6d351C4065A922e0214d00, a non-registry token whose symbol() is VIR; the registry VIR is 0x71B4E99547Ad8b307C1313284b4bAc64988C53BB."
+      "note": "Pairs WVC with 0x6BC30Ebb0A095A590D6d351C4065A922e0214d00, a counterfeit VIR (symbol() VIR, name() VinuRepublic) listed in token-blacklist.json; the real VIR is 0x71B4E99547Ad8b307C1313284b4bAc64988C53BB."
     }
   ]
 }

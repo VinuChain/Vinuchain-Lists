@@ -405,7 +405,9 @@ function main() {
   const { model, outDir: out } = buildPackage();
   const contractCount = Object.values(model.projects).reduce((n, p) => n + p.contracts.length, 0);
   const abiCount = Object.values(model.abis).reduce((n, a) => n + Object.keys(a).length, 0);
-  console.log(
+  // A diagnostic, on stderr: `npm pack --json` runs this through prepare and prepack, and its
+  // stdout must be only the JSON manifest (Neon substitute R1 5).
+  console.error(
     `Built @vinu/registry into ${path.relative(process.cwd(), out) || '.'}: ` +
       `${model.chains.length} chains, ${model.tokens.length} tokens, ${model.blacklistedTokens.length} blacklisted, ` +
       `${contractCount} contracts, ${abiCount} ABIs, ${model.vinuswap.feeTiers.length} fee tiers`

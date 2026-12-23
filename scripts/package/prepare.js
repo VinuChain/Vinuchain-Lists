@@ -11,7 +11,7 @@
  */
 
 if (process.env.VINU_REGISTRY_SKIP_PREPARE === '1') {
-  console.log('prepare: VINU_REGISTRY_SKIP_PREPARE=1, skipping the @vinu/registry build');
+  console.error('prepare: VINU_REGISTRY_SKIP_PREPARE=1, skipping the @vinu/registry build');
 } else {
   require('./build-package').main();
 }

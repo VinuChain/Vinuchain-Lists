@@ -7,16 +7,24 @@ name: Publish @vinu/registry to npm
 # in November 2025):
 #   - Trusted publishing (preferred, no secret): on npmjs.com, in the package's
 #     settings, add a trusted publisher for GitHub Actions with owner VinuChain,
-#     repository Vinuchain-Lists and workflow publish-npm.yml, allowing direct
-#     `npm publish`. npm then authenticates this workflow with its OIDC token
-#     (id-token: write below) and adds provenance itself. It needs npm 11.5.1 or
-#     later, installed below.
-#   - A granular access token, stored as the NPM_TOKEN repository secret: read
+#     repository Vinuchain-Lists, workflow publish-npm.yml and environment npm,
+#     allowing direct `npm publish`. npm then authenticates the publish job with
+#     its OIDC token and adds provenance itself. It needs npm 11.5.1 or later,
+#     installed below.
+#   - A granular access token, stored as the NPM_TOKEN secret of the npm
+#     environment (not a repository secret, so only the publish job sees it): read
 #     and write on @vinu/registry (or the @vinu scope), with "Bypass 2FA" set.
 #     Use it only when trusted publishing cannot be set up yet (for example the
 #     package's first version), and delete it afterwards: npm ends direct
 #     publishing with granular tokens in January 2027.
 # With neither, the publish step fails.
+#
+# Only the publish job gets an OIDC token (id-token: write) or the secret, and it
+# runs only for a real publish from main, in the npm environment. In the
+# repository's settings, restrict that environment's deployment branches to main
+# (Settings, Environments, npm), so neither the token nor the secret is
+# available to a run from any other branch, whatever the workflow file there
+# says. The check job, which also does every dry run, has read access only.
 on:
   workflow_dispatch:
     inputs:
@@ -32,17 +40,17 @@ on:
 
 permissions:
   contents: read
-  # npm provenance attestation (publishConfig.provenance) signs with the OIDC token.
-  id-token: write
 
 concurrency:
   group: publish-npm
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Build, check and publish
+  check:
+    name: Build, check and pack
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     # A real publish only ships what is on main; dry runs work from any branch.
     if: inputs.dry_run || github.ref == 'refs/heads/main'
 
@@ -58,8 +66,8 @@ jobs:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Use npm with trusted publishing
-        # Trusted publishing needs npm 11.5.1 or later; pinned to an exact version.
+      - name: Use the publish job's npm
+        # The same exact version as the publish job, so the dry run packs what it would.
         run: npm install -g npm@11.21.3 && npm --version
 
       - name: Install dependencies
@@ -97,13 +105,64 @@ jobs:
           esac
 
       - name: Pack (dry run)
-        if: ${{ inputs.dry_run }}
         run: npm publish --dry-run ${NPM_TAG_ARGS}
 
+  publish:
+    name: Publish
+    needs: check
+    runs-on: ubuntu-latest
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
+    # Deployment branches restricted to main (see the top of this file); npm's trusted
+    # publisher names this environment too.
+    environment: npm
+    permissions:
+      contents: read
+      # Trusted publishing and npm provenance (publishConfig.provenance) use the OIDC token.
+      id-token: write
+
+    steps:
+      - name: Checkout code
+        # actions/checkout@v7.0.1 — pinned by commit SHA (AUD-09).
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Node.js
+        # actions/setup-node@v7.2.0 — pinned by commit SHA (AUD-09).
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Use npm with trusted publishing
+        # Trusted publishing needs npm 11.5.1 or later; pinned to an exact version.
+        run: npm install -g npm@11.21.3 && npm --version
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
+
+      - name: Set version
+        env:
+          VERSION: ${{ inputs.version }}
+        # The same script as the check job's.
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::version must be semver without a leading v, got '${VERSION}'"
+            exit 1
+          fi
+          npm version "${VERSION}" --no-git-tag-version --allow-same-version
+          # npm refuses to publish a prerelease without an explicit dist-tag. Stable
+          # versions pass no --tag, so npm's own guard stops an older version from
+          # becoming `latest`.
+          case "${VERSION}" in
+            *-*) echo "NPM_TAG_ARGS=--tag next" >> "$GITHUB_ENV" ;;
+            *)   echo "NPM_TAG_ARGS=" >> "$GITHUB_ENV" ;;
+          esac
+
       - name: Publish
-        if: ${{ !inputs.dry_run }}
         env:
           # npm tries trusted publishing (OIDC) first and falls back to this token, which is
-          # empty when the secret is absent.
+          # empty when the npm environment has no such secret.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish ${NPM_TAG_ARGS}
