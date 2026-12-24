@@ -52,7 +52,9 @@ chain ID, VinuSwap pricing chain ID, oracle identity, signer ownership, answer
 bounds, and expected max age before any send.
 
 For read-only health checks, run `npm run vns:oracle:check`
-(`scripts/check-vns-oracle.js`). `VinuUsdOracle` does **not** implement
+(`scripts/check-vns-oracle.js`) from the root of a Vinuchain-Lists checkout
+after `npm ci`. The script is not part of the published `@vinu/registry`
+package. `VinuUsdOracle` does **not** implement
 Chainlink AggregatorV3's `latestRoundData()` (`0xfeaf968c`) or
 `latestTimestamp()` (`0x8205bf6a`); freshness checks must use the contract's
 own getters:
