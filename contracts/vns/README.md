@@ -64,6 +64,13 @@ own getters:
 * `decimals()` (`0x313ce567`)
 * `source()` (`0x67e828bf`)
 
+The check defaults to the testnet oracle on chain 206. For mainnet, set
+`VNS_ORACLE_CHAIN_ID=207` and `VNS_USD_ORACLE_ADDRESS` (there is no default
+mainnet address); the RPC defaults to `https://rpc.vinuchain.org` unless
+`VNS_ORACLE_RPC_URLS` is set. The check fails if the address has no contract
+code, and when `latestAnswer()` reverts it still reports `updatedAt()` /
+`maxAge()` and the decoded revert (for example `StaleAnswer(updatedAt, maxAge)`).
+
 The active testnet registrar controller now points at `VinuUsdOracle` through a
 fresh `ExponentialPremiumPriceOracle`; the legacy `DummyOracle` stack is kept
 only as provenance. Public registration should remain disabled on

@@ -364,8 +364,11 @@ describe('computeSteppedAnswers recovery helper', () => {
 describe('VNS oracle health check script', () => {
   const { id } = require('ethers');
   const {
+    DEFAULT_TESTNET_ORACLE,
+    ORACLE_HEALTH_ABI,
     ORACLE_SELECTORS,
     evaluateOracleHealth,
+    resolveCheckConfig,
   } = require('../../scripts/check-vns-oracle');
 
   it('pins the actual VinuUsdOracle selectors and avoids AggregatorV3 getters', () => {
@@ -470,5 +473,85 @@ describe('VNS oracle health check script', () => {
     expect(result.ok).to.equal(true);
     expect(result.warnings).to.have.lengthOf(1);
     expect(result.warnings[0]).to.match(/differs from recorded deployment maxAge/);
+  });
+
+  it('reports a latestAnswer() revert together with the staleness math', () => {
+    const result = evaluateOracleHealth({
+      answer: null,
+      answerError: 'StaleAnswer(1000, 3600)',
+      storedAnswer: 25867n,
+      updatedAt: 1_000n,
+      maxAge: 3_600n,
+      decimals: 8,
+      source: 'coingecko',
+      nowSeconds: 5_000,
+    });
+
+    expect(result.ok).to.equal(false);
+    expect(result.answer).to.equal(null);
+    expect(result.storedAnswer).to.equal('25867');
+    expect(result.isFresh).to.equal(false);
+    expect(result.errors).to.deep.equal([
+      'latestAnswer() reverted: StaleAnswer(1000, 3600)',
+      'oracle answer is stale: age 4000s > maxAge 3600s',
+    ]);
+  });
+
+  it('decodes the StaleAnswer revert by name through the health-check ABI', async () => {
+    const { Contract, Interface, makeError } = require('ethers');
+    const oracleAbi = abi('contracts/vns/VinuUsdOracle_abi.json');
+    const revertData = new Interface(oracleAbi).encodeErrorResult('StaleAnswer', [1n, 86_400n]);
+    // Same bytes the live testnet oracle returned for latestAnswer() with
+    // updatedAt forced to 1 via an eth_call state override.
+    expect(revertData).to.equal(
+      '0xee2191120000000000000000000000000000000000000000000000000000000000000001' +
+        '0000000000000000000000000000000000000000000000000000000000015180',
+    );
+
+    const runner = {
+      call: async () => {
+        throw makeError('execution reverted', 'CALL_EXCEPTION', { data: revertData });
+      },
+    };
+    const oracle = new Contract(DEFAULT_TESTNET_ORACLE, ORACLE_HEALTH_ABI, runner);
+    let caught;
+    try {
+      await oracle.latestAnswer();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught, 'latestAnswer() should reject').to.exist;
+    expect(caught.revert.name).to.equal('StaleAnswer');
+    expect(caught.revert.args.map(String)).to.deep.equal(['1', '86400']);
+  });
+
+  it('picks the RPC per chain and requires an explicit oracle off testnet', () => {
+    expect(resolveCheckConfig({})).to.deep.equal({
+      expectedChainId: 206,
+      oracleAddress: DEFAULT_TESTNET_ORACLE,
+      rpcUrls: ['https://testnet-rpc.vinuchain.org'],
+    });
+
+    expect(() => resolveCheckConfig({ VNS_ORACLE_CHAIN_ID: '207' })).to.throw(
+      /VNS_USD_ORACLE_ADDRESS is required for chain 207/,
+    );
+    expect(
+      resolveCheckConfig({
+        VNS_ORACLE_CHAIN_ID: '207',
+        VNS_USD_ORACLE_ADDRESS: '0x0000000000000000000000000000000000000001',
+      }),
+    ).to.deep.equal({
+      expectedChainId: 207,
+      oracleAddress: '0x0000000000000000000000000000000000000001',
+      rpcUrls: ['https://rpc.vinuchain.org'],
+    });
+    expect(
+      resolveCheckConfig({
+        VNS_ORACLE_RPC_URLS: 'https://a.example/rpc,https://b.example/rpc',
+      }).rpcUrls,
+    ).to.deep.equal(['https://a.example/rpc', 'https://b.example/rpc']);
+    expect(() => resolveCheckConfig({ VNS_ORACLE_CHAIN_ID: '205' })).to.throw(
+      /not a supported oracle network/,
+    );
   });
 });
