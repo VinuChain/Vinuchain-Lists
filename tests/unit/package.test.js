@@ -271,7 +271,7 @@ describe('@vinu/registry package', function () {
     it('scans the metadata too, so a selector in code that looks like metadata is found', () => {
       // A real trailer after the code leaves the code's selectors as they are.
       expect(pv.selectorCoverage(abi, '0x63cc7a262e50' + REAL_METADATA).present).to.deep.equal(['stakedToken']);
-      // The trailer itself is scanned: `63 cc7a262e` in place of four bytes of a real IPFS hash reads
+      // The trailer itself is scanned: `63 cc7a262e` in place of five bytes of a real IPFS hash reads
       // as stakedToken (the documented limit). The removed decoder skipped it (Codex WH-AI R47 1).
       const hashed = REAL_METADATA.replace('9d4fb54d6e', '63cc7a262e');
       expect(pv.selectorCoverage(abi, '0x5f5ffd' + hashed).present).to.deep.equal(['stakedToken']);
