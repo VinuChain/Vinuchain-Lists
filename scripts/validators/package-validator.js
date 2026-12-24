@@ -217,97 +217,26 @@ function checkVinuswap(model) {
   return errors;
 }
 
-// What solc writes for each key of its metadata map (docs.soliditylang.org, "Contract Metadata";
-// CompilerStack::createCBORMetadata): the IPFS multihash (34 bytes), a Swarm hash (32 bytes), the
-// compiler version as 3 bytes for a release or as text for a prerelease (Version.cpp's
-// VersionStringStrict: `-prerelease`, then `+commit.` and 8 hex digits, with `.mod` for a build
-// from a changed tree; a release's 3 bytes start with major version 0, as every solc release so
-// far), and `experimental: true`. And the keys together, in solc's order: the hash (none with
-// bytecodeHash none), then `experimental`, then `solc`, which every version from 0.5.9 writes.
-// The limit: the 32 hash bytes, a release's minor and patch bytes and a prerelease's text can be
-// anything of their form, so code placed in them still decodes as metadata; no format check can
-// tell it apart (Opus R44-2, R45-3, Codex WH-AI R46 2). With the version last, no code can follow it.
-const SOLC_VERSION_TEXT = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?(\+commit\.[0-9a-f]{8}(\.mod)?)?$/;
-// The keys in the order solc writes them (Opus R45-1): bzzr0 alone or with experimental (before
-// 0.5.9), or at most one hash, then experimental, then solc.
-const METADATA_KEY_ORDER = /^(bzzr0(,experimental)?|((ipfs|bzzr0|bzzr1),)?(experimental,)?solc)$/;
-const METADATA_VALUES = {
-  ipfs: (v, hash) => v.major === 2 && v.value === 34 && hash.startsWith('\x12\x20'), // sha2-256 multihash
-  bzzr0: (v) => v.major === 2 && v.value === 32,
-  bzzr1: (v) => v.major === 2 && v.value === 32,
-  solc: (v, text) => (v.major === 2 && v.value === 3 && text.charCodeAt(0) === 0) || (v.major === 3 && SOLC_VERSION_TEXT.test(text)),
-  experimental: (v) => v.b === 0xf5,
-};
-
-// Where the Solidity metadata starts, or the code's length when there is none. The last two bytes
-// are the metadata's length, and the bytes before them must decode exactly as solc's CBOR map:
-// each key one solc writes, once, with the value solc writes for it (METADATA_VALUES), in a set of
-// keys solc writes. Codex WH-AI R43 1, R44 1 and R45 1, Neon substitute R14 1 and R16 2: bytes that
-// only look like a map, followed by code, are not one.
-function metadataStart(bytes) {
-  if (bytes.length < 2) return bytes.length;
-  const length = (bytes[bytes.length - 2] << 8) | bytes[bytes.length - 1];
-  const end = bytes.length - 2;
-  const start = end - length;
-  if (start < 0) return bytes.length; // a negative start fails the map test too; this keeps reads inside the code
-  let p = start;
-  // p only moves forward, so a head or string that runs past the metadata (into the length bytes or
-  // beyond the code) leaves p beyond its end, which the last test rejects. No length (0x0000) puts the
-  // map head on the length's first byte, 0x00, which is no map.
-  //
-  // One CBOR head: its major type and argument. solc writes an argument inline, or in one more byte
-  // (0x58, 0x78: CompilerStack's MetadataCBOREncoder) only when it is 24 or more; never wider.
-  const head = () => {
-    const b = bytes[p++];
-    const info = b & 31;
-    let value = info;
-    if (info === 24) {
-      value = bytes[p++];
-      if (value < 24) return null; // Opus R44-1: solc writes a shorter argument inline
-    } else if (info > 24) return null;
-    return { major: b >> 5, value, b };
-  };
-  const string = (n) => {
-    const s = bytes.subarray(p, p + n).toString('latin1');
-    p += n;
-    return s;
-  };
-  const map = head();
-  if (!map || map.major !== 5) return bytes.length; // an empty map fails the key test below
-  const seen = new Set();
-  for (let k = 0; k < map.value; k += 1) {
-    const key = head();
-    if (!key || key.major !== 3) return bytes.length;
-    const name = string(key.value);
-    if (!Object.hasOwn(METADATA_VALUES, name) || seen.has(name)) return bytes.length;
-    seen.add(name);
-    const value = head();
-    if (!value) return bytes.length;
-    const text = value.major === 2 || value.major === 3 ? string(value.value) : '';
-    if (!METADATA_VALUES[name](value, text)) return bytes.length;
-  }
-  if (!METADATA_KEY_ORDER.test([...seen].join())) return bytes.length;
-  return p === end ? start : bytes.length;
-}
-
 /**
  * The selector-width constants a contract's code pushes: a linear scan, not an analysis of
- * the dispatcher. It walks the code one instruction at a time, so push data is never read as
- * instructions, and stops at the Solidity metadata (see metadataStart). Each PUSH1 to PUSH4
- * value is one 4-byte constant, left-padded with zeros, so a selector with leading zero bytes,
- * which solc pushes with a shorter PUSH, is found too; PUSH0 is 0x00000000.
+ * the dispatcher. It walks the whole code one instruction at a time, so push data is never read
+ * as instructions. Each PUSH1 to PUSH4 value is one 4-byte constant, left-padded with zeros, so
+ * a selector with leading zero bytes, which solc pushes with a shorter PUSH, is found too; PUSH0
+ * is 0x00000000.
  *
  * The limit, by design: this finds a constant that appears in the code, not a function that is
  * dispatched. A selector the code only uses as data reads present: one it passes to another
  * contract, and every selector of a child contract whose creation code it embeds (a factory
- * carries its pools' selectors). So an ABI that is wrong but shares most of its selectors with
- * the code passes, with a warning or with none. The pinned codeHash ties a row's address to its
- * exact bytecode; it says nothing about which ABI is attached, so a wrong ABI on a row whose
- * address and code are right is caught only by this check or by review.
+ * carries its pools' selectors). The metadata is scanned too, so a constant in it can read as
+ * present; the trailer sits at the end, so it cannot shift the instructions before it. So an ABI
+ * that is wrong but shares most of its selectors with the code passes, with a warning or with
+ * none. The pinned codeHash ties a row's address to its exact bytecode; it says nothing about
+ * which ABI is attached, so a wrong ABI on a row whose address and code are right is caught only
+ * by this check or by review.
  */
 function pushedSelectors(code) {
   const bytes = Buffer.from(String(code || '').replace(/^0x/i, ''), 'hex');
-  const end = metadataStart(bytes);
+  const end = bytes.length;
   const found = new Set();
   for (let i = 0; i < end; i += 1) {
     const op = bytes[i];
@@ -464,5 +393,4 @@ module.exports = {
   selectorCoverage,
   classifyCoverage,
   pushedSelectors,
-  metadataStart,
 };

@@ -234,7 +234,6 @@ describe('@vinu/registry package', function () {
     ];
     // Solidity metadata: a CBOR map and its length in the last two bytes. REAL_METADATA is VitaInu's
     // (solc 0.8.18): {ipfs: <34 bytes>, solc: 0x000812}.
-    const metadata = (body) => body + (body.length / 2).toString(16).padStart(4, '0');
     const REAL_METADATA = 'a26469706673582212209d4fb54d6e64e32b2c832f7839e3f18a5e67b4affea29555725815fd3f22200b64736f6c63430008120033';
 
     it('finds PUSH4 and zero-led PUSH3 selectors and ignores events', () => {
@@ -254,6 +253,7 @@ describe('@vinu/registry package', function () {
     it('reads push data as data, never as instructions', () => {
       // PUSH5 0xacc7a262ef: stakedToken's bytes inside a wider push are no 4-byte constant.
       expect(pv.selectorCoverage(abi, asm(SELECTOR, '64acc7a262ef', REVERT)).present).to.deep.equal([]);
+      expect([...pv.pushedSelectors('0x64acc7a262ef')]).to.deep.equal([]); // PUSH5 is no selector-width constant
       // The bytes `63 cc7a262e` (PUSH4 stakedToken) as the data of a PUSH32 are skipped whole.
       expect(pv.selectorCoverage(abi, asm(SELECTOR, '7f' + '63cc7a262e'.padEnd(64, '0'), REVERT)).present).to.deep.equal([]);
       // A push cut off by the end of the code is no constant: padded, `63 115269` would read as
@@ -268,138 +268,26 @@ describe('@vinu/registry package', function () {
       expect([...pv.pushedSelectors('0x6211526961abcd60015f')]).to.deep.equal(['00115269', '0000abcd', '00000001', '00000000']);
     });
 
-    it('stops at the Solidity metadata, and only at a map that decodes as solc writes it', () => {
-      // stakedToken's PUSH4 inside a real trailer's IPFS hash is not code: `63 cc7a262e` replaces
-      // four hash bytes, which keeps the map well formed.
-      const hashed = REAL_METADATA.replace('9d4fb54d6e', '63cc7a262e');
-      expect(pv.metadataStart(Buffer.from('5f5ffd' + hashed, 'hex'))).to.equal(3);
-      expect(pv.selectorCoverage(abi, '0x5f5ffd' + hashed).present).to.deep.equal([]);
-      // The same bytes before metadata are found; code with no metadata is scanned to its end.
+    it('scans the metadata too, so a selector in code that looks like metadata is found', () => {
+      // A real trailer after the code leaves the code's selectors as they are.
       expect(pv.selectorCoverage(abi, '0x63cc7a262e50' + REAL_METADATA).present).to.deep.equal(['stakedToken']);
-      expect(pv.selectorCoverage(abi, '0x63cc7a262e50').present).to.deep.equal(['stakedToken']);
-      // Every form solc writes decodes too (Opus R43-2): {bzzr1, experimental, solc} (solc 0.5.11 to 0.6,
-      // experimental features on), {bzzr0} (0.4 and early 0.5), a prerelease solc version as text
-      // (`0.8.31-ci.2025`), and one written with a one-byte length (0x78) and a commit; then {solc}
-      // (bytecodeHash none), {bzzr0, experimental} (0.4), {bzzr0, solc} (0.5.9 and 0.5.10) and
-      // {ipfs, experimental, solc}, and a version built from a changed tree (`.mod`, Opus R45-2).
-      const text = (s) => Buffer.from(s).toString('hex');
-      for (const map of [
-        'a365627a7a72315820' + '11'.repeat(32) + '6c6578706572696d656e74616cf564736f6c6343000511',
-        'a165627a7a72305820' + '22'.repeat(32),
-        'a164736f6c636e302e382e33312d63692e32303235',
-        'a164736f6c637818' + text('0.8.31-nightly.2025.1.1x'),
-        'a164736f6c637827' + text('0.8.31-nightly.2025.1.1+commit.abcdef12'),
-        'a164736f6c6343000812',
-        'a164736f6c63782b' + text('0.8.31-develop.2025.1.1+commit.abcdef12.mod'),
-        'a265627a7a72305820' + '22'.repeat(32) + '6c6578706572696d656e74616cf5',
-        'a265627a7a72305820' + '22'.repeat(32) + '64736f6c6343000509',
-        'a3646970667358221220' + '11'.repeat(32) + '6c6578706572696d656e74616cf5' + '64736f6c6343000812',
+      // Rounds 43 to 46: code shaped like a solc metadata trailer hid a real PUSH4 from the metadata
+      // decoder this scan used to have (Codex WH-AI R43 1, R44 1, R45 1, R46 2; Neon substitute R14 1;
+      // Opus R42-2, R44-2, R45-1, R45-3). With the whole code scanned, each one is found.
+      for (const [code, selector] of [
+        ['0x60a05063cc7a262e50610009', 'cc7a262e'],
+        ['0x600456a05b63cc7a262e50000009', 'cc7a262e'],
+        ['0x60a063cc7a262e500007', 'cc7a262e'],
+        ['0x66a164736f6c636563cc7a262e000c', 'cc7a262e'],
+        ['0x600a56a164736f6c63465b63cc7a262e000d', 'cc7a262e'],
+        ['0x600b56a1646970667358225b63cc7a262e' + '00'.repeat(28) + '002a', 'cc7a262e'],
+        ['0x69b80165627a7a72305820' + '63cc7a262e' + '00'.repeat(27) + '002a', 'cc7a262e'],
+        ['0x69a2646970667358220000' + '63cc7a262e' + '00'.repeat(27) + '64736f6c63430008130033', 'cc7a262e'],
+        ['0x60003560e01c601056a264736f6c63435b63cc646970667358221220aabb5014602457005b' + '00'.repeat(23) + '0033', 'cc646970'],
+        ['0x6da164736f6c636f302e382e33312b636f6d6d69742e610016', '6f6d6d69'],
+        ['0x66a164736f6c634363cc7a000a', 'cc7a000a'],
       ]) {
-        expect(pv.metadataStart(Buffer.from('00' + metadata(map), 'hex')), map).to.equal(1);
-      }
-      // Last bytes that only look like metadata leave the code whole (Codex WH-AI R43 1, Neon substitute
-      // R14 1, Opus R42-2). The reviewers' cases hide a real PUSH4 behind a map head in push data or
-      // followed by code.
-      // Codex WH-AI R44 1: a map whose solc version is 5 bytes of code as text, and one whose solc
-      // version is 6 bytes of code (a release version is 3 bytes), with a JUMP to the JUMPDEST inside it.
-      // Opus R44-2: an `ipfs` value that starts with code, not the 0x1220 multihash prefix. Codex WH-AI
-      // R45 1: a map count in an extra byte, and an IPFS hash without the prefix, each in a PUSH10.
-      for (const code of [
-        '0x60a05063cc7a262e50610009',
-        '0x600456a05b63cc7a262e50000009',
-        '0x60a063cc7a262e500007',
-        '0x66a164736f6c636563cc7a262e000c',
-        '0x600a56a164736f6c63465b63cc7a262e000d',
-        '0x600b56a1646970667358225b63cc7a262e' + '00'.repeat(28) + '002a',
-        '0x69b80165627a7a72305820' + '63cc7a262e' + '00'.repeat(27) + '002a',
-        '0x69a2646970667358220000' + '63cc7a262e' + '00'.repeat(27) + '64736f6c63430008130033',
-      ]) {
-        expect(pv.selectorCoverage(abi, code).present, code).to.deep.equal(['stakedToken']);
-      }
-      // Opus R45-1: {solc, ipfs}, keys out of solc's order, with a PUSH4 that starts in the version
-      // bytes and ends in the `ipfs` key, compared and jumped on inside the hash.
-      const outOfOrder = '0x60003560e01c601056a264736f6c63435b63cc646970667358221220aabb5014602457005b00000000000000000000000000000000000000000000000033';
-      expect([...pv.pushedSelectors(outOfOrder)]).to.include('cc646970');
-      // Codex WH-AI R46 2: a version no solc writes hides the constant pushed before it.
-      expect([...pv.pushedSelectors('0x6da164736f6c636f302e382e33312b636f6d6d69742e610016')]).to.include('6f6d6d69');
-      expect([...pv.pushedSelectors('0x66a164736f6c634363cc7a000a')]).to.include('cc7a000a');
-      // And each rule of the decoder, each trailer left whole:
-      // - the map: empty, a 0xb8 head with a count past the data, a head that is no map;
-      // - keys: one solc never writes, a byte-string key, a key written twice, a key past the end;
-      // - values: no string or boolean, `false`, a string past the end, bytes left over;
-      // - argument sizes: reserved (0x5c), two bytes (0x59, 0x79: solc never writes one), and a
-      //   one-byte argument under 24 for the map, a key, a byte value and a text value (Opus R44-1:
-      //   solc writes those inline);
-      // - each key's value (Codex WH-AI R44 1, Neon substitute R15 2, Opus R44-2 and R44-3): a release
-      //   version of 4 bytes; a text version that is no version, has bytes before it or code after it;
-      //   an IPFS hash of 33 bytes or without the 0x1220 multihash prefix; Swarm hashes of 31 bytes;
-      //   each hash as a text string; `experimental` as a string or `false`; `true` on solc and on
-      //   ipfs; a version with other characters, a suffix without `-` or `+`, or a build part that is no commit;
-      // - the keys together (Neon substitute R16 2): `experimental` alone, `ipfs` or `bzzr1` without
-      //   `solc`, and two hashes; and out of solc's order (Opus R45-1): `solc` before `ipfs`, before
-      //   `bzzr1` or before `experimental`, and `experimental` before `bzzr0`;
-      // - a commit of 1 hex digit (solc writes 8) and a release version 204.122.0 (every release is
-      //   0.x) (Codex WH-AI R46 2);
-      // - a one-byte argument of exactly 23 (Opus R45-4: the boundary of the minimal-length rule);
-      // - a two-byte text length that is otherwise valid (Codex WH-AI R45 2);
-      // - cut-off heads (Codex WH-AI R44 4): a one-byte argument with no byte after it, for the map
-      //   and for a value; and a length of zero or past the start of the code.
-      for (const trailer of [
-        metadata('a0'),
-        metadata('b8' + REAL_METADATA.slice(2, -4)),
-        metadata('a1646162636443000812'),
-        metadata('a164736f6c6301'),
-        metadata('a164736f6c634300081200'),
-        metadata('a164736f6c634300'),
-        metadata('a164736f6c635c' + '00'.repeat(28)),
-        metadata('a164736f6c63590003000812'),
-        metadata('a164736f6c6379' + text('0.8.31-nightly.2025.1.1xy')),
-        metadata('a144736f6c6343000812'),
-        metadata('0164736f6c6343000812'),
-        metadata('a164736f6c63f4'),
-        metadata('a164736f6c634400081200'),
-        metadata('a164736f6c6363' + text('zzz')),
-        metadata('a164736f6c6367' + text(' 0.8.18')),
-        metadata('a26469706673582112200000' + '00'.repeat(29) + '64736f6c6343000812'),
-        metadata('a165627a7a7230581f' + '22'.repeat(31)),
-        metadata('a265627a7a7231581f' + '22'.repeat(31) + '64736f6c6343000812'),
-        metadata('a26c6578706572696d656e74616c647472756564736f6c6343000812'),
-        metadata('a164736f6c63f5'),
-        metadata('a26469706673f564736f6c6343000812'),
-        metadata('a2646970667358220000' + '00'.repeat(32) + '64736f6c6343000812'),
-        metadata('a26469706673782212' + '20'.repeat(33) + '64736f6c6343000812'),
-        metadata('a165627a7a72307820' + '22'.repeat(32)),
-        metadata('a265627a7a72317820' + '22'.repeat(32) + '64736f6c6343000812'),
-        metadata('a164736f6c636b' + text('0.0.0') + '5b63cc7a262e'),
-        metadata('b80164736f6c6343000812'),
-        metadata('a1780464736f6c6343000812'),
-        metadata('a164736f6c635803000812'),
-        metadata('a164736f6c637805' + text('0.8.1')),
-        metadata('a164736f6c637817' + text('0.8.31-nightly.2025.1.1')),
-        metadata('a164736f6c636f' + text('0.8.31+commit.a')),
-        metadata('a164736f6c6343cc7a00'),
-        metadata('a264736f6c63430008126469706673582212' + '20'.repeat(33)),
-        metadata('a26c6578706572696d656e74616cf565627a7a72305820' + '22'.repeat(32)),
-        metadata('a264736f6c634300081265627a7a72315820' + '11'.repeat(32)),
-        metadata('a264736f6c63430008126c6578706572696d656e74616cf5'),
-        metadata('a26c6578706572696d656e74616cf464736f6c6343000812'),
-        metadata('a164736f6c63790018' + text('0.8.31-nightly.2025.1.1x')),
-        metadata('a164736f6c6367' + text('0.8.18!')),
-        metadata('a164736f6c636a' + text('0.8.19oops')),
-        metadata('a164736f6c636d' + text('0.8.19+commit')),
-        metadata('a16c6578706572696d656e74616cf5'),
-        metadata('a1646970667358221220' + '11'.repeat(32)),
-        metadata('a165627a7a72315820' + '11'.repeat(32)),
-        metadata('a3646970667358221220' + '11'.repeat(32) + '65627a7a72305820' + '22'.repeat(32) + '64736f6c6343000812'),
-        metadata('a264736f6c634300081264736f6c6343000812'),
-        metadata('b8'),
-        metadata('a164736f6c6378'),
-        metadata('a164736f6c'),
-        '0000',
-        'ffff',
-      ]) {
-        const bytes = Buffer.from('63cc7a262e' + trailer, 'hex');
-        expect(pv.metadataStart(bytes), trailer).to.equal(bytes.length);
+        expect([...pv.pushedSelectors(code)], code).to.include(selector);
       }
     });
 

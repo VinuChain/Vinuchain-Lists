@@ -32,8 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workflows run both live checks with a 3000 ms retry backoff (`ONCHAIN_RPC_RETRY_BASE_MS`), and
   the package live check also with 3000 ms between requests (`PACKAGE_LIVE_PACE_MS`), because the
   public RPC answers HTTP 429 at the 250 ms defaults. The selector check is a linear scan: it
-  walks the code one instruction at a time (push data is never read as code), stops at the
-  Solidity metadata, and collects every PUSH0 to PUSH4 value as a 4-byte constant (shorter pushes
+  walks the whole code one instruction at a time (push data is never read as code) and collects
+  every PUSH0 to PUSH4 value as a 4-byte constant (shorter pushes
   left-padded, so selectors with leading zero bytes are found). Fewer than half of an ABI's
   selectors present is an error (wrong ABI or wrong address); any missing one is a warning. It
   finds a constant that appears in the code, not a function that is dispatched: a selector the
@@ -42,11 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wrong ABI that shares most of its constants with the code passes, with a warning or with none.
   The pinned `codeHash` ties a row's address to its exact bytecode but says nothing about the ABI
   attached to it, so a wrong ABI on a row whose address and code are right is caught only by
-  this check or by review. Metadata is stripped only when the trailer decodes exactly as solc's
-  CBOR map, each key once with the value solc writes for it (an IPFS sha2-256 multihash or a
-  Swarm hash of its size, a 3-byte 0.x release version or a version as text with an 8-digit commit, `experimental: true`,
-  lengths under 24 inline), with the keys solc writes in its order (`bzzr0` alone, or at most one hash, then `experimental`, then `solc`), so code that merely ends
-  in bytes like a length is scanned whole. A proxy is checked against its shell and EIP-1967
+  this check or by review. The Solidity metadata at the end of the code is scanned too, so a
+  constant in it can read as present; it cannot shift the instructions before it. A proxy is checked against its shell and EIP-1967
   implementation together, using the bytes whose code hashes were just checked, read once, so an
   upgrade between two reads cannot make the two checks cover different code.
 - `getTokenStatus` returns `'blacklisted'` before `'verified'`, so a token in both lists fails
