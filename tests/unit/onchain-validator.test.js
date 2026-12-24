@@ -700,6 +700,7 @@ describe('parseEip1967Slot', () => {
     ['a short value', '0x' + IMPL],
     ['33 bytes', '0x' + '00' + IMPL.padStart(64, '0')],
     ['no 0x prefix', IMPL.padStart(64, '0')],
+    ['characters before 0x', 'zz0x' + IMPL.padStart(64, '0')],
   ]) {
     it(`throws for ${kind}`, () => {
       expect(() => parseEip1967Slot(raw)).to.throw('malformed EIP-1967 implementation slot value');
