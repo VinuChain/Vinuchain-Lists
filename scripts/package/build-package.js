@@ -399,6 +399,33 @@ function bindingProblems(model) {
     const where = declared.get(chain.key) || [];
     if (where.length > 1) problems.push(`chain ${chain.id}: key "${chain.key}" collides with another export of the package root (${where.join(', ')})`);
   }
+  // Project slugs become `<slug>Contracts` in contracts.mts and `abis.<slug>` namespaces: a schema-valid slug
+  // that starts with a digit (`3d-nft`), or two slugs that give one name (`a-1`, `a1`), would not compile
+  // (Neon substitute R11 1). So would two ABI files of one project whose names give one `<name>Abi`.
+  const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+  const bySlugName = new Map();
+  for (const slug of new Set([...Object.keys(model.projects), ...Object.keys(model.abis)])) {
+    const name = slugIdent(slug);
+    if (!IDENTIFIER.test(name) || RESERVED.has(name)) {
+      problems.push(`project ${slug}: its export name "${name}" is not a valid identifier`);
+    }
+    bySlugName.set(name, [...(bySlugName.get(name) || []), slug]);
+  }
+  for (const [name, slugs] of bySlugName) {
+    if (slugs.length > 1) problems.push(`projects ${slugs.join(', ')}: all export as "${name}"`);
+  }
+  for (const [slug, abis] of Object.entries(model.abis)) {
+    const byAbi = new Map();
+    for (const artifact of Object.keys(abis)) byAbi.set(abiIdent(artifact), [...(byAbi.get(abiIdent(artifact)) || []), artifact]);
+    for (const [name, artifacts] of byAbi) {
+      if (artifacts.length > 1) problems.push(`project ${slug}: ABIs ${artifacts.join(', ')} all export as "${name}"`);
+    }
+  }
+  // Any other name declared by two root modules (a project's `<slug>Contracts` equal to `getContracts`, say).
+  const chainKeys = new Set(model.chains.map((chain) => chain.key));
+  for (const [name, where] of declared) {
+    if (where.length > 1 && !chainKeys.has(name)) problems.push(`export "${name}" is declared more than once in the package root (${where.join(', ')})`);
+  }
   return problems;
 }
 

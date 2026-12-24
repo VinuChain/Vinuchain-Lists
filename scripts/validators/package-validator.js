@@ -318,14 +318,25 @@ function checkVinuswap(model) {
  * 4, R38 3, 5, Opus R36-2; a range or length test, and the selector masked below four bytes,
  * have one too). A comparison result records whether it is true/false (EQ, ISZERO), the
  * difference sel - c (SUB, and ADD of any constant, the optimizer's form of SUB: Opus R36-2,
- * Codex WH-AI R38 2), the reversed difference c - sel (Codex WH-AI R38 1, Opus R37-1), or a
- * value non-zero exactly when equal or different (a true/false result less 1); a difference
- * equal to k is the selector equal to c + k (c - k when reversed), a difference plus or less a
- * constant is another one, and a true/false result compared with 0 or 1, less 0 or 1, taken
- * from 1, below 1 or above 0, or masked with an odd or even constant, is folded (Codex WH-AI
- * R37b 6, R38 3, 4, Opus R37-3). Arithmetic that leaves the selector as it is (`shr(0, sel)`,
- * `add(sel, 0)`, `mul(sel, 1)`) keeps it (Opus R36-2), and the word shifted by constants that
- * add up to 224 bits is the selector (Codex WH-AI R38 6). While such a
+ * Codex WH-AI R38 2), or the reversed difference c - sel (Codex WH-AI R38 1, Opus R37-1). A
+ * difference equal to k is the selector equal to c + k (c - k when reversed), modulo 2**256,
+ * and a difference plus or less a constant is another one. Any arithmetic of one true/false
+ * result (or of such a two-valued value) with constants only is evaluated for both of its
+ * values (`V:`), so a result compared, shifted, masked, added or subtracted is folded back
+ * to the comparison, its negation, or a constant (Codex WH-AI R37b 6, R38 3, 4, R40 1, Opus
+ * R37-3, R39-1). The selector masked below four bytes is a bound derived from it (`B:..:s`),
+ * and that bound plus or less a constant a range (`X:`), which is decided when it excludes
+ * or is only 0 (Codex WH-AI R39 3, R40 1). Any other arithmetic on the selector, or on a value
+ * derived from it, and constants only gives a value derived from it (`T`), and so do the
+ * optimizer's reads of its high bits from the word (`shr(240, calldataload(0))`, a division
+ * by 2**240, `byte(0, calldataload(0))`: Opus R39-2): a jump on one where the dispatcher's
+ * cases count, or a jump to one, makes the result `lost`, so the cases behind it read as
+ * incomplete, never as present or as silently missing (Codex WH-AI R39 3, 5, R40 3, 4, Opus
+ * R39-3). This is not precise for bit and byte tests: a hand-written dispatcher that tests
+ * a bit of the selector before its cases reads as incomplete (#126). Arithmetic that leaves
+ * the selector as it is (`shr(0, sel)`, `sar(0, sel)`, `add(sel, 0)`, `sub(sel, 0)`,
+ * `mul(sel, 1)`, `and(sel, not(0))`) keeps it (Opus R36-2, Codex WH-AI R40), and the word
+ * shifted by constants that add up to 224 bits is the selector (Codex WH-AI R38 6). While such a
  * value, or a selector already shifted from a word read at a lost offset (`S:w`, `S:x`), waits
  * for its comparison after the selector itself was consumed (a second extraction), the path
  * goes on, past the dispatcher's own cases: none counts from there (Codex WH-AI R35 1, Opus
@@ -378,7 +389,9 @@ function checkVinuswap(model) {
  * the optimizer off: the pop ends the dispatcher). So do a selector stored before the guard
  * (`sstore(0, sel)`: storing it ends the path), a case on the selector before the guard after a
  * `callvalue()` check and a loop (rejected for having no guard, and its no-match side ends with
- * the selector consumed) (Opus R36-2; #126), and arithmetic on a word read at a lost offset
+ * the selector consumed) (Opus R36-2; #126), a case on the selector with no guard at all after a
+ * `callvalue()` check, plain or derived (`mul(sel, 3) == c`), which has the shape of a fallback's
+ * own `msg.sig` test (Codex WH-AI R40 5; #126), and arithmetic on a word read at a lost offset
  * other than an identity or an ADD or SUB of a constant (`mul(shr(224, calldataload(i)), 2)`:
  * it stays a lost number, so a fallback's checked `q * i` is not made `lost`; #126). So does
  * a selector read at a lost offset
@@ -485,22 +498,44 @@ const WIDENED_MIXED = 'WM';
 // A lost number known to be non-zero: a four-byte field less a constant wider than four bytes
 // (Codex WH-AI R35 3). ISZERO of it is 0, and a jump on it is taken.
 const WIDENED_NONZERO = 'WN';
+// A lost number that may be the selector plus an amount the analysis lost: a difference of a value
+// that may be the selector, widened at a loop head (`v := add(v, 1)` a hundred times). Compared with
+// a constant where the dispatcher's cases count, it may be a case on any selector: `lost` (Codex
+// WH-AI R40 2). Arithmetic of it with constants keeps it.
+const WIDENED_SHIFTED = 'WQ';
 // `T`: a value computed only from the selector the dispatcher holds (or a comparison of it) and
 // constants, in a way the analysis does not model (`mul(sel, 3)`, `lt(add(sel, 1), 5)`). It is no
 // lost number: a jump on it is followed both ways, and either side may then hold any selector, so
 // the cases after it are hidden and never count (as in a possible body), and a function behind
 // it reads as incomplete, neither present nor missing (Codex WH-AI R39 1 to 5).
 const DERIVED = 'T';
-// `N:<t>`: 0 less a true/false value t, which is all ones when t is 1 and 0 when it is 0: what a
-// comparison less 1 gives (`sub(eq(sel, c), 1)` is `N:` of `sel != c`, Opus R37-3, Codex WH-AI R39
-// 5, 6). A jump on it is a jump on t.
-const unwrapNegative = (token) => (token.startsWith('N:') ? token.slice(2) : token);
-// A value derived from the held selector: the selector, a comparison or range test of it, `T`, or
-// a bound on one (`B:<hex>:s`), negated or not.
+// The selector's word read again while the selector is held (see the main loop).
+const REREAD_WORD = 'CD0:r';
+// Whether a value is 2**k for 224 < k < 256 (a division that keeps only the selector's high bits).
+const powerOfTwoAbove224 = (v) => v > 1n << 224n && v < 1n << 256n && (v & (v - 1n)) === 0n;
+// A true/false proposition: a comparison of the selector (`e`, `n`), held or maybe, the selector
+// compared with a lost number (`L:e`, `L:n`), or a range or length test. Its value is 1 or 0.
+const isProposition = (t) => /^Q:[0-9a-f]+:[en]:/.test(t) || /^L:[en](:m)?$/.test(t) || t.startsWith('R:') || t.startsWith('G:');
+// `V:<v1>:<v0>:<t>`: a value that is v1 when the proposition t holds and v0 when it does not, from
+// arithmetic of t and constants (`sub(eq(sel, c), 1)` is 0 or all ones, `sub(2, eq(sel, c))` 1 or
+// 2, `and(sub(lt(calldatasize(), 4), 1), 2)` 0 or 2). Arithmetic of one with constants is evaluated
+// on both values, and a jump on one is a jump on t, on its negation, or decided (Opus R37-3, R38-3,
+// Codex WH-AI R39 5, 6, R40 1, 3).
+const parseTwoValued = (token) => {
+  const i1 = token.indexOf(':', 2);
+  const i2 = token.indexOf(':', i1 + 1);
+  return [BigInt('0x' + token.slice(2, i1)), BigInt('0x' + token.slice(i1 + 1, i2)), token.slice(i2 + 1)];
+};
+const innerOf = (token) => (token.startsWith('V:') ? parseTwoValued(token)[2] : token);
+// `X:<lo>:<hi>`: a value derived from the held selector known only to lie in [lo, hi] (a bound on
+// one less or plus a constant, when that never wraps: Codex WH-AI R40 1).
+const parseRange = (token) => token.slice(2).split(':').map((h) => BigInt('0x' + h));
+// A value derived from the held selector: the selector, a comparison or range test of it, `T`, a
+// bound on one (`B:<hex>:s`, `X:`), or a two-valued value of a comparison or range test.
 const isHeldDerived = (token) => {
-  const t = unwrapNegative(token);
+  const t = innerOf(token);
   if (isMaybe(t)) return false;
-  return t === DERIVED || /^B:[0-9a-f]*:s$/.test(t) || t.startsWith('R:') || isSelector(t) || t.startsWith('Q:');
+  return t === DERIVED || /^B:[0-9a-f]*:s$/.test(t) || t.startsWith('X:') || t.startsWith('R:') || isSelector(t) || t.startsWith('Q:');
 };
 // `L:<polarity>`: the selector compared with a lost number (EQ: `e`, SUB: `n`). The result is
 // `lost` (see lostCompare), and the comparison may be a case on a lost constant: its matched side
@@ -516,7 +551,7 @@ const isHeldDerived = (token) => {
 // a value that may be the selector (not the selector itself) compared with a lost number: it is
 // waiting like the value it came from, and never dispatcher state (Codex WH-AI R36 2).
 const isMaybe = (token) => {
-  const t = token.startsWith('N:') ? token.slice(2) : token;
+  const t = innerOf(token);
   return /^[SQ]:.*[wxvy]$/.test(t) || /^L:[end]:m$/.test(t);
 };
 // Whether a maybe value's case is hidden wherever it is: shifted by a lost amount, masked or not.
@@ -556,6 +591,7 @@ const maxOf = (token) => {
 // as the selector runs over four bytes: sel - c for c = 0 or c above four bytes, c - sel for c of
 // at least 0xffffffff (Codex WH-AI R39 2: `lt(add(sel, 1), 1)` is never true). `S:v` may be wider.
 const boundsOf = (token) => {
+  if (token.startsWith('X:')) return parseRange(token);
   const max = maxOf(token);
   if (max !== null) return [0n, max];
   const m = /^Q:([0-9a-f]+):([dr]):(.)$/.exec(token);
@@ -568,8 +604,7 @@ const boundsOf = (token) => {
 };
 // Comparison polarities (see EQ, SUB): `e` 1 when equal, else 0; `n` 1 when different, else 0;
 // `d` the difference sel - c; `r` the reversed difference c - sel (Codex WH-AI R38 1, Opus R37-1:
-// `sub(c, sel)`). A polarity is non-zero when equal for `e`, and when different for the rest. A
-// true/false result less 1 is `N:` of its negation (see `N:`).
+// `sub(c, sel)`). A polarity is non-zero when equal for `e`, and when different for the rest.
 const nonZeroWhenEqual = (polarity) => polarity === 'e';
 // The ISZERO of a comparison: 1 when equal for the polarities non-zero when different, else 1 when different.
 const negatedPolarity = (polarity) => (nonZeroWhenEqual(polarity) ? 'n' : 'e');
@@ -585,19 +620,40 @@ const negatedTruth = (token) => {
 };
 const TWO_POW_256 = 1n << 256n;
 const hex8 = (v) => v.toString(16).padStart(8, '0');
+// A constant token for a value (hex with no leading zeros, empty for 0).
+const constToken = (v) => 'K:' + (v === 0n ? '' : v.toString(16));
+// The value v1 when the proposition t holds and v0 when it does not: a constant when both agree, t
+// or its negation when they are 1 and 0, otherwise `V:`.
+const twoValued = (v1, v0, t) => {
+  if (v1 === v0) return constToken(v1);
+  if (v1 === 1n && v0 === 0n) return t;
+  if (v1 === 0n && v0 === 1n) return negatedTruth(t);
+  return `V:${v1.toString(16)}:${v0.toString(16)}:${t}`;
+};
+// A bound on a value derived from the selector (`B:<hex>:s`, `X:`), and the interval [lo, hi] taken
+// modulo 2^256 as `X:` when it does not wrap, otherwise `T`.
+const isRanged = (token) => /^B:[0-9a-f]*:s$/.test(token) || token.startsWith('X:');
+const rangeToken = (lo, hi) => {
+  const wrap = (v) => ((v % TWO_POW_256) + TWO_POW_256) % TWO_POW_256;
+  const [l, h] = [wrap(lo), wrap(hi)];
+  return h - l === hi - lo ? `X:${l.toString(16)}:${h.toString(16)}` : DERIVED;
+};
+// The two values and the proposition of a two-valued token or a proposition (1 and 0), else null.
+const valuesOf = (token) => (token.startsWith('V:') ? parseTwoValued(token) : isProposition(token) ? [1n, 0n, token] : null);
 const bigOf = (token) => BigInt('0x' + (constValue(token) || '0'));
 const isZeroConst = (token) => isConst(token) && constValue(token) === '';
 // A lost number: not calldata (a word read at a lost offset, raw or shifted, or the widened
 // `calldataload(0)` word), which is never a compared constant (Opus R33-2, Codex WH-AI R35 6).
 // `WM`, which may be the word or a number, is one (Codex WH-AI R36 3).
 const isLostNumber = (token) => isWidened(token) && !isMaybe(token) && token !== WIDENED_OFFSET && token !== WIDENED_WORD;
-const isWidened = (token) => token === WIDENED || token === WIDENED_NONZERO || token === WIDENED_WORD || token === WIDENED_OFFSET || token === WIDENED_MIXED || isMaybe(token);
+const isWidened = (token) => token === WIDENED || token === WIDENED_NONZERO || token === WIDENED_SHIFTED || token === WIDENED_WORD || token === WIDENED_OFFSET || token === WIDENED_MIXED || isMaybe(token);
 // A calldata word at an offset the analysis lost may be the selector's word.
 const unknownFrom = (...inputs) => (inputs.some(isWidened) ? WIDENED_OFFSET : '?');
 // Pure arithmetic and comparison (0x01 to 0x1d) on a value that is not a constant: lost when an
 // input was lost, otherwise unknown.
 // Computed only from the held selector (or values derived from it) and constants: `T`.
 const computedFrom = (...inputs) => {
+  if (inputs.includes(WIDENED_SHIFTED) && inputs.every((t) => t === WIDENED_SHIFTED || isConst(t))) return WIDENED_SHIFTED;
   if (inputs.some(isWidened)) return WIDENED;
   return inputs.some(isHeldDerived) && inputs.every((t) => isHeldDerived(t) || isConst(t)) ? DERIVED : '?';
 };
@@ -863,6 +919,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
   // the selector itself, 'maybe' for a value that may be it, or false.
   let unguardedLost = false;
   let preBodyLost = false;
+  // A jump on a value derived from the selector with no guard yet, past the entry (see JUMPI).
+  let derivedUnguarded = false;
   const lostCompare = (guard, a, b) => {
     let lostCase = false;
     for (const [s, o] of [[a, b], [b, a]]) {
@@ -949,8 +1007,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
   // A difference of the selector (or a value that may be it) and a constant changes like a
   // constant: a loop that adds to one (`p := add(p, 32)` from a field) widens it at its head, so
   // the loop converges (Opus R38-2). Its context keeps only its direction and mark.
-  const isDifference = (t) => /^Q:[0-9a-f]+:[dr]:/.test(t);
-  const differenceShape = (t) => 'Q#' + t.slice(t.indexOf(':', 2));
+  // A two-valued value (`V:`) changes the same way (`v := add(v, 1)` from a comparison).
+  const isDifference = (t) => /^Q:[0-9a-f]+:[dr]:/.test(t) || t.startsWith('V:');
+  const differenceShape = (t) => (t.startsWith('V:') ? 'V#' + innerOf(t) : 'Q#' + t.slice(t.indexOf(':', 2)));
   const contextOf = (k, stack, crowded) => (crowded
     ? k + '|*|' + stack.map((t) => (blankable(t) ? '#' : isDifference(t) ? differenceShape(t) : t)).join(',')
     : k + '|' + stack.map((t) => (isConst(t) && !(isPushed(t) && jumpTarget(t) !== null) ? '#' : isDifference(t) ? differenceShape(t) : t)).join(','));
@@ -1064,9 +1123,17 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
     const kept = keepIn(context, stack, crowded);
     return stack.map((t, i) => {
       if (kept[i]) return t;
-      // A widened difference: of a value that may be the selector, a lost number, as any arithmetic
-      // on one; of the selector itself, a value derived from it (`T`).
-      if (isDifference(t)) return isMaybe(t) ? WIDENED : DERIVED;
+      // A widened difference: of a value that may be the selector, a lost number that may be it plus
+      // a lost amount (Codex WH-AI R40 2); of the selector itself, a value derived from it (`T`). A
+      // widened two-valued value of a length test loses a length.
+      if (isDifference(t)) {
+        if (t.startsWith('V:') && !isMaybe(t) && !isHeldDerived(t)) {
+          lengthLost = true;
+          return WIDENED;
+        }
+        if (t.startsWith('V:')) return isMaybe(t) ? WIDENED : DERIVED;
+        return isMaybe(t) ? WIDENED_SHIFTED : DERIVED;
+      }
       if (t === 'CDS' || t.startsWith('G:')) lengthLost = true;
       if (!(kept.word && kept.word[i])) return WIDENED;
       return kept.num && kept.num[i] ? WIDENED_MIXED : WIDENED_WORD;
@@ -1154,14 +1221,57 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
       // Arithmetic that leaves the selector (or a value that may be it) as it is: `shr(0, sel)`,
       // `add(sel, 0)`, `or`, `xor` with 0, `mul` by 1, `div` by 1 (Opus R36-2, `shr(i, sel)` after
       // a loop counted down to 0). SUB by 0 is the comparison rule's (a difference with 0).
-      if (stack.length >= 2 && [0x01, 0x02, 0x04, 0x17, 0x18, 0x1b, 0x1c].includes(op)) {
+      // Arithmetic or a comparison of one proposition or two-valued value with constants only: each
+      // of its two values is evaluated (see `V:`).
+      // The selector's word read again while the selector is held (`CD0:r`, Opus R39-2) goes on only
+      // into its high bits: a shift right by more than 224 bits, a division by a larger power of two,
+      // or a byte. Anything else ends the path, as any code past the dispatcher does: a fallback that
+      // extracts `msg.sig` again is no second dispatcher.
+      if (stack.includes(REREAD_WORD) && !(op >= 0x80 && op <= 0x9f) && op !== 0x50 && op !== 0x5b && op !== 0x5f && !(op >= 0x60 && op <= 0x7f)) {
+        const arity = op === 0x15 || op === 0x19 || op === 0x56 ? 1 : STACK_EFFECT[op] ? STACK_EFFECT[op][0] : 2;
+        const used = stack.slice(-arity);
+        if (used.includes(REREAD_WORD)) {
+          const [x, y] = used; // y is the top of the stack
+          const high = (op === 0x1c && x === REREAD_WORD && isConst(y) && bigOf(y) > 224n && bigOf(y) < 256n)
+            || (op === 0x04 && y === REREAD_WORD && isConst(x) && powerOfTwoAbove224(bigOf(x)))
+            || (op === 0x1a && x === REREAD_WORD && isConst(y));
+          if (!high) break;
+        }
+      }
+      if (isArithmetic(op) && !(op > 0x0b && op < 0x10) && stack.length >= foldArity(op)) {
+        const inputs = stack.slice(-foldArity(op));
+        const values = inputs.map(valuesOf);
+        const at = values.findIndex((v) => v !== null);
+        if (at >= 0 && inputs.every((t, i) => i === at || isConst(t))) {
+          const [v1, v0, t] = values[at];
+          const evaluate = (v) => {
+            const with1 = [...inputs];
+            with1[at] = constToken(v);
+            return foldConstants(op, with1);
+          };
+          const r1 = evaluate(v1);
+          const r0 = evaluate(v0);
+          if (r1 !== null && r0 !== null) {
+            stack = [...stack.slice(0, -inputs.length), twoValued(bigOf(r1), bigOf(r0), t)];
+            k += 1;
+            continue;
+          }
+        }
+      }
+      if (stack.length >= 2 && [0x01, 0x02, 0x03, 0x04, 0x16, 0x17, 0x18, 0x1b, 0x1c, 0x1d].includes(op)) {
         const [b2, a2] = stack.slice(-2); // a2 is the top of the stack
         const zero = (t) => isConst(t) && constValue(t) === '';
         const one = (t) => hasValue(t, '1');
+        const allOnes = (t) => hasValue(t, 'f'.repeat(64));
         // The calldata word, whole or partly shifted, too (Codex WH-AI R39 7: `shr(0, calldataload(0))`).
         const same = (t) => isSelector(t) || t.startsWith('CD0:') || t.startsWith('CS:');
+        const word = (t) => t.startsWith('CD0:') || t.startsWith('CS:');
         let kept = null;
-        if (op === 0x1b || op === 0x1c) kept = zero(a2) && same(b2) ? b2 : null;
+        // SAR by 0, SUB of 0 and AND with all ones keep the word too (Codex WH-AI R40 4); the selector's
+        // own SUB and AND have their rules.
+        if (op === 0x1b || op === 0x1c || op === 0x1d) kept = zero(a2) && same(b2) ? b2 : null;
+        else if (op === 0x03) kept = zero(b2) && word(a2) ? a2 : null;
+        else if (op === 0x16) kept = allOnes(a2) && word(b2) ? b2 : allOnes(b2) && word(a2) ? a2 : null;
         else if (op === 0x04) kept = one(b2) && same(a2) ? a2 : null;
         else {
           const unit = op === 0x02 ? one : zero;
@@ -1187,20 +1297,12 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           k += 1;
           continue;
         }
-        // A true/false comparison, range or length test plus all ones is it less 1 (the optimizer's
-        // `add(eq(sel, c), not(0))` for `sub(eq(sel, c), 1)`): 0 less its negation (Opus R38-3). And
-        // 0 less a true/false value, plus 1, is that value's negation.
-        const ALL_ONES_HEX = 'f'.repeat(64);
-        const truthTest = (t) => /^Q:[0-9a-f]+:[en]:/.test(t) || /^L:[en](:m)?$/.test(t) || t.startsWith('R:') || t.startsWith('G:');
-        const lessOne = (t, kk) => truthTest(t) && hasValue(kk, ALL_ONES_HEX);
-        const plusOne = (t, kk) => t.startsWith('N:') && hasValue(kk, '1');
-        if (lessOne(x, y) || lessOne(y, x)) {
-          stack = [...stack.slice(0, -2), `N:${negatedTruth(lessOne(x, y) ? x : y)}`];
-          k += 1;
-          continue;
-        }
-        if (plusOne(x, y) || plusOne(y, x)) {
-          stack = [...stack.slice(0, -2), negatedTruth((plusOne(x, y) ? x : y).slice(2))];
+        // A bounded value derived from the selector plus a constant: bounded too, if it never wraps.
+        const bump = (t, kk) => isRanged(t) && isConst(kk);
+        if (bump(x, y) || bump(y, x)) {
+          const [t, kk] = bump(x, y) ? [x, y] : [y, x];
+          const [lo, hi] = boundsOf(t);
+          stack = [...stack.slice(0, -2), rangeToken(lo + bigOf(kk), hi + bigOf(kk))];
           k += 1;
           continue;
         }
@@ -1220,7 +1322,12 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         // Arithmetic on the held selector (or values derived from it) and constants only goes on
         // as `T` (Codex WH-AI R39 3, 5).
         const derived = isArithmetic(op) && inputs.some(isHeldDerived) && inputs.every((t) => isHeldDerived(t) || isConst(t));
-        if (!derived) {
+        // The selector's word read again, and a byte of it taken, go on: the optimizer rewrites
+        // `shr(16, sel)` as `shr(240, calldataload(0))` and `byte(28, sel)` as
+        // `byte(0, calldataload(0))` (Opus R39-2; see SHR, DIV and BYTE).
+        const top = stack[stack.length - 1];
+        const reread = (op === 0x35 && top !== undefined && hasValue(top, '')) || (op === 0x1a && inputs.length === 2 && isConst(inputs[1]) && inputs[0].startsWith('CD0:'));
+        if (!derived && !reread) {
           if (!isArithmetic(op) || !inputs.some(isWidened)) break;
           if (inputs.some((t) => !isMaybe(t) && (t.startsWith('L:') || isHeldDerived(t)))) {
             lost = true;
@@ -1269,6 +1376,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         if (b === undefined) break;
         // The dispatcher guard's comparisons of calldatasize with 4 (or 3).
         const lt = op === 0x10;
+        // A range test of a value that may be the selector plus a lost amount (see WIDENED_SHIFTED).
+        if (guard === LONG && [a, b].includes(WIDENED_SHIFTED) && [a, b].some(isConst)) lost = true;
         // A true/false result above 0 (`gt(eq(sel, c), 0)`, `lt(0, eq(sel, c))`) is itself, and one
         // below 1 (`lt(eq(sel, c), 1)`, `gt(1, eq(sel, c))`) its negation (Codex WH-AI R38 4).
         const truth = (x, y) => maxOf(x) === 1n && isZeroConst(y);
@@ -1298,22 +1407,12 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           }
           return null;
         };
-        // 0 less a true/false value t (`N:t`) is all ones or 0: below a non-zero constant exactly
-        // when t is 0, above a constant short of all ones exactly when t is 1 (Codex WH-AI R39 6).
-        const ALL_ONES = TWO_POW_256 - 1n;
-        const negative = (x, y) => x.startsWith('N:') && isConst(y);
+
         if ((lt && a === 'CDS' && hasValue(b, '4')) || (!lt && hasValue(a, '4') && b === 'CDS')) stack.push(lengthTest(0, 3));
         else if ((lt && hasValue(a, '3') && b === 'CDS') || (!lt && a === 'CDS' && hasValue(b, '3'))) stack.push(lengthTest(4, NO_BOUND));
         // A value with a known largest value (four bytes, or a true/false result) compared with a
         // constant at or above it is decided (Codex WH-AI R37b 3).
         else if (belowZero) stack.push('K:');
-        else if (negative(a, b) || negative(b, a)) {
-          const [x, c] = negative(a, b) ? [a, b] : [b, a];
-          const t = x.slice(2);
-          const below = (x === a) === lt; // whether the test is N:t < c
-          if (below) stack.push(bigOf(c) === 0n ? 'K:' : negatedTruth(t));
-          else stack.push(bigOf(c) === ALL_ONES ? 'K:' : t);
-        }
         else if (lt ? truth(b, a) : truth(a, b)) stack.push(lt ? b : a);
         else if (lt ? falsity(a, b) : falsity(b, a)) stack.push(negatedTruth(lt ? a : b));
         else if (decided(a, b) !== null) stack.push(decided(a, b));
@@ -1337,7 +1436,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
       } else if (op === 0x35) { // CALLDATALOAD
         const offset = pop();
         if (offset === undefined) break;
-        stack.push(hasValue(offset, '') ? `CD0:${guard === NO_GUARD && entry ? (entry === 'l' ? 'l' : 'u') : '-'}` : unknownFrom(offset));
+        if (hasValue(offset, '') && hasSelector) stack.push(REREAD_WORD);
+        else stack.push(hasValue(offset, '') ? `CD0:${guard === NO_GUARD && entry ? (entry === 'l' ? 'l' : 'u') : '-'}` : unknownFrom(offset));
       } else if (op === 0x1c) { // SHR(shift, value)
         const shift = pop();
         const value = pop();
@@ -1361,6 +1461,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           const bits = BigInt('0x' + before) + bigOf(shift);
           if (bits === 224n) stack.push(extracted(`CD0:${mark}`, guard === NO_GUARD && entry));
           else if (bits > 0n && bits < 224n) stack.push(`CS:${bits.toString(16)}:${mark}`);
+          // Shifted further, it keeps only the selector's high bits: derived from it (Opus R39-2).
+          else if (bits > 224n && bits < 256n) stack.push(DERIVED);
           else stack.push(arithmeticFrom(guard, [shift, value]));
         }
         // The selector (or a value that may be it) shifted right by a lost amount is still the
@@ -1379,7 +1481,15 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         } else if (a === WIDENED_OFFSET && hasValue(b, TWO_POW_224.slice(2))) stack.push(guard === NO_GUARD && entry ? 'S:x' : 'S:w');
         else if ((a.startsWith('CD0:') || a === WIDENED_OFFSET) && isWidened(b)) stack.push('S:v');
         else if (isSelector(a) && isWidened(b)) stack.push(a === 'S:v' ? 'S:v' : 'S:y');
+        // The word divided by a larger power of two keeps only the selector's high bits (Opus R39-2).
+        else if (a.startsWith('CD0:') && isConst(b) && powerOfTwoAbove224(bigOf(b))) stack.push(DERIVED);
         else stack.push(a.startsWith('CD0:') && hasValue(b, TWO_POW_224.slice(2)) ? extracted(a, guard === NO_GUARD && entry) : arithmeticFrom(guard, [a, b]));
+      } else if (op === 0x1a && stack.length >= 2 && isConst(stack[stack.length - 1]) && stack[stack.length - 2].startsWith('CD0:')) { // BYTE(i, word)
+        // One of the word's first four bytes is a byte of the selector (Opus R39-2); a later one is
+        // calldata past it.
+        const index = pop();
+        pop();
+        stack.push(bigOf(index) < 4n ? DERIVED : '?');
       } else if (op === 0x16) { // AND
         const a = pop();
         const b = pop();
@@ -1398,11 +1508,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         // `and(eq(sel, c), 1)`).
         // With an even one, it is 0 (Codex WH-AI R38 3: `and(eq(sel, 1), 2)`).
         const truth = (x, y) => maxOf(x) === 1n && isConst(y);
-        // 0 less a true/false value, masked with 1, is that value.
-        const negativeOne = (x, y) => x.startsWith('N:') && hasValue(y, '1');
         // Anything masked with 0 is 0 (Codex WH-AI R39 3: `and(sel, 0)` as a jump condition).
         if (isZeroConst(a) || isZeroConst(b)) stack.push('K:');
-        else if (negativeOne(a, b) || negativeOne(b, a)) stack.push((negativeOne(a, b) ? a : b).slice(2));
         else if (truth(a, b) || truth(b, a)) {
           const [x, c] = truth(a, b) ? [a, b] : [b, a];
           stack.push((bigOf(c) & 1n) === 1n ? x : 'K:');
@@ -1445,25 +1552,19 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         // is non-zero exactly when it is 0 (Opus R37-3, Codex WH-AI R38 4).
         const isTrue = (x, y) => isTruth(x) && ((op === 0x14 && hasValue(y, '1')) || (op === 0x03 && x === a && isZeroConst(y)));
         const oneLess = op === 0x03 && isTruth(b) && hasValue(a, '1');
-        // A true/false comparison, range or length test less 1 is 0 less its negation (`N:`, Codex
-        // WH-AI R39 5, 6: `sub(lt(calldatasize(), 4), 1)`, `sub(gt(sel, 123), 1)`).
-        const truthTest = (t) => /^Q:[0-9a-f]+:[en]:/.test(t) || /^L:[en](:m)?$/.test(t) || t.startsWith('R:') || t.startsWith('G:');
-        const lessOne = op === 0x03 && truthTest(a) && hasValue(b, '1');
-        // 0 less a true/false value t (`N:t`) is all ones or 0: equal to 0 when t is 0, to all ones
-        // when t is 1, and to nothing else; less 0 it is itself, less all ones it is t's negation,
-        // and 0 less it is t (Codex WH-AI R39 6).
-        const ALL_ONES = TWO_POW_256 - 1n;
-        const negative = (x, y) => x.startsWith('N:') && isConst(y);
-        const negativeResult = () => {
-          const [x, c] = negative(a, b) ? [a, b] : [b, a];
-          const t = x.slice(2);
+        // A bound on a value derived from the selector against a constant (Codex WH-AI R40 1): equal
+        // to one outside its bounds never, and less or from a constant, bounded again (or `T`).
+        const ranged = (x, y) => isRanged(x) && isConst(y);
+        const rangedResult = () => {
+          const [x, c] = ranged(a, b) ? [a, b] : [b, a];
+          const [lo, hi] = boundsOf(x);
           const v = bigOf(c);
-          if (op === 0x14) return v === 0n ? negatedTruth(t) : v === ALL_ONES ? t : 'K:';
-          if (x === a && v === 0n) return x;
-          if (x === a && v === ALL_ONES) return negatedTruth(t);
-          if (x === b && v === 0n) return t;
-          return null;
+          if (op === 0x14) return v < lo || v > hi ? 'K:' : DERIVED;
+          return x === a ? rangeToken(lo - v, hi - v) : rangeToken(v - hi, v - lo);
         };
+        // A lost number that may be the selector plus a lost amount, compared with a constant where
+        // the dispatcher's cases count, may be a case on any selector (Codex WH-AI R40 2).
+        if (guard === LONG && [a, b].includes(WIDENED_SHIFTED) && [a, b].some(isConst)) lost = true;
         // SUB of the selector and any constant, four bytes or wider, is the exact difference (Codex
         // WH-AI R39 4: `sub(0x100000000, sel) == 0xd9ede010` is f()).
         const subtracted = op === 0x03 && ((isSelector(a) && isConst(b)) || (isSelector(b) && isConst(a)));
@@ -1472,12 +1573,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const diff = (x) => /^Q:[0-9a-f]+:[dr]:/.test(x);
         const shifted = (x, y) => op === 0x14 && diff(x) && isConst(y);
         const less = op === 0x03 && ((diff(a) && isConst(b)) || (diff(b) && isConst(a)));
-        const negated = negative(a, b) || negative(b, a) ? negativeResult() : null;
-        if (negated !== null) stack.push(negated);
+        if (ranged(a, b) || ranged(b, a)) stack.push(rangedResult());
         else if (zeroTest(a, b) || zeroTest(b, a)) stack.push(negatedTruth(zeroTest(a, b) ? a : b));
         else if (isTrue(a, b) || (op === 0x14 && isTrue(b, a))) stack.push(isTrue(a, b) ? a : b);
         else if (oneLess) stack.push(negatedTruth(b));
-        else if (lessOne) stack.push(`N:${negatedTruth(a)}`);
         else if (subtracted) stack.push(isSelector(a) ? q(a, b) : q(b, a));
         else if (beyond(a, b) || beyond(b, a)) stack.push(op === 0x14 ? 'K:' : WIDENED_NONZERO);
         else if (shifted(a, b) || shifted(b, a)) {
@@ -1522,7 +1621,12 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         else if (a === 'CDS') stack.push(lengthTest(0, 0)); // pre-0.4.18's guard: no calldata at all
         else if (isSelector(a)) stack.push(`Q:00000000:e:${a.slice(2)}`); // the optimizer's test for 0x00000000
         else if (a.startsWith('Q:')) stack.push(negatedTruth(a));
-        else if (a.startsWith('N:')) stack.push(negatedTruth(a.slice(2)));
+        else if (a.startsWith('X:')) stack.push(parseRange(a)[0] > 0n ? 'K:' : DERIVED);
+        // A test for zero of a value that may be the selector plus a lost amount (see WIDENED_SHIFTED).
+        else if (a === WIDENED_SHIFTED) {
+          if (guard === LONG) lost = true;
+          stack.push(WIDENED);
+        }
         // A bound is 0 or not: an unknown 0 or 1, derived from the selector if the bound was.
         else if (a.startsWith('B:')) stack.push(maxOf(a) === 0n ? 'K:1' : a.endsWith(':s') ? 'B:1:s' : 'B:1');
         else if (a.startsWith('L:')) stack.push(a.replace(/^L:[end]/, a[2] === 'e' ? 'L:n' : 'L:e'));
@@ -1532,7 +1636,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const dest = pop() || '';
         const target = jumpTarget(dest);
         // A widened destination ends a path the code may take: cases behind it may be missed.
-        if (isWidened(dest)) lost = true;
+        // So does one computed from the selector (Opus R39-3: `jump(add(base, mul(8, eq(sel, c))))`).
+        if (isWidened(dest) || isHeldDerived(dest)) lost = true;
         if (target === null) break;
         stack = tagReturns(k, stack);
         k = target;
@@ -1541,10 +1646,18 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const dest = pop();
         let cond = pop();
         if (cond === undefined) break;
-        // 0 less a true/false value is non-zero exactly when the value is (see `N:`).
-        cond = unwrapNegative(cond);
-        // A bound of 0 is 0.
+        // A two-valued value is non-zero for none, both, or one of its proposition's two outcomes.
+        if (cond.startsWith('V:')) {
+          const [v1, v0, t] = parseTwoValued(cond);
+          cond = v1 !== 0n && v0 !== 0n ? 'K:1' : v1 === 0n && v0 === 0n ? 'K:' : v1 !== 0n ? t : negatedTruth(t);
+        }
+        // A bound of 0 is 0, and a range above 0 is non-zero.
         if (cond.startsWith('B:') && maxOf(cond) === 0n) cond = 'K:';
+        if (cond.startsWith('X:')) {
+          const [lo, hi] = parseRange(cond);
+          if (lo > 0n) cond = 'K:1';
+          else if (hi === 0n) cond = 'K:';
+        }
         // A four-byte value (anything but `S:v`) compared with a constant wider than four bytes is
         // never equal: an EQ is 0, a difference non-zero (Codex WH-AI R35 3 with the exact SUB of
         // Codex WH-AI R39 4).
@@ -1555,7 +1668,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         // A widened destination of a jump that may be taken: cases the code reaches may not
         // count (a constant-false condition never takes it: Codex WH-AI R31a 1). A widened
         // condition before any guard may be the guard's (see lostJump).
-        if (isWidened(dest) && !(isConst(cond) && constValue(cond) === '')) lost = true;
+        if ((isWidened(dest) || isHeldDerived(dest)) && !(isConst(cond) && constValue(cond) === '')) lost = true;
         if (cond === WIDENED_NONZERO) cond = 'K:1'; // a jump on a non-zero value is taken
         if ((isWidened(cond) || cond.startsWith('L:')) && guard === NO_GUARD) lostJump = true;
         if (isConst(cond)) {
@@ -1613,12 +1726,19 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           k += 1;
           continue;
         }
-        if (cond === DERIVED || /^B:[0-9a-f]*:s$/.test(cond)) {
+        if (cond === DERIVED || /^B:[0-9a-f]*:s$/.test(cond) || cond.startsWith('X:')) {
           // A condition computed from the selector in a way the analysis does not model: either side
           // may hold any selector, so both go on as possible bodies, where cases are hidden and
           // never count (Codex WH-AI R39 1 to 5). The jump itself may be a case on any selector
-          // (`mul(sel, 3) == 3f`), so the result is `lost`: incomplete, never missing.
-          lost = true;
+          // (`mul(sel, 3) == 3f`), so the result is `lost`, incomplete and never missing, where a case
+          // would count: behind the guard, or at the unguarded entry. With no guard otherwise, only if
+          // the guard may have been lost, as for a rejected case: a fallback's own `msg.sig % 3` test
+          // is no dispatcher (Codex WH-AI R40 5). It may have been when the path already jumped on a
+          // lost value with no guard (a loop's counter: the guard may test it, and with the selector
+          // held the path ends before it), or when one is found later (see the end).
+          if (guard === LONG || (guard === NO_GUARD && entry)) lost = true;
+          else if ((guard === NO_GUARD || guard === BODY_PRE) && lostJump) lost = true;
+          else if (guard === NO_GUARD || guard === BODY_PRE) derivedUnguarded = true;
           const bodyGuard = guard === NO_GUARD || guard === BODY_PRE ? BODY_PRE : BODY;
           if (target !== null) enqueue([target, stack, had, bodyGuard, false, lo, hi, slo, shi, excl]);
           guard = bodyGuard;
@@ -1744,6 +1864,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
     for (const sel of unguarded) hidden.add(sel);
     if (unguardedLost) lost = true;
     if (preBodyLost) lost = true;
+    if (derivedUnguarded) lost = true;
   }
   selectors.lost = lost;
   selectors.hidden = hidden;

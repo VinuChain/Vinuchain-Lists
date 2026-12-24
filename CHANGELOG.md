@@ -129,19 +129,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   result or a range or length test, or a mask's value for a masked unknown or a selector masked
   below four bytes, compared with a larger constant is decided, so a branch no input takes is
   not followed; a SUB or ADD of the selector and any constant, four bytes or wider, is the
-  exact difference, in its direction (`sub(sel, c)` or `sub(c, sel)`), so one equal to k is the
-  selector equal to c + k (or c - k), one plus or less a constant is another difference, one
+  exact difference, in its direction, so `sub(sel, c) == k` is `sel == c + k`, `sub(c, sel) == k`
+  is `sel == c - k` and `add(sel, c) == k` is `sel == k - c`, all modulo 2^256; one plus or less
+  a constant is another difference, one
   compared with a constant outside the values it can take is decided, and one changed on every
   pass of a loop widens at the loop's head like a constant; for a true/false result t (an EQ or
   ISZERO of the selector, or a range or length test), `eq(t, 0)` and `sub(1, t)` and `lt(t, 1)`
   are its negation, `eq(t, 1)`, `sub(t, 0)`, `gt(t, 0)` and `and(t, 1)` are t, `and(t, 2)` is 0,
   and `sub(t, 1)` (the optimizer's `add(t, not(0))`) is 0 or all ones, non-zero exactly when t
-  is 0; `lt(x, 0)` is false and `and(x, 0)` is 0; the word shifted by constants that add up to
-  224 bits, a zero shift included, is the selector; arithmetic that leaves the selector as it
-  is, such as `shr(0, sel)`, keeps it; and a value computed only from the held selector and
-  constants in a way the check does not model (`mul(sel, 3)`, a bit test such as
-  `eq(and(sel, 1), 0)`) makes a jump on it lost, so the cases behind it are hidden and the result
-  incomplete, never present or missing); or arithmetic, other than the dispatcher's
+  is 0, and in general any arithmetic of t with constants is evaluated for t true and t false
+  (`eq(sub(2, t), 1)` is t, `and(sub(lt(calldatasize(), 4), 1), 2)` is the guard's long side);
+  `lt(x, 0)` is false and `and(x, 0)` is 0; a masked value derived from the selector, less or plus
+  a constant, keeps its bounds when it cannot wrap, so a comparison outside them is decided; the
+  word shifted by constants that add up to 224 bits, a zero shift included, is the selector;
+  arithmetic that leaves the selector or the word as it is, such as `shr(0, sel)`,
+  `sar(0, calldataload(0))` or `sub(calldataload(0), 0)`, keeps it; a value computed only from
+  the held selector and constants in a way the check does not model (`mul(sel, 3)`, a bit test
+  such as `eq(and(sel, 1), 0)`) makes a jump on it lost where a case would count (behind the
+  guard or at the unguarded entry; elsewhere with no guard only if the guard may have been lost,
+  so a fallback's own `msg.sig % 3` test is not), the cases behind it hidden and the result
+  incomplete, never present or missing; so do the optimizer's reads of the selector's high bits
+  from the word (`shr(240, calldataload(0))`, a division by 2^240, `byte(0, calldataload(0))`),
+  and a jump to a destination computed from the selector; and a word read at a lost offset, changed by a constant on
+  every pass of a loop, widens to a number that may be the selector plus a lost amount, which,
+  compared with a constant behind the guard, makes the result lost); or arithmetic, other than the dispatcher's
   own operations, on a lost value that reaches the selector, a case or a range, while
   arithmetic that does not continues (of the dispatcher's operations, `EQ`, `SUB` and `AND`
   of the selector and a lost number are lost, `DIV` and `SHR` only on the selector's word,

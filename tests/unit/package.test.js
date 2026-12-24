@@ -1568,7 +1568,101 @@ describe('@vinu/registry package', function () {
       }
     });
 
-    it('keeps a difference\'s direction, decides true/false results through SUB, LT and masks, and joins constant shifts (Codex WH-AI R38 1 to 6, R39 1 to 7, Opus R37-1 to R37-3, R38-1 to R38-3)', () => {
+    it('kills the round 40 mutants: ranges, the widened field-plus-amount, identities and derived jumps with no guard (Codex WH-AI R40, Opus R39)', () => {
+      const read = (code) => {
+        const r = pv.dispatchedSelectors(code);
+        return { found: [...r].sort(), lost: r.lost };
+      };
+      // Bounds after ADD, a range decided at a jump or ISZERO (Hardhat: `eq(add(and(sel, 0xff), 1), 0x200)` and
+      // `gt(add(and(sel, 0xff), 0x10), 0x10f)` gate f's case, which no call reaches, while g() returns 43; `if add(and(sel,
+      // 0xff), 1)` always jumps, so f() returns 42 and g()'s case is unreachable; `iszero(add(and(sel, 0xff), 1))` is never
+      // true, so f() and g() return 42 and 43).
+      for (const [code, want] of [
+        ['0x600436106045575f3560e01c610200600160ff83160114602f5763e2179b8e146026575f80fd5b602b5f5260205ff35b6326121ff014603c575f80fd5b602a5f5260205ff35b5f80fd', { found: ['e2179b8e'], lost: false }],
+        ['0x600436106045575f3560e01c610200600160ff83160114602f5763e2179b8e146026575f80fd5b602b5f5260205ff35b6326121ff014603c575f80fd5b602a5f5260205ff35b5f80fd', { found: ['e2179b8e'], lost: false }],
+        ['0x600436106041575f3560e01c600160ff821601602b5763e2179b8e146022575f80fd5b602b5f5260205ff35b6326121ff0146038575f80fd5b602a5f5260205ff35b5f80fd', { found: ['26121ff0'], lost: false }],
+        ['0x600436106043575f3560e01c600160ff82160115603f576326121ff0811460365763e2179b8e14602d575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd5b5f80fd', { found: ['26121ff0',  'e2179b8e'], lost: false }],
+        ['0x60043610603f575f3560e01c600160ff82160115603f576326121ff0811460365763e2179b8e14602d575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', { found: ['26121ff0',  'e2179b8e'], lost: false }],
+      ]) {
+        expect(read(code)).to.deep.equal(want);
+      }
+      // `and(calldataload(0), not(0))` is the word (Hardhat: f() 42, g() 43); a test of the selector's bit 4 at the unguarded
+      // entry, and `div(calldataload(0), 2 ** 240) > 0x2611`, are derived (Hardhat: f() reverts, g() returns 43; both
+      // revert).
+      for (const [code, want] of [
+        ['0x600436106037575f195f351660e01c6326121ff08114602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', { found: ['26121ff0',  'e2179b8e'], lost: false }],
+        ['0x5f3560e01c601081166034576326121ff08114602b5763e2179b8e146022575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', { found: [], lost: true }],
+        ['0x600436106047575f3560e01c612611600160f01b5f3504116043576326121ff08114603a5763e2179b8e146031575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd5b5f80fd', { found: [], lost: true }],
+      ]) {
+        expect(read(code)).to.deep.equal(want);
+      }
+      // A two-valued value carried through a loop (`t = 3 - eq(sel, f)`, plus 1 a hundred times, `t == 102`: Hardhat f() 42,
+      // g() 43) and a field at a lost offset plus 1 a hundred times, range-tested, tested for zero, or masked then compared
+      // behind the guard (Hardhat: 42 and 43; f() reverts for the zero test).
+      for (const [code, want] of [
+        ['0x600436106052575f3560e01c6326121ff081146003035f905b606482106046576066915014603d5763e2179b8e146034575f80fd5b602b5f5260205ff35b602a5f5260205ff35b60018091019101906018565b5f80fd', { found: [], lost: true }],
+        ['0x600436106051575f3560e01c6326121ff081146003035f905b606482106046576066915014603d5763e2179b8e146034575f80fd5b602b5f5260205ff35b602a5f5260205ff35b600191820191016018565b5f80fd', { found: [], lost: true }],
+        ['0x600436106060576064805b6057573560e01c5f5b60648110604b575060656326121ff0011160425763e2179b8e5f3560e01c146039575f80fd5b602b5f5260205ff35b602a5f5260205ff35b90600180910191016013565b6001900380600a565b5f80fd', { found: ['e2179b8e'], lost: true }],
+        ['0x600436106058576064805b604f573560e01c5f5b606481106043575015603a5763e2179b8e5f3560e01c146031575f80fd5b602b5f5260205ff35b602a5f5260205ff35b90600180910191016013565b6001900380600a565b5f80fd', { found: ['e2179b8e'], lost: true }],
+        ['0x600436106068576064805b605f573560e01c5f5b606481106053575064ffffffffff60646326121ff001911614604a5763e2179b8e5f3560e01c146041575f80fd5b602b5f5260205ff35b602a5f5260205ff35b90600180910191016013565b6001900380600a565b5f80fd', { found: ['e2179b8e'], lost: true }],
+      ]) {
+        expect(read(code)).to.deep.equal(want);
+      }
+      // A derived jump with no guard after a branch on a lost value (a loop, `callvalue()`, a bit test of the selector, then a
+      // guard on the loop's counter: Hardhat f() reverts, g() 43), and one whose guard is lost on another path (Hardhat:
+      // f() 42 without value).
+      for (const [code, want] of [
+        ['0x6064805b605457346050575f3560e01c9060108216604c5760040136106048576326121ff08114603f5763e2179b8e146036575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd5b5f80fd5b5f80fd5b6001900380600356', { found: [], lost: true }],
+        ['0x346024575f3560e01c6003806326121ff002910214601b575f80fd5b602a5f5260205ff35b6064805b603b5760040136106037575f80fd5b5f80fd5b6001900380602856', { found: [], lost: true }],
+        ['0x346021576372365fd060035f3560e01c02146018575f80fd5b602a5f5260205ff35b6064805b60385760040136106034575f80fd5b5f80fd5b5f190180602556', { found: [], lost: true }],
+      ]) {
+        expect(read(code)).to.deep.equal(want);
+      }
+      // `sar(calldataload(0), 0)` is 0, not the word (Hardhat: f() and g() revert).
+      for (const code of ['0x600436106036575f80351d60e01c6326121ff08114602d5763e2179b8e146024575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x600436106036575f80351d60e01c6326121ff08114602d5763e2179b8e146024575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd']) {
+        expect(read(code)).to.deep.equal({ found: [], lost: false });
+      }
+      // A length test's two-valued value carried through a loop loses the length, so a guard on it is lost and the cases
+      // after it are hidden (Hardhat: f() 42, g() 43).
+      for (const code of ['0x34605857600436106003035f905b60648210604c576066146048575f3560e01c6326121ff08114603f5763e2179b8e146036575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd5b6001809101910190600d565b5f80fd', '0x346047575f600436106003035b60648210604b576066146047575f3560e01c6326121ff08114603e5763e2179b8e146035575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd5b60019182019101600c56']) {
+        const r = pv.dispatchedSelectors(code);
+        expect([...r]).to.deep.equal([]);
+        expect([...r.hidden].sort()).to.deep.equal(['26121ff0', 'e2179b8e']);
+      }
+    });
+
+    it('reads arithmetic past a value\'s maximum, the optimizer\'s bit tests on the selector\'s word, and a jump computed from the selector as incomplete (Opus R39-1 to R39-3)', () => {
+      const read = (code) => {
+        const r = pv.dispatchedSelectors(code);
+        return { found: [...r], lost: r.lost };
+      };
+      // R39-1: `iszero(add(sub(and(sel, 0xff), 0x100), 1))` gates f's case (Hardhat: f() reverts, g() returns 43); c7a1ca7
+      // read f present.
+      expect(read('0x600436106046575f3560e01c600161010060ff831603011560305763e2179b8e146027575f80fd5b602b5f5260205ff35b6326121ff014603d575f80fd5b602a5f5260205ff35b5f80fd').lost).to.equal(true);
+      // R39-1: `eq(sub(3, eq(sel, f)), 2)` and `switch sub(2, eq(sel, f)) case 1` are `eq(sel, f)` (Hardhat: f() returns 42,
+      // g() 43); c7a1ca7 read only g.
+      for (const code of ['0x60043610603a575f3560e01c60026326121ff082146003031460315763e2179b8e146028575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x60043610603a575f3560e01c6326121ff0811460020360011460315763e2179b8e146028575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x60043610603a575f3560e01c6326121ff0811460020360011460315763e2179b8e146028575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd']) {
+        expect(read(code)).to.deep.equal({ found: ['26121ff0', 'e2179b8e'], lost: false });
+      }
+      // R39-2: the optimizer's `shr(240, calldataload(0))` for `shr(16, sel)`, `div` by 2^240, and `byte(0,
+      // calldataload(0))` for `byte(28, sel)` are derived from the selector (Hardhat: f() and g() revert behind the
+      // first two and return 42 and 43 behind the third); c7a1ca7 read f and g present, then none, not lost.
+      for (const code of ['0x600436106040575f356126118160e01c9160f01c116040576326121ff0811460375763e2179b8e14602e575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x600436106044575f3560e01c6126115f3560f01c116040576326121ff0811460375763e2179b8e14602e575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd5b5f80fd', '0x600436106040575f356126118160e01c9160f01c116040576326121ff0811460375763e2179b8e14602e575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x60043610603c575f358060e01c905f1a15603c576326121ff0811460335763e2179b8e14602a575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x600436106040575f3560e01c5f355f1a15603c576326121ff0811460335763e2179b8e14602a575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd5b5f80fd', '0x600436106040575f356126118160e01c9160f01c116040576326121ff0811460375763e2179b8e14602e575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd']) {
+        expect(read(code).lost).to.equal(true);
+      }
+      // The word read again goes on only into the selector's high bits: a Solidity fallback after a loop that tests
+      // `uint32(msg.sig) == 0x11223344`, or `shr(224, calldataload(0))` in assembly, is no second dispatcher (solc 0.8.24
+      // and 0.7.6, optimized; methodIdentifiers: only f(uint256), b3de648b). Without this, the filter's constant counted.
+      for (const code of ['0x608060405260043610601b575f3560e01c8063b3de648b146040575b60645b8015602a575f1901601e565b505f3560e01c631122334403603e5760015f555b005b348015604a575f80fd5b50603e6056366004605a565b5f55565b5f602082840312156069575f80fd5b503591905056fea2646970667358221220236b214645614fb1488a84c59425fed8b5fb99fa2e937135486e6c71f6b0a9bd64736f6c63430008180033', '0x608060405260043610601b575f3560e01c8063b3de648b146042575b60645b8015602a575f1901601e565b505f3560e01c631122334481900360405760015f555b005b348015604c575f80fd5b5060406058366004605c565b5f55565b5f60208284031215606b575f80fd5b503591905056fea2646970667358221220a68154c204910737786a1e6f81947f031da76ea978497da9709055c8394d615d64736f6c63430008180033', '0x608060405260043610601c5760003560e01c8063b3de648b146045575b60645b8015602c5760001901601f565b50631122334460003560e01c141560435760016000555b005b348015605057600080fd5b50604360048036036020811015606557600080fd5b503560005556fea2646970667358221220d96d6d1b414d7acee2e6b603ba72f555c4c2d14f8574898d05aeb1a93303f42664736f6c63430007060033']) {
+        expect(read(code)).to.deep.equal({ found: ['b3de648b'], lost: false });
+      }
+      // R39-3: `jump(add(base, mul(8, eq(sel, f))))` (Hardhat: f() returns 42); c7a1ca7 read none, not lost.
+      expect(read('0x60043610601a575f3560e01c806326121ff014600802601a01565b5f5ffd000000005b602a5f5260205ff3')).to.deep.equal({ found: [], lost: true });
+      // The same destination for a JUMPI on the selector (Hardhat: f() returns 42).
+      expect(read('0x60043610601a575f3560e01c806326121ff014600802601a01575b5f5ffd000000005b602a5f5260205ff3').lost).to.equal(true);
+    });
+
+    it('keeps a difference\'s direction, decides true/false results through SUB, LT and masks, and joins constant shifts (Codex WH-AI R38 1 to 6, R39 1 to 7, R40 1 to 5, Opus R37-1 to R37-3, R38-1 to R38-3)', () => {
       const found = (code) => [...pv.dispatchedSelectors(code)];
       // R38 1, R37-1: `sub(c, sel) == k` is sel = c - k. Hardhat: `sub(0x26121fef, sel) == 1` returns 42 for 0x26121fee
       // only; `sub(0x26121ff1, sel) == 1` for f() only; `sub(0x26121ff2, sel) == 2` and `sub(0x26121ff4, sel) == 4` for
@@ -1641,6 +1735,20 @@ describe('@vinu/registry package', function () {
       // widens there too, within 40,000.
       expect([...pv.dispatchedSelectors('0x6004361061004e575f3560e01c8060010160645b90602001906001900380610013575050806326121ff0146100455763e2179b8e1461003c575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', 3000)]).to.deep.equal(['26121ff0', 'e2179b8e']);
       expect([...pv.dispatchedSelectors('0x600436106100f05761004435610016576011610019565b60125b6100643561002857601161002b565b60125b6100843561003a57601161003d565b60125b6100a43561004c57601161004f565b60125b6100c43561005e576011610061565b60125b6100e435610070576011610073565b60125b61010435610082576011610085565b60125b61012435610094576011610097565b60125b610144356100a65760116100a9565b60125b5f3560e01c8060010160645b906020019060019003806100b5575050806326121ff0146100e75763e2179b8e146100de575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', 40000)]).to.deep.equal(['26121ff0', 'e2179b8e']);
+      // Codex WH-AI R40 1: `eq(sub(0x100000000, and(mul(sel, 3), 0xffffffff)), 0x100000001)` is never true (Hardhat: every
+      // four-byte call returns 7; c7a1ca7 counted f), and `eq(sub(2, eq(sel, f)), 1)` is `eq(sel, f)` (Hardhat: f() 42).
+      expect(settled(pv.dispatchedSelectors('0x600436106045575f3560e01c64010000000163ffffffff60038302166401000000000314602f5760075f5260205ff35b6326121ff014603c575f80fd5b602a5f5260205ff35b5f80fd')) && found('0x600436106045575f3560e01c64010000000163ffffffff60038302166401000000000314602f5760075f5260205ff35b6326121ff014603c575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal([]);
+      expect(found('0x6004361060275760016326121ff05f3560e01c1460020314601e575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121ff0']);
+      // R40 2: a field at a counted-down offset plus 1, a hundred times, compared with f + 100 and g + 100 (Hardhat: f() 42,
+      // g() 43): the widened sum may be the selector plus a lost amount, so the result is lost (c7a1ca7: both missing).
+      expect(pv.dispatchedSelectors('0x600436106057576064805b604f573560e01c6064805b604257506326122054811460395763e2179bf2146030575f80fd5b602b5f5260205ff35b602a5f5260205ff35b90600101905f1901806015565b5f190180600a565b5f80fd').lost).to.equal(true);
+      // R40 3, 4: the guards `and(sub(lt(calldatasize(), 4), 1), 2)` and `sub(0, gt(calldatasize(), 3))`, and the selector
+      // read through `sar(0, calldataload(0))` or `sub(calldataload(0), 0)` (Hardhat: f() returns 42 for each).
+      for (const code of ['0x600436105f19016002166010575f80fd5b6326121ff05f3560e01c146022575f80fd5b602a5f5260205ff3', '0x600336115f03600c575f80fd5b6326121ff05f3560e01c14601e575f80fd5b602a5f5260205ff3', '0x600436106023576326121ff05f355f1d60e01c14601a575f80fd5b602a5f5260205ff35b5f80fd', '0x600436106023576326121ff05f80350360e01c14601a575f80fd5b602a5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal(['26121ff0']);
+      // R40 5: a nonpayable fallback's `if (uint32(msg.sig) % 3 == 1) revert()` (solc 0.8.28 via-IR, optimized) is no
+      // dispatcher: with no guard and past the entry, the test is not lost, so a stale f() reads as missing.
+      expect(settled(pv.dispatchedSelectors('0x34601957600163ffffffff60035f3560e01c061614601957005b5f80fd'))).to.equal(true);
+      expect(pv.selectorCoverage([{ type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'view' }], '0x34601957600163ffffffff60035f3560e01c061614601957005b5f80fd').missing).to.deep.equal(['f']);
       // R38 6: `shr(8, shr(216, calldataload(0)))` is the selector (Hardhat: f() returns 42; 11387bb: f() missing).
       expect(found('0x600436106024576326121ff05f3560d81c60081c14601b575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121ff0']);
       // R38 7: `add(shr(224, calldataload(i)), 0)` after a countdown keeps the field (identity), so f()'s case is hidden.
@@ -1955,6 +2063,24 @@ describe('@vinu/registry package', function () {
         expect(problems, key).to.have.length(1);
         expect(problems[0], key).to.match(pattern);
       }
+    });
+
+    it('rejects a project slug that gives an invalid, shared or colliding export name (Neon substitute R11 1)', () => {
+      const model = loadRegistry(ROOT);
+      const slug = Object.keys(model.projects).find((s) => model.abis[s]);
+      const renamed = (to) => {
+        const bad = JSON.parse(JSON.stringify(model));
+        bad.projects[to] = bad.projects[slug];
+        delete bad.projects[slug];
+        bad.abis[to] = bad.abis[slug];
+        delete bad.abis[slug];
+        return bad;
+      };
+      expect(bindingProblems(renamed('3d-nft')).join('\n')).to.match(/project 3d-nft: its export name "3dNft" is not a valid identifier/);
+      expect(bindingProblems(renamed('get')).join('\n')).to.match(/export "getContracts" is declared more than once/);
+      const twins = renamed('a-1');
+      twins.projects.a1 = twins.projects['a-1'];
+      expect(bindingProblems(twins).join('\n')).to.match(/projects a-1, a1: all export as "a1"/);
     });
 
     it('counts only real declarations, not text in a generated comment (Neon substitute R10 2)', () => {
