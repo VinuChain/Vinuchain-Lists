@@ -41,14 +41,15 @@ reproduces the deployed code, and the renamed file compiles to the same code
 apart from the trailing metadata hash, which covers the source text. The
 controller file was checked by selectors only: all 21 functions in its ABI are
 in the three controllers' code (`npm run validate:package:live`).
-
-The active `ExponentialPremiumPriceOracle` (`0xf165…`) has code identical to a
-build of `ExponentialPremiumPriceOracle.sol` from the committed build-info,
-but a different trailing metadata hash, so no committed build reproduces it
-byte for byte (VinuChain/Vinuchain-Lists#130).
 `npm run validate:package:live` compares every row's ABI with its deployed code
 on both chains. `VinuUsdOracle.sol`, with the setter ceilings, is the source for
 the next oracle deploy; no deployed oracle runs it yet.
+
+The active `ExponentialPremiumPriceOracle` (`0xf165…`) matches a build of
+`ExponentialPremiumPriceOracle.sol` from the committed build-info apart from
+the immutables its constructor sets and the trailing metadata hash, so no
+committed build reproduces it byte for byte: the code and ABI are right, but
+the exact deployed source text is not committed (VinuChain/Vinuchain-Lists#130).
 
 The testnet `PublicResolver` sets its trusted controller in its constructor, so
 it still trusts only the legacy controller it was deployed with, not the active

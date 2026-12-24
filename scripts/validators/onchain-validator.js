@@ -155,10 +155,11 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
       }
       return payload.result;
     } catch (e) {
-      if (e && e.name === 'AbortError') {
-        throw new Error(`${method} timed out after ${timeoutMs}ms`);
-      }
-      throw e;
+      // Every failure here is the RPC's, not the registry's: tag it so a caller can tell an
+      // outage from a mismatch (Codex review of #131, R2 1 and 3).
+      const err = e && e.name === 'AbortError' ? new Error(`${method} timed out after ${timeoutMs}ms`) : e;
+      if (err && typeof err === 'object') err.rpcFailure = true;
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -486,7 +487,12 @@ async function checkToken(url, token, fetchImpl, timeoutMs) {
  *
  * Returns { errors: string[], warnings: string[] }.
  */
-async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutMs) {
+/**
+ * With `rethrowRpcFailures`, an RPC failure while reading the EIP-1967 slot or the
+ * implementation's code is thrown (tagged `rpcFailure`), as one reading the contract's own code
+ * already is, instead of being reported as a registry error.
+ */
+async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutMs, { rethrowRpcFailures = false } = {}) {
   const errors = [];
   const warnings = [];
   const label = `${projectSlug}/${contract.name} (${contract.address})`;
@@ -559,6 +565,7 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
       }
     }
   } catch (e) {
+    if (rethrowRpcFailures && e.rpcFailure) throw e;
     errors.push(`${label}: EIP-1967 proxy slot check failed: ${e.message}`);
   }
 

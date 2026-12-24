@@ -178,6 +178,16 @@ function collectTargets(tokensDir, contractsDir) {
   return targets;
 }
 
+/**
+ * Whether a failure to resolve a chain's RPC skips that chain instead of failing the run: only a
+ * testnet outage, and not with strict testnet. A reachable endpoint answering another chain's ID
+ * (`chainMismatch`, including a misconfigured fallback list) is a misconfiguration and always
+ * fails, as in validate:onchain (Opus review of #131, R2 1).
+ */
+function rpcFailureTolerated(chainId, error, strictTestnet) {
+  return chainId === TESTNET_CHAIN_ID && !strictTestnet && !(error && error.chainMismatch);
+}
+
 async function main() {
   const tokensDir = path.join(__dirname, '../tokens');
   const contractsDir = path.join(__dirname, '../contracts');
@@ -199,8 +209,7 @@ async function main() {
     try {
       rpcByChain.set(chainId, await resolveCheckedRpc(chainId, fetchImpl, DEFAULT_TIMEOUT_MS));
     } catch (e) {
-      const tolerate = chainId === TESTNET_CHAIN_ID && !STRICT_TESTNET;
-      if (tolerate) {
+      if (rpcFailureTolerated(chainId, e, STRICT_TESTNET)) {
         skippedChains.push(chainId);
         console.warn(
           `\n⚠️  SKIPPING chain ${chainId}: RPC unavailable (${e.message}). ` +
@@ -208,7 +217,11 @@ async function main() {
         );
         continue;
       }
-      console.error(`\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`);
+      console.error(
+        e.chainMismatch
+          ? `\n❌ Chain ${chainId} RPC misconfigured (an endpoint answers another chain's ID): ${e.message}`
+          : `\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`
+      );
       process.exit(EXIT_CODES.VALIDATION_ERROR);
     }
   }
@@ -336,4 +349,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { collectTargets };
+module.exports = { collectTargets, rpcFailureTolerated };

@@ -170,10 +170,9 @@ async function main() {
     explorerPartiallyVerified: Boolean(explorer.is_partially_verified),
     explorerChangedBytecode: Boolean(explorer.is_changed_bytecode),
     explorerAbiHasStakeFor: abiHasPayableStakeFor(explorer.abi || []),
-    explorerAbiMatchesList:
-      liveImplementationHasStakeForSelector && explorer.abi
-        ? abisMatch(abi, explorer.abi)
-        : null,
+    // Compared whenever the explorer has an ABI: the committed QuotaContract ABI describes the
+    // live implementation whether or not it has stakeFor (Opus review of #131, R2 3).
+    explorerAbiMatchesList: explorer.abi ? abisMatch(abi, explorer.abi) : null,
     receiverExplorerName,
     receiverExplorerVerified,
     receiverExplorerFullyVerified,

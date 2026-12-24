@@ -11,6 +11,7 @@ const Ajv = require('ajv');
 const addFormats = require('ajv-formats');
 const { keccak256 } = require('ethers');
 const {
+  applyInfoUpdates,
   archivedArtifact,
   archivedGeneration,
   archivedGenerations,
@@ -241,22 +242,58 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
       expect(() => archivedArtifact(info, undefined, A, 'Fallback')).to.throw('chainId');
     });
 
-    it('archives the active oracle under PreviousVinuUsdOracle with its pre-ceiling artifact, as a redeploy would', () => {
-      // main() archives with upsertInfoContract and a patch whose artifact comes from archivedArtifact,
-      // read before any row changes; the address differs from the old Previous row's, so only the
-      // patch's artifact survives.
+    it('a redeploy through applyInfoUpdates, the function main() calls, archives every row with the artifact it runs (Opus R2 2, Neon substitute R2 3)', () => {
+      // Today's registry, redeployed as #129 prescribes: every active row is archived as Previous*,
+      // the Legacy rows are rewritten in place, and four new contracts become active.
       const info = realInfo();
-      const before = JSON.parse(JSON.stringify(info));
-      upsertInfoContract(info, 206, 'PreviousVinuUsdOracle', {
-        artifact: archivedArtifact(before, 206, OLD_ORACLE, 'VinuUsdOracle'),
-        generation: 'legacy-2026-05', codeHash: HASH, address: OLD_ORACLE, type: 'oracle', description: 'Previous.',
-      });
-      upsertInfoContract(info, 206, 'VinuUsdOracle', { address: NEW_ORACLE, codeHash: HASH, type: 'oracle', description: 'New.' });
-      const previous = info.contracts.find(c => c.chainId === 206 && c.name === 'PreviousVinuUsdOracle');
-      const active = info.contracts.find(c => c.chainId === 206 && c.name === 'VinuUsdOracle');
-      expect([previous.address, previous.artifact]).to.deep.equal([OLD_ORACLE, 'VinuUsdOraclePreCeiling']);
-      // The new oracle is deployed from VinuUsdOracle.sol: its row drops the curated artifact.
-      expect([active.address, active.artifact]).to.deep.equal([NEW_ORACLE, undefined]);
+      const row = name => info.contracts.find(c => c.chainId === 206 && c.name === name);
+      const runs = name => row(name).artifact || row(name).name;
+      const before = {};
+      for (const name of ['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'VNSRegistrarController', 'VNSBulkRenewal',
+        'LegacyDummyOracle', 'LegacyExponentialPremiumPriceOracle', 'LegacyVNSRegistrarController', 'LegacyVNSBulkRenewal']) {
+        before[name] = { address: row(name).address, runs: runs(name) };
+      }
+      const at = name => ({ address: before[name].address });
+      const contracts = {
+        LegacyDummyOracle: at('LegacyDummyOracle'),
+        LegacyExponentialPremiumPriceOracle: at('LegacyExponentialPremiumPriceOracle'),
+        LegacyVNSRegistrarController: at('LegacyVNSRegistrarController'),
+        LegacyVNSBulkRenewal: at('LegacyVNSBulkRenewal'),
+      };
+      const previousActive = {
+        VinuUsdOracle: at('VinuUsdOracle'),
+        ExponentialPremiumPriceOracle: at('ExponentialPremiumPriceOracle'),
+        VNSRegistrarController: at('VNSRegistrarController'),
+        VNSBulkRenewal: at('VNSBulkRenewal'),
+      };
+      const archived = Object.fromEntries([
+        'LegacyDummyOracle', 'LegacyExponentialPremiumPriceOracle', 'LegacyVNSRegistrarController', 'LegacyVNSBulkRenewal',
+        'PreviousVinuUsdOracle', 'PreviousExponentialPremiumPriceOracle', 'PreviousVNSRegistrarController', 'PreviousVNSBulkRenewal',
+      ].map(name => [name, { generation: 'legacy-2026-05', codeHash: HASH }]));
+      const fresh = n => '0x' + String(n).repeat(40);
+      const deployed = {
+        VinuUsdOracle: { address: NEW_ORACLE, codeHash: HASH },
+        ExponentialPremiumPriceOracle: { address: fresh(3), codeHash: HASH },
+        VNSRegistrarController: { address: fresh(4), codeHash: HASH },
+        VNSBulkRenewal: { address: fresh(5), codeHash: HASH },
+      };
+      applyInfoUpdates(info, { chainId: 206, contracts, previousActive, archived, isOracleStackRedeploy: true, deployed });
+
+      // The case this PR fixed: the retiring oracle keeps the pre-ceiling ABI.
+      expect([row('PreviousVinuUsdOracle').address, row('PreviousVinuUsdOracle').artifact]).to.deep.equal([OLD_ORACLE, 'VinuUsdOraclePreCeiling']);
+      for (const name of ['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'VNSRegistrarController', 'VNSBulkRenewal']) {
+        expect([row(`Previous${name}`).address, runs(`Previous${name}`)], name).to.deep.equal([before[name].address, before[name].runs]);
+      }
+      for (const name of ['LegacyDummyOracle', 'LegacyExponentialPremiumPriceOracle', 'LegacyVNSRegistrarController', 'LegacyVNSBulkRenewal']) {
+        expect([row(name).address, runs(name)], name).to.deep.equal([before[name].address, before[name].runs]);
+      }
+      expect(runs('LegacyExponentialPremiumPriceOracle')).to.equal('ExponentialPremiumPriceOraclePreOwnable');
+      expect(runs('LegacyVNSRegistrarController')).to.equal('ETHRegistrarControllerPrePause');
+      // The new contracts are deployed from today's sources: no curated artifact carries over.
+      expect([row('VinuUsdOracle').address, runs('VinuUsdOracle')]).to.deep.equal([NEW_ORACLE, 'VinuUsdOracle']);
+      expect(runs('ExponentialPremiumPriceOracle')).to.equal('ExponentialPremiumPriceOracle');
+      expect(runs('VNSRegistrarController')).to.equal('ETHRegistrarController');
+      expect(runs('VNSBulkRenewal')).to.equal('StaticBulkRenewal');
       assertValid(info);
     });
   });

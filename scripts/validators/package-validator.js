@@ -342,7 +342,7 @@ async function checkRegistryLive(model, options = {}) {
       await pace();
       let result;
       try {
-        result = await onchain.checkContractCode(rpcUrl, contract, slug, fetchImpl, timeoutMs);
+        result = await onchain.checkContractCode(rpcUrl, contract, slug, fetchImpl, timeoutMs, { rethrowRpcFailures: true });
       } catch (e) {
         e.rowLabel = `${slug}/${contract.name} ${contract.address}`;
         throw e;
@@ -402,8 +402,9 @@ async function checkRegistryLive(model, options = {}) {
 
   // Testnet rows get the same checks (issue #110), after every mainnet check, so a testnet
   // outage can never cut those short. A testnet outage is not a registry error: when no
-  // testnet RPC answers, or one stops answering partway, the rows not yet checked are skipped
-  // with a warning naming where it stopped, and errors already found stand. An RPC answering
+  // testnet RPC answers, or one stops answering partway (an RPC failure reading any row's code,
+  // proxy slot or implementation code), the rows not yet checked are skipped with a warning
+  // naming where it stopped, and errors already found stand. Any other exception is thrown. An RPC answering
   // another chain's ID is an error. ONCHAIN_STRICT_TESTNET=1 makes an outage an error too, as
   // it does for validate:onchain.
   const testnet = model.chains.find(c => c.id === TESTNET);
@@ -424,6 +425,8 @@ async function checkRegistryLive(model, options = {}) {
       try {
         await checkRows(testnetUrl, testnet);
       } catch (e) {
+        // Only an RPC failure is an outage; anything else is a bug or bad input and must surface.
+        if (!e.rpcFailure) throw e;
         outage(`chain ${TESTNET} check stopped at ${e.rowLabel || 'a contract row'}; it and the rows after it were not checked: ${e.message}`);
       }
     }

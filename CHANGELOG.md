@@ -28,11 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `eth_chainId`, then a comparison with VinuChain mainnet and testnet: `eth_getCode`/codeHash of
   every contract row on either chain, Controller `defaultTickSpacing`, and the function selectors
   of each contract row's ABI against the deployed code; the testnet rows run after every mainnet
-  check, and when no testnet RPC answers, or one stops answering partway, the rows not yet checked
-  are skipped with a warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`);
+  check, and when no testnet RPC answers, or one stops answering partway (an RPC failure reading
+  any row's code, proxy slot or implementation code), the rows not yet checked are skipped with a
+  warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`);
   contract rows on chain 206 with no chain 206 in `registry/chains.json` are an error; and an RPC
   override list in which an endpoint tried before the healthy one answers another chain's ID is
-  an error for both live checks, not hidden by the healthy fallback;
+  an error for both live checks and for `npm run capture:codehashes`, which used to skip the
+  chain as an outage, not hidden by the healthy fallback;
   ABIs with no contract row, such as `VinuSwapPool`,
   `TieredDiscount` and `WETH9`, are not compared). The validation, release and npm publish
   workflows run both live checks with a 3000 ms retry backoff (`ONCHAIN_RPC_RETRY_BASE_MS`), and
@@ -113,7 +115,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the row is written without one (the transactions are already on chain), the schema
   rejects it, and `npm run capture:codehashes` pins it from the live code. Rows
   are found by chain and name, so a same-name row on another chain is never overwritten or
-  read. Each archived row keeps the `artifact` of the row it was copied from, so a contract
+  read. The row updates are one pure function, `applyInfoUpdates`, tested on the real
+  `info.json`. Each archived row keeps the `artifact` of the row it was copied from, so a contract
   running older code keeps the source it was deployed with. Before deploying a new controller it
   warns that the testnet `PublicResolver` trusts only the controller set in its constructor
   (#132).
@@ -138,7 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The strict mode of `npm run audit:vinuchain-quota` (`REQUIRE_QUOTA_LISTS_CURRENT=true`). It
   required the legacy Quota proxy to run the receiver upgrade, which was never deployed there:
   `QuotaContractV2` replaced it, and the proxy still points at the implementation the registry
-  now describes. The audit is a plain report.
+  now describes. The audit is a plain report, and it compares the committed ABI with the
+  explorer's whenever the explorer has one (it used to skip that unless the code had `stakeFor`).
 
 ## [1.1.0] - 2026-01-03
 

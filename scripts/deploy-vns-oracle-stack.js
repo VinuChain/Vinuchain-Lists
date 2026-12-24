@@ -389,6 +389,125 @@ async function assertOwned(contract, expectedOwner, label) {
   }
 }
 
+/**
+ * The info.json rows a run writes, with no I/O: archived rows keep the artifact of the row that
+ * described their address before the run (Opus review of #131, R1 1), and new rows get the
+ * deployed addresses and code hashes. `deployed` maps VinuUsdOracle,
+ * ExponentialPremiumPriceOracle, VNSRegistrarController and VNSBulkRenewal to
+ * { address, codeHash }. Mutates and returns `info`.
+ */
+function applyInfoUpdates(info, { chainId, contracts, previousActive, archived, isOracleStackRedeploy, deployed }) {
+  // Archived rows keep the artifact their contract runs, read before any row changes.
+  const infoBefore = JSON.parse(JSON.stringify(info));
+  const artifactOf = (address, fallback) => archivedArtifact(infoBefore, chainId, address, fallback);
+  renameInfoContract(info, chainId, 'DummyOracle', 'LegacyDummyOracle', {
+    artifact: artifactOf(contracts.LegacyDummyOracle.address, 'DummyOracle'),
+    generation: archived.LegacyDummyOracle.generation,
+    codeHash: archived.LegacyDummyOracle.codeHash,
+    address: contracts.LegacyDummyOracle.address,
+    type: 'oracle',
+    description:
+      'Legacy static USD price oracle retained for provenance; no longer used by the active VNS registrar controller.',
+  });
+  if (isOracleStackRedeploy) {
+    upsertInfoContract(info, chainId, 'PreviousVinuUsdOracle', {
+      artifact: artifactOf(previousActive.VinuUsdOracle.address, 'VinuUsdOracle'),
+      generation: archived.PreviousVinuUsdOracle.generation,
+      codeHash: archived.PreviousVinuUsdOracle.codeHash,
+      address: previousActive.VinuUsdOracle.address,
+      type: 'oracle',
+      description:
+        'Previous active VC/USD conversion oracle retained after the mutable USD-curve stack redeploy.',
+    });
+    upsertInfoContract(info, chainId, 'PreviousExponentialPremiumPriceOracle', {
+      artifact: artifactOf(previousActive.ExponentialPremiumPriceOracle.address, 'ExponentialPremiumPriceOracle'),
+      generation: archived.PreviousExponentialPremiumPriceOracle.generation,
+      codeHash: archived.PreviousExponentialPremiumPriceOracle.codeHash,
+      address: previousActive.ExponentialPremiumPriceOracle.address,
+      type: 'oracle',
+      description:
+        'Previous active VNS price oracle retained after the mutable USD-curve stack redeploy.',
+    });
+    upsertInfoContract(info, chainId, 'PreviousVNSRegistrarController', {
+      artifact: artifactOf(previousActive.VNSRegistrarController.address, 'ETHRegistrarController'),
+      generation: archived.PreviousVNSRegistrarController.generation,
+      codeHash: archived.PreviousVNSRegistrarController.codeHash,
+      address: previousActive.VNSRegistrarController.address,
+      type: 'controller',
+      description:
+        'Previous active VNS registrar controller retained after the mutable USD-curve stack redeploy.',
+    });
+    upsertInfoContract(info, chainId, 'PreviousVNSBulkRenewal', {
+      artifact: artifactOf(previousActive.VNSBulkRenewal.address, 'StaticBulkRenewal'),
+      generation: archived.PreviousVNSBulkRenewal.generation,
+      codeHash: archived.PreviousVNSBulkRenewal.codeHash,
+      address: previousActive.VNSBulkRenewal.address,
+      type: 'helper',
+      description:
+        'Previous active VNS bulk renewal helper retained after the mutable USD-curve stack redeploy.',
+    });
+  }
+  upsertInfoContract(info, chainId, 'VinuUsdOracle', {
+    address: deployed.VinuUsdOracle.address,
+    codeHash: deployed.VinuUsdOracle.codeHash,
+    type: 'oracle',
+    description:
+      'Automated VC/USD conversion oracle used by the active VNS price oracle to enforce current VC name costs. Scheduled updates are sourced from CoinGecko and guarded by VinuSwap V3 TWAP fallback pricing.',
+  });
+  upsertInfoContract(info, chainId, 'LegacyExponentialPremiumPriceOracle', {
+    artifact: artifactOf(contracts.LegacyExponentialPremiumPriceOracle.address, 'ExponentialPremiumPriceOracle'),
+    generation: archived.LegacyExponentialPremiumPriceOracle.generation,
+    codeHash: archived.LegacyExponentialPremiumPriceOracle.codeHash,
+    address: contracts.LegacyExponentialPremiumPriceOracle.address,
+    type: 'oracle',
+    description:
+      'Legacy VNS premium price oracle that read the static DummyOracle before the real oracle-stack switch.',
+  });
+  upsertInfoContract(info, chainId, 'ExponentialPremiumPriceOracle', {
+    address: deployed.ExponentialPremiumPriceOracle.address,
+    codeHash: deployed.ExponentialPremiumPriceOracle.codeHash,
+    type: 'oracle',
+    description:
+      'Active ENS exponential premium price oracle for VNS testnet registrations. It converts the owner-governed USD rent curve into the enforced VC payment amount using VinuUsdOracle at quote time.',
+  });
+  upsertInfoContract(info, chainId, 'LegacyVNSRegistrarController', {
+    artifact: artifactOf(contracts.LegacyVNSRegistrarController.address, 'ETHRegistrarController'),
+    generation: archived.LegacyVNSRegistrarController.generation,
+    codeHash: archived.LegacyVNSRegistrarController.codeHash,
+    address: contracts.LegacyVNSRegistrarController.address,
+    type: 'controller',
+    description:
+      'Legacy VNS registrar controller retained for provenance after controller permissions were moved to the real oracle stack.',
+  });
+  upsertInfoContract(info, chainId, 'VNSRegistrarController', {
+    artifact: 'ETHRegistrarController',
+    address: deployed.VNSRegistrarController.address,
+    codeHash: deployed.VNSRegistrarController.codeHash,
+    type: 'controller',
+    description:
+      'Active patched ENS registrar controller that registers .vinu names, reads the real VinuUsdOracle-backed price oracle, and writes VNS reverse records.',
+  });
+  upsertInfoContract(info, chainId, 'LegacyVNSBulkRenewal', {
+    artifact: artifactOf(contracts.LegacyVNSBulkRenewal.address, 'StaticBulkRenewal'),
+    generation: archived.LegacyVNSBulkRenewal.generation,
+    codeHash: archived.LegacyVNSBulkRenewal.codeHash,
+    address: contracts.LegacyVNSBulkRenewal.address,
+    type: 'helper',
+    description:
+      'Legacy bulk renewal helper that targets the pre-switch VNS registrar controller.',
+  });
+  upsertInfoContract(info, chainId, 'VNSBulkRenewal', {
+    artifact: 'StaticBulkRenewal',
+    address: deployed.VNSBulkRenewal.address,
+    codeHash: deployed.VNSBulkRenewal.codeHash,
+    type: 'helper',
+    description:
+      'Bulk renewal helper for .vinu names that targets the active real-oracle VNS registrar controller.',
+  });
+
+  return info;
+}
+
 async function main() {
   // ---------- Pre-flight: chain-ID and confirmation gating ----------
   // We do not write secrets or kick off any provider call until the
@@ -841,112 +960,26 @@ async function main() {
     deployment.smoke.priceWei = renewalQuote.base;
   }
 
-  // Archived rows keep the artifact their contract runs, read before any row changes.
-  const infoBefore = JSON.parse(JSON.stringify(info));
-  const artifactOf = (address, fallback) => archivedArtifact(infoBefore, targetChainId, address, fallback);
-  renameInfoContract(info, targetChainId, 'DummyOracle', 'LegacyDummyOracle', {
-    artifact: artifactOf(contracts.LegacyDummyOracle.address, 'DummyOracle'),
-    generation: archived.LegacyDummyOracle.generation,
-    codeHash: archived.LegacyDummyOracle.codeHash,
-    address: contracts.LegacyDummyOracle.address,
-    type: 'oracle',
-    description:
-      'Legacy static USD price oracle retained for provenance; no longer used by the active VNS registrar controller.',
-  });
-  if (isOracleStackRedeploy) {
-    upsertInfoContract(info, targetChainId, 'PreviousVinuUsdOracle', {
-      artifact: artifactOf(previousActive.VinuUsdOracle.address, 'VinuUsdOracle'),
-      generation: archived.PreviousVinuUsdOracle.generation,
-      codeHash: archived.PreviousVinuUsdOracle.codeHash,
-      address: previousActive.VinuUsdOracle.address,
-      type: 'oracle',
-      description:
-        'Previous active VC/USD conversion oracle retained after the mutable USD-curve stack redeploy.',
-    });
-    upsertInfoContract(info, targetChainId, 'PreviousExponentialPremiumPriceOracle', {
-      artifact: artifactOf(previousActive.ExponentialPremiumPriceOracle.address, 'ExponentialPremiumPriceOracle'),
-      generation: archived.PreviousExponentialPremiumPriceOracle.generation,
-      codeHash: archived.PreviousExponentialPremiumPriceOracle.codeHash,
-      address: previousActive.ExponentialPremiumPriceOracle.address,
-      type: 'oracle',
-      description:
-        'Previous active VNS price oracle retained after the mutable USD-curve stack redeploy.',
-    });
-    upsertInfoContract(info, targetChainId, 'PreviousVNSRegistrarController', {
-      artifact: artifactOf(previousActive.VNSRegistrarController.address, 'ETHRegistrarController'),
-      generation: archived.PreviousVNSRegistrarController.generation,
-      codeHash: archived.PreviousVNSRegistrarController.codeHash,
-      address: previousActive.VNSRegistrarController.address,
-      type: 'controller',
-      description:
-        'Previous active VNS registrar controller retained after the mutable USD-curve stack redeploy.',
-    });
-    upsertInfoContract(info, targetChainId, 'PreviousVNSBulkRenewal', {
-      artifact: artifactOf(previousActive.VNSBulkRenewal.address, 'StaticBulkRenewal'),
-      generation: archived.PreviousVNSBulkRenewal.generation,
-      codeHash: archived.PreviousVNSBulkRenewal.codeHash,
-      address: previousActive.VNSBulkRenewal.address,
-      type: 'helper',
-      description:
-        'Previous active VNS bulk renewal helper retained after the mutable USD-curve stack redeploy.',
-    });
-  }
-  upsertInfoContract(info, targetChainId, 'VinuUsdOracle', {
-    address: oracleDeployment.address,
-    codeHash: await deployedCodeHash(provider, oracleDeployment.address, 'VinuUsdOracle'),
-    type: 'oracle',
-    description:
-      'Automated VC/USD conversion oracle used by the active VNS price oracle to enforce current VC name costs. Scheduled updates are sourced from CoinGecko and guarded by VinuSwap V3 TWAP fallback pricing.',
-  });
-  upsertInfoContract(info, targetChainId, 'LegacyExponentialPremiumPriceOracle', {
-    artifact: artifactOf(contracts.LegacyExponentialPremiumPriceOracle.address, 'ExponentialPremiumPriceOracle'),
-    generation: archived.LegacyExponentialPremiumPriceOracle.generation,
-    codeHash: archived.LegacyExponentialPremiumPriceOracle.codeHash,
-    address: contracts.LegacyExponentialPremiumPriceOracle.address,
-    type: 'oracle',
-    description:
-      'Legacy VNS premium price oracle that read the static DummyOracle before the real oracle-stack switch.',
-  });
-  upsertInfoContract(info, targetChainId, 'ExponentialPremiumPriceOracle', {
-    address: priceOracleDeployment.address,
-    codeHash: await deployedCodeHash(provider, priceOracleDeployment.address, 'ExponentialPremiumPriceOracle'),
-    type: 'oracle',
-    description:
-      'Active ENS exponential premium price oracle for VNS testnet registrations. It converts the owner-governed USD rent curve into the enforced VC payment amount using VinuUsdOracle at quote time.',
-  });
-  upsertInfoContract(info, targetChainId, 'LegacyVNSRegistrarController', {
-    artifact: artifactOf(contracts.LegacyVNSRegistrarController.address, 'ETHRegistrarController'),
-    generation: archived.LegacyVNSRegistrarController.generation,
-    codeHash: archived.LegacyVNSRegistrarController.codeHash,
-    address: contracts.LegacyVNSRegistrarController.address,
-    type: 'controller',
-    description:
-      'Legacy VNS registrar controller retained for provenance after controller permissions were moved to the real oracle stack.',
-  });
-  upsertInfoContract(info, targetChainId, 'VNSRegistrarController', {
-    artifact: 'ETHRegistrarController',
-    address: controllerDeployment.address,
-    codeHash: await deployedCodeHash(provider, controllerDeployment.address, 'VNSRegistrarController'),
-    type: 'controller',
-    description:
-      'Active patched ENS registrar controller that registers .vinu names, reads the real VinuUsdOracle-backed price oracle, and writes VNS reverse records.',
-  });
-  upsertInfoContract(info, targetChainId, 'LegacyVNSBulkRenewal', {
-    artifact: artifactOf(contracts.LegacyVNSBulkRenewal.address, 'StaticBulkRenewal'),
-    generation: archived.LegacyVNSBulkRenewal.generation,
-    codeHash: archived.LegacyVNSBulkRenewal.codeHash,
-    address: contracts.LegacyVNSBulkRenewal.address,
-    type: 'helper',
-    description:
-      'Legacy bulk renewal helper that targets the pre-switch VNS registrar controller.',
-  });
-  upsertInfoContract(info, targetChainId, 'VNSBulkRenewal', {
-    artifact: 'StaticBulkRenewal',
-    address: bulkDeployment.address,
-    codeHash: await deployedCodeHash(provider, bulkDeployment.address, 'VNSBulkRenewal'),
-    type: 'helper',
-    description:
-      'Bulk renewal helper for .vinu names that targets the active real-oracle VNS registrar controller.',
+  const deployed = {
+    VinuUsdOracle: {
+      address: oracleDeployment.address,
+      codeHash: await deployedCodeHash(provider, oracleDeployment.address, 'VinuUsdOracle'),
+    },
+    ExponentialPremiumPriceOracle: {
+      address: priceOracleDeployment.address,
+      codeHash: await deployedCodeHash(provider, priceOracleDeployment.address, 'ExponentialPremiumPriceOracle'),
+    },
+    VNSRegistrarController: {
+      address: controllerDeployment.address,
+      codeHash: await deployedCodeHash(provider, controllerDeployment.address, 'VNSRegistrarController'),
+    },
+    VNSBulkRenewal: {
+      address: bulkDeployment.address,
+      codeHash: await deployedCodeHash(provider, bulkDeployment.address, 'VNSBulkRenewal'),
+    },
+  };
+  applyInfoUpdates(info, {
+    chainId: targetChainId, contracts, previousActive, archived, isOracleStackRedeploy, deployed,
   });
 
   // Snapshot the prior files to timestamped siblings before overwriting so a
@@ -990,6 +1023,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  applyInfoUpdates,
   archivedArtifact,
   archivedGeneration,
   archivedGenerations,
