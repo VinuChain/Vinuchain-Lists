@@ -505,7 +505,7 @@ design (the newer push's run releases the new tip), so what must be green is the
 Only then read the latest release's `Registry commit`. It must contain the merge, be a commit
 `main` itself pointed at, and carry the registry `main` carries now: after `git fetch origin main`,
 `git merge-base --is-ancestor <merge> <registry commit>`, `git rev-list --first-parent origin/main |
-grep -qx <registry commit>` and `git diff --quiet <registry commit> origin/main -- :/tokens :/contracts
+grep -qx <registry commit>` and `git diff --quiet --no-renames <registry commit> origin/main -- :/tokens :/contracts
 :/schemas :/registry :/scripts/build-tokenlist.js :/scripts/utils/safe-json.js` all succeed (those
 paths are the ones the workflow's change check reads; `:/` makes them start at the repository root
 from any folder). A push run releases the tip of `main`, so its commit is on that first-parent line. A push

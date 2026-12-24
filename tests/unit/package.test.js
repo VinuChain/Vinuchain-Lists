@@ -277,11 +277,11 @@ describe('@vinu/registry package', function () {
       // The same bytes before metadata are found; code with no metadata is scanned to its end.
       expect(pv.selectorCoverage(abi, '0x63cc7a262e50' + REAL_METADATA).present).to.deep.equal(['stakedToken']);
       expect(pv.selectorCoverage(abi, '0x63cc7a262e50').present).to.deep.equal(['stakedToken']);
-      // Every form solc writes decodes too (Opus R43-2): {bzzr1, experimental, solc} (solc 0.5 and 0.6,
+      // Every form solc writes decodes too (Opus R43-2): {bzzr1, experimental, solc} (solc 0.5.11 to 0.6,
       // experimental features on), {bzzr0} (0.4 and early 0.5), a prerelease solc version as text
       // (`0.8.31-ci.2025`), and one written with a one-byte length (0x78) and a commit; then {solc}
-      // (bytecodeHash none), {bzzr0, experimental} (0.4), {bzzr0, solc} (0.5.9 to 0.5.11) and
-      // {ipfs, experimental, solc}.
+      // (bytecodeHash none), {bzzr0, experimental} (0.4), {bzzr0, solc} (0.5.9 and 0.5.10) and
+      // {ipfs, experimental, solc}, and a version built from a changed tree (`.mod`, Opus R45-2).
       const text = (s) => Buffer.from(s).toString('hex');
       for (const map of [
         'a365627a7a72315820' + '11'.repeat(32) + '6c6578706572696d656e74616cf564736f6c6343000511',
@@ -290,6 +290,7 @@ describe('@vinu/registry package', function () {
         'a164736f6c637818' + text('0.8.31-nightly.2025.1.1x'),
         'a164736f6c637827' + text('0.8.31-nightly.2025.1.1+commit.abcdef12'),
         'a164736f6c6343000812',
+        'a164736f6c63782b' + text('0.8.31-develop.2025.1.1+commit.abcdef12.mod'),
         'a265627a7a72305820' + '22'.repeat(32) + '6c6578706572696d656e74616cf5',
         'a265627a7a72305820' + '22'.repeat(32) + '64736f6c6343000509',
         'a3646970667358221220' + '11'.repeat(32) + '6c6578706572696d656e74616cf5' + '64736f6c6343000812',
@@ -315,6 +316,13 @@ describe('@vinu/registry package', function () {
       ]) {
         expect(pv.selectorCoverage(abi, code).present, code).to.deep.equal(['stakedToken']);
       }
+      // Opus R45-1: {solc, ipfs}, keys out of solc's order, with a PUSH4 that starts in the version
+      // bytes and ends in the `ipfs` key, compared and jumped on inside the hash.
+      const outOfOrder = '0x60003560e01c601056a264736f6c63435b63cc646970667358221220aabb5014602457005b00000000000000000000000000000000000000000000000033';
+      expect([...pv.pushedSelectors(outOfOrder)]).to.include('cc646970');
+      // Codex WH-AI R46 2: a version no solc writes hides the constant pushed before it.
+      expect([...pv.pushedSelectors('0x6da164736f6c636f302e382e33312b636f6d6d69742e610016')]).to.include('6f6d6d69');
+      expect([...pv.pushedSelectors('0x66a164736f6c634363cc7a000a')]).to.include('cc7a000a');
       // And each rule of the decoder, each trailer left whole:
       // - the map: empty, a 0xb8 head with a count past the data, a head that is no map;
       // - keys: one solc never writes, a byte-string key, a key written twice, a key past the end;
@@ -328,7 +336,11 @@ describe('@vinu/registry package', function () {
       //   each hash as a text string; `experimental` as a string or `false`; `true` on solc and on
       //   ipfs; a version with other characters, a suffix without `-` or `+`, or a build part that is no commit;
       // - the keys together (Neon substitute R16 2): `experimental` alone, `ipfs` or `bzzr1` without
-      //   `solc`, and two hashes;
+      //   `solc`, and two hashes; and out of solc's order (Opus R45-1): `solc` before `ipfs`, before
+      //   `bzzr1` or before `experimental`, and `experimental` before `bzzr0`;
+      // - a commit of 1 hex digit (solc writes 8) and a release version 204.122.0 (every release is
+      //   0.x) (Codex WH-AI R46 2);
+      // - a one-byte argument of exactly 23 (Opus R45-4: the boundary of the minimal-length rule);
       // - a two-byte text length that is otherwise valid (Codex WH-AI R45 2);
       // - cut-off heads (Codex WH-AI R44 4): a one-byte argument with no byte after it, for the map
       //   and for a value; and a length of zero or past the start of the code.
@@ -363,6 +375,13 @@ describe('@vinu/registry package', function () {
         metadata('a1780464736f6c6343000812'),
         metadata('a164736f6c635803000812'),
         metadata('a164736f6c637805' + text('0.8.1')),
+        metadata('a164736f6c637817' + text('0.8.31-nightly.2025.1.1')),
+        metadata('a164736f6c636f' + text('0.8.31+commit.a')),
+        metadata('a164736f6c6343cc7a00'),
+        metadata('a264736f6c63430008126469706673582212' + '20'.repeat(33)),
+        metadata('a26c6578706572696d656e74616cf565627a7a72305820' + '22'.repeat(32)),
+        metadata('a264736f6c634300081265627a7a72315820' + '11'.repeat(32)),
+        metadata('a264736f6c63430008126c6578706572696d656e74616cf5'),
         metadata('a26c6578706572696d656e74616cf464736f6c6343000812'),
         metadata('a164736f6c63790018' + text('0.8.31-nightly.2025.1.1x')),
         metadata('a164736f6c6367' + text('0.8.18!')),

@@ -158,7 +158,9 @@ jobs:
             exit 0
           fi
 
-          CHANGED="$(git diff --name-only "${RELEASE_COMMIT}^{commit}" HEAD)"
+          # --no-renames: a file moved out of a watched folder is listed as deleted
+          # there, not only by its new path (Neon substitute R17 2).
+          CHANGED="$(git diff --no-renames --name-only "${RELEASE_COMMIT}^{commit}" HEAD)"
 
           # Registry data is the obvious trigger, but the tokenlist builder and
           # the JSON reader it depends on also determine the published artifact's

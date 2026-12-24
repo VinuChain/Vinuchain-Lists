@@ -220,17 +220,22 @@ function checkVinuswap(model) {
 // What solc writes for each key of its metadata map (docs.soliditylang.org, "Contract Metadata";
 // CompilerStack::createCBORMetadata): the IPFS multihash (34 bytes), a Swarm hash (32 bytes), the
 // compiler version as 3 bytes for a release or as text for a prerelease (Version.cpp's
-// VersionStringStrict: `-prerelease`, then `+commit.hash`), and `experimental: true`. And the keys
-// together, as solc's versions write them: at most one hash; `bzzr0` alone (before 0.5.9) or `solc`
-// with `bzzr0`, `bzzr1`, `ipfs` or no hash (bytecodeHash none); `experimental` with any of those.
-// The limit: the 32 hash bytes can be anything, so code placed inside a hash still decodes as one;
-// no format check can tell it apart (Opus R44-2).
-const SOLC_VERSION_TEXT = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?(\+commit\.[0-9a-f]+)?$/;
+// VersionStringStrict: `-prerelease`, then `+commit.` and 8 hex digits, with `.mod` for a build
+// from a changed tree; a release's 3 bytes start with major version 0, as every solc release so
+// far), and `experimental: true`. And the keys together, in solc's order: the hash (none with
+// bytecodeHash none), then `experimental`, then `solc`, which every version from 0.5.9 writes.
+// The limit: the 32 hash bytes, a release's minor and patch bytes and a prerelease's text can be
+// anything of their form, so code placed in them still decodes as metadata; no format check can
+// tell it apart (Opus R44-2, R45-3, Codex WH-AI R46 2). With the version last, no code can follow it.
+const SOLC_VERSION_TEXT = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?(\+commit\.[0-9a-f]{8}(\.mod)?)?$/;
+// The keys in the order solc writes them (Opus R45-1): bzzr0 alone or with experimental (before
+// 0.5.9), or at most one hash, then experimental, then solc.
+const METADATA_KEY_ORDER = /^(bzzr0(,experimental)?|((ipfs|bzzr0|bzzr1),)?(experimental,)?solc)$/;
 const METADATA_VALUES = {
   ipfs: (v, hash) => v.major === 2 && v.value === 34 && hash.startsWith('\x12\x20'), // sha2-256 multihash
   bzzr0: (v) => v.major === 2 && v.value === 32,
   bzzr1: (v) => v.major === 2 && v.value === 32,
-  solc: (v, text) => (v.major === 2 && v.value === 3) || (v.major === 3 && SOLC_VERSION_TEXT.test(text)),
+  solc: (v, text) => (v.major === 2 && v.value === 3 && text.charCodeAt(0) === 0) || (v.major === 3 && SOLC_VERSION_TEXT.test(text)),
   experimental: (v) => v.b === 0xf5,
 };
 
@@ -281,8 +286,7 @@ function metadataStart(bytes) {
     const text = value.major === 2 || value.major === 3 ? string(value.value) : '';
     if (!METADATA_VALUES[name](value, text)) return bytes.length;
   }
-  const hashes = ['ipfs', 'bzzr0', 'bzzr1'].filter((k) => seen.has(k)).length;
-  if (hashes > 1 || !(seen.has('solc') || seen.has('bzzr0'))) return bytes.length;
+  if (!METADATA_KEY_ORDER.test([...seen].join())) return bytes.length;
   return p === end ? start : bytes.length;
 }
 
