@@ -72,17 +72,40 @@ describe('@vinu/registry package', function () {
     });
 
     it('gives the legacy-2024-06 Controller its own older ABI', () => {
+      const { Interface } = require('ethers');
       const row = model.projects.vinuswap.contracts.find(
         c => c.name === 'Controller' && c.generation === 'legacy-2024-06'
       );
       expect(row.artifact).to.equal('ControllerLegacy202406');
-      const fns = abi => abi.filter(e => e.type === 'function').map(e => e.name);
-      const legacy = fns(model.abis.vinuswap.ControllerLegacy202406);
-      expect(legacy).to.include('createPool');
-      expect(legacy).to.not.include('defaultTickSpacing');
-      expect(legacy).to.not.include('createStandardPool');
-      // Every legacy function is still in the current ABI: the 2024-06 contract is an older subset.
-      expect(legacy.filter(f => !fns(model.abis.vinuswap.Controller).includes(f))).to.deep.equal([]);
+      const sigs = abi => {
+        const out = {};
+        const iface = new Interface(abi);
+        iface.forEachFunction(f => (out[f.format('sighash')] = f.selector));
+        iface.forEachEvent(e => (out[`event ${e.format('sighash')}`] = e.topicHash));
+        return out;
+      };
+      const legacy = sigs(model.abis.vinuswap.ControllerLegacy202406);
+      const current = sigs(model.abis.vinuswap.Controller);
+      // createPool and PoolCreated predate sqrtPriceX96: other selector and topic than the current ABI's.
+      expect(legacy['createPool(address,address,address,uint24,int24,address)']).to.equal('0xf43fb1f7');
+      expect(current['createPool(address,address,address,uint24,int24,address,uint160)']).to.equal('0x8005178b');
+      expect(legacy['event PoolCreated(address,address,uint24,address,int24,address,address)']).to.equal(
+        '0x9a613383c4c4a43e41e14fdfad10a38714b7895914003dbc6187cf4a549f3842'
+      );
+      expect(current['event PoolCreated(address,address,uint24,address,int24,address,uint160,address)']).to.equal(
+        '0x260d4c889a476955c34389fe9b996709259f7e837c6400da2c093c83e7fa52a9'
+      );
+      // Every other legacy function and event has the same full signature in the current ABI.
+      const legacyOnly = Object.keys(legacy).filter(k => !(k in current));
+      expect(legacyOnly).to.deep.equal([
+        'createPool(address,address,address,uint24,int24,address)',
+        'event PoolCreated(address,address,uint24,address,int24,address,address)',
+      ]);
+      expect(Object.keys(legacy).filter(k => !k.startsWith('event '))).to.have.length(12);
+      // And none of the current Controller's newer functions.
+      for (const fn of ['createStandardPool', 'defaultTickSpacing', 'defaultFeeManager', 'setDefaultTickSpacing', 'setDefaultFeeManager', 'transferFactoryOwnership']) {
+        expect(Object.keys(legacy).some(k => k.startsWith(`${fn}(`)), fn).to.equal(false);
+      }
     });
 
     it('matches VinuSwap roles by contract name, so one name per generation', () => {

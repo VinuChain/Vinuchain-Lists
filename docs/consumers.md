@@ -34,10 +34,19 @@ Generations: `current` is what new activity uses. `legacy-2024-09` and
 positions, so they need their own router, position manager and quoter. A legacy
 generation lists only the roles it deployed: `legacy-2024-09` has no `controller` of
 its own (its factory is owned by the 2024-06 Controller) and no position descriptor.
-The 2024-06 Controller has an older ABI than the current one (no default tick
-spacing, default fee manager, `createStandardPool` or factory ownership transfer), so
-its row uses its own artifact: `controllerLegacy202406Abi` from
-`@vinu/registry/abis/vinuswap`, address `vinuswapDeployments['legacy-2024-06'].controller`.
+The 2024-06 Controller has an older ABI than the current one, so its row uses its own
+artifact: `controllerLegacy202406Abi` from `@vinu/registry/abis/vinuswap`, address
+`vinuswapDeployments['legacy-2024-06'].controller`. Use that ABI for it, not
+`controllerAbi`:
+
+- `createPool` takes no `sqrtPriceX96`: `createPool(address,address,address,uint24,int24,address)`,
+  selector `0xf43fb1f7` (the current one is `0x8005178b`).
+- `PoolCreated` has no `sqrtPriceX96` field, so its topic is `0x9a613383…3842` (the current
+  one is `0x260d4c88…52a9`); filtering with the current ABI finds no 2024-06 events.
+- There is no default tick spacing, default fee manager, `createStandardPool` or factory
+  ownership transfer.
+
+Its other 11 functions have the same signatures in both ABIs.
 
 ## Installing
 
@@ -72,7 +81,8 @@ by kind of data:
   that a newly listed token reaches the app through a package bump.
 - **Token and pool blacklists.** `blacklistedTokens` and `poolBlacklist` are
   checksummed; lowercase them if the app keys by lowercase address, or call
-  `isBlacklistedToken` and `isBlacklistedPool`.
+  `isBlacklistedToken(chainId, address)` and `isBlacklistedPool(address, chainId?)`
+  (note the opposite argument order; the pool's chain defaults to 207).
 - **VinuSwap addresses.** `vinuswapAddresses` has the keys `controller`, `factory`,
   `router`, `positionDescriptor`, `positionManager` and `quoter`. Use
   `vinuswapDeployments[generation]` for the legacy routers, position managers and
@@ -87,9 +97,9 @@ by kind of data:
   currency, RPC URL, explorer URL (no trailing slash) and multicall3 address. An
   explorer API host such as `mainnet.vinuexplorer.org/api/v2` is not the chain's
   `blockExplorers` entry and stays in the app.
-- **VinuFinance.** `requireContract('vinufinance', 'Controller' | 'MultiClaim' |
-  'EmergencyWithdrawal')` throws at import time if a row is ever missing, so it needs
-  no non-null assertion under `strict`. `getContracts('vinufinance').filter(c => c.name
+- **VinuFinance.** `requireContract('vinufinance', 'Controller')` (likewise
+  `'MultiClaim'` and `'EmergencyWithdrawal'`) throws at import time if a row is ever
+  missing, so it needs no non-null assertion under `strict`. `getContracts('vinufinance').filter(c => c.name
   === 'BasePool')` lists the pools whitelisted at the time of the release; governance
   can whitelist more, so keep on-chain pool discovery. The registry records what is
   deployed, not whether to fund it.
@@ -98,9 +108,12 @@ by kind of data:
 
 ### ABIs
 
-Each ABI matches the deployed bytecode's function selectors (`npm run
-validate:package:live` checks every contract row). Points to know when replacing a
-hand-made copy:
+Each ABI that a contract row uses matches the deployed bytecode's function selectors
+(`npm run validate:package:live` checks every contract row; events are not checked).
+Four shipped ABIs belong to no row, so nothing compares them with deployed code:
+vinuswap `vinuSwapPoolAbi` (pools are not rows), `tieredDiscountAbi` and `weth9Abi`, and
+vns `vinuUsdOracleAbi` (the source for the next oracle deploy; deployed oracles use
+`vinuUsdOraclePreCeilingAbi`). Points to know when replacing a hand-made copy:
 
 - `controllerAbi` from `@vinu/registry/abis/vinufinance` matches all 40 selectors of
   the deployed VinuFinance Controller. `requestTokenDistributionExact` is not

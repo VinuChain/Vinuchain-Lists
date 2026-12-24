@@ -88,7 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `undefined` for it rather than reporting the tier unavailable. The `FeeTier` type makes
   `tickSpacing.current` a required number. Generation tags must name a real month
   (`legacy-YYYY-01` to `-12`).
-- `docs/consumers.md`: migration map for VinuSwap-Frontend.
+- `docs/consumers.md`: which export to import for each kind of data, with notes for migrating an
+  app and for readers of `info.json`.
 - Manual `publish-npm.yml` workflow (dry run by default). A read-only check job validates, tests
   and packs; a separate publish job, the only one with an OIDC token, runs only for a real publish
   from main in the `npm` environment (restrict its deployment branches to main). It publishes with
@@ -107,8 +108,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - VinuSwap roles (`contractRoles`) resolve by contract name in each generation rather than by
   artifact, so a row with its own artifact still fills its role.
-- `docs/consumers.md` describes the package's exports by kind of data instead of mapping one
-  app's files.
 - The EIP-1967 implementation slot is read strictly by `validate:onchain`,
   `validate:package:live` and `npm run capture:codehashes` (`parseEip1967Slot`): only an all-zero
   slot means "not a proxy", and any other answer must be 32 bytes with the upper 12 zero. A short,

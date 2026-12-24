@@ -39,6 +39,11 @@ const getPool: FunctionName<typeof vinuSwapFactoryAbi> = 'getPool';
 const legacyCreate: FunctionName<typeof controllerLegacy202406Abi> = 'createPool';
 // @ts-expect-error the 2024-06 Controller has no default tick spacing
 const legacyNoDefault: FunctionName<typeof controllerLegacy202406Abi> = 'defaultTickSpacing';
+// Its createPool predates sqrtPriceX96: six inputs, not the current seven.
+type LegacyCreatePoolInputs = Extract<(typeof controllerLegacy202406Abi)[number], { type: 'function'; name: 'createPool' }>['inputs'];
+const legacyCreateArity: LegacyCreatePoolInputs['length'] = 6;
+// @ts-expect-error the legacy createPool has no seventh (sqrtPriceX96) input
+const legacyCreateArity7: LegacyCreatePoolInputs['length'] = 7;
 // @ts-expect-error not a factory function
 const notAFunction: FunctionName<typeof vinuSwapFactoryAbi> = 'swapExactTokens';
 const sameModule: typeof vinuSwapFactoryAbi = abis.vinuswap.vinuSwapFactoryAbi;
@@ -73,6 +78,6 @@ const legacySpacing: number | undefined = firstTier.tickSpacing['legacy-2024-06'
 const noCurrent: FeeTier = { fee: 1, label: 'x', tickSpacing: {} };
 
 export {
-  factory, asAddress, legacyController, legacyCreate, legacyNoDefault, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, chainId, rpc, multicall,
+  factory, asAddress, legacyController, legacyCreate, legacyNoDefault, legacyCreateArity, legacyCreateArity7, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, chainId, rpc, multicall,
   wvcDecimals, status, firstFee, spacing, tokenCount, currentSpacing, legacySpacing, noCurrent,
 };
