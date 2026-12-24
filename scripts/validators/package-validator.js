@@ -219,10 +219,15 @@ function checkVinuswap(model) {
 
 // What solc writes for each key of its metadata map (docs.soliditylang.org, "Contract Metadata";
 // CompilerStack::createCBORMetadata): the IPFS multihash (34 bytes), a Swarm hash (32 bytes), the
-// compiler version as 3 bytes for a release or as text for a prerelease, and `experimental: true`.
-const SOLC_VERSION_TEXT = /^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$/;
+// compiler version as 3 bytes for a release or as text for a prerelease (Version.cpp's
+// VersionStringStrict: `-prerelease`, then `+commit.hash`), and `experimental: true`. And the keys
+// together, as solc's versions write them: at most one hash; `bzzr0` alone (before 0.5.9) or `solc`
+// with `bzzr0`, `bzzr1`, `ipfs` or no hash (bytecodeHash none); `experimental` with any of those.
+// The limit: the 32 hash bytes can be anything, so code placed inside a hash still decodes as one;
+// no format check can tell it apart (Opus R44-2).
+const SOLC_VERSION_TEXT = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?(\+commit\.[0-9a-f]+)?$/;
 const METADATA_VALUES = {
-  ipfs: (v) => v.major === 2 && v.value === 34,
+  ipfs: (v, hash) => v.major === 2 && v.value === 34 && hash.startsWith('\x12\x20'), // sha2-256 multihash
   bzzr0: (v) => v.major === 2 && v.value === 32,
   bzzr1: (v) => v.major === 2 && v.value === 32,
   solc: (v, text) => (v.major === 2 && v.value === 3) || (v.major === 3 && SOLC_VERSION_TEXT.test(text)),
@@ -231,8 +236,9 @@ const METADATA_VALUES = {
 
 // Where the Solidity metadata starts, or the code's length when there is none. The last two bytes
 // are the metadata's length, and the bytes before them must decode exactly as solc's CBOR map:
-// each key one solc writes, once, with the value solc writes for it (METADATA_VALUES). Codex WH-AI
-// R43 1 and R44 1, Neon substitute R14 1: bytes that only look like a map, followed by code, are not one.
+// each key one solc writes, once, with the value solc writes for it (METADATA_VALUES), in a set of
+// keys solc writes. Codex WH-AI R43 1, R44 1 and R45 1, Neon substitute R14 1 and R16 2: bytes that
+// only look like a map, followed by code, are not one.
 function metadataStart(bytes) {
   if (bytes.length < 2) return bytes.length;
   const length = (bytes[bytes.length - 2] << 8) | bytes[bytes.length - 1];
@@ -244,14 +250,16 @@ function metadataStart(bytes) {
   // beyond the code) leaves p beyond its end, which the last test rejects. No length (0x0000) puts the
   // map head on the length's first byte, 0x00, which is no map.
   //
-  // One CBOR head: its major type and argument. solc writes an argument inline or in one more byte
-  // (0x58, 0x78: CompilerStack's MetadataCBOREncoder), never wider.
+  // One CBOR head: its major type and argument. solc writes an argument inline, or in one more byte
+  // (0x58, 0x78: CompilerStack's MetadataCBOREncoder) only when it is 24 or more; never wider.
   const head = () => {
     const b = bytes[p++];
     const info = b & 31;
     let value = info;
-    if (info === 24) value = bytes[p++];
-    else if (info > 24) return null;
+    if (info === 24) {
+      value = bytes[p++];
+      if (value < 24) return null; // Opus R44-1: solc writes a shorter argument inline
+    } else if (info > 24) return null;
     return { major: b >> 5, value, b };
   };
   const string = (n) => {
@@ -260,7 +268,7 @@ function metadataStart(bytes) {
     return s;
   };
   const map = head();
-  if (!map || map.major !== 5 || map.value === 0) return bytes.length;
+  if (!map || map.major !== 5) return bytes.length; // an empty map fails the key test below
   const seen = new Set();
   for (let k = 0; k < map.value; k += 1) {
     const key = head();
@@ -273,6 +281,8 @@ function metadataStart(bytes) {
     const text = value.major === 2 || value.major === 3 ? string(value.value) : '';
     if (!METADATA_VALUES[name](value, text)) return bytes.length;
   }
+  const hashes = ['ipfs', 'bzzr0', 'bzzr1'].filter((k) => seen.has(k)).length;
+  if (hashes > 1 || !(seen.has('solc') || seen.has('bzzr0'))) return bytes.length;
   return p === end ? start : bytes.length;
 }
 

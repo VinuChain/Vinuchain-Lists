@@ -505,17 +505,20 @@ design (the newer push's run releases the new tip), so what must be green is the
 Only then read the latest release's `Registry commit`. It must contain the merge, be a commit
 `main` itself pointed at, and carry the registry `main` carries now: after `git fetch origin main`,
 `git merge-base --is-ancestor <merge> <registry commit>`, `git rev-list --first-parent origin/main |
-grep -qx <registry commit>` and `git diff --quiet <registry commit> origin/main -- tokens contracts
-schemas registry scripts/build-tokenlist.js scripts/utils/safe-json.js` all succeed (those paths
-are the ones the workflow's change check reads). A push run releases the tip of `main`, so its commit is on that first-parent line. A push
+grep -qx <registry commit>` and `git diff --quiet <registry commit> origin/main -- :/tokens :/contracts
+:/schemas :/registry :/scripts/build-tokenlist.js :/scripts/utils/safe-json.js` all succeed (those
+paths are the ones the workflow's change check reads; `:/` makes them start at the repository root
+from any folder). A push run releases the tip of `main`, so its commit is on that first-parent line. A push
 after the merge, before its run read `main`, is released instead and already contains the merge. A
 commit on a side branch that forked after the merge passes the first test but not the second, even
 once that branch is merged into `main` (it is then an ancestor of `main`, but never its tip). If
 the first or second test fails, an older or unrelated run published last. If only the third fails,
-a release published after a newer registry change was released: a manual run has its own queue and
-no check that its commit is still the tip, so a recovery started before a push can publish after
-that push's release, and its older commit passes the first two tests (Codex WH-AI R44 2). In either
-case, run the workflow manually from `main` in the Actions tab: a manual run always releases,
+the published registry differs from `main`'s: either a registry change reached `main` after the active-run check, and its run has not released
+yet, or a release was published after a newer registry change was released: a manual run has its
+own queue and no check that its commit is still the tip, so a recovery started before a push can
+publish after that push's release, and its older commit passes the first two tests (Codex WH-AI R44
+2). Repeat the active-run check first: if a run is listed, wait for it and test again. Otherwise,
+and whenever the first or second test fails, run the workflow manually from `main` in the Actions tab: a manual run always releases,
 whatever changed (a re-run of a push run does not, when nothing release-relevant differs from that
 release). Then repeat the active-run check and all three tests, and run it again until they pass. All of this matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
