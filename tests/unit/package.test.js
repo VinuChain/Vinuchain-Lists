@@ -232,8 +232,10 @@ describe('@vinu/registry package', function () {
       { type: 'function', name: 'forceTokenSnapshotCheck', inputs: [{ type: 'address' }], outputs: [], stateMutability: 'nonpayable' },
       { type: 'event', name: 'Deposit', inputs: [{ type: 'address', indexed: true }], anonymous: false },
     ];
-    // Solidity metadata: a CBOR map (0xa2 ...) and its length in the last two bytes.
+    // Solidity metadata: a CBOR map and its length in the last two bytes. REAL_METADATA is VitaInu's
+    // (solc 0.8.18): {ipfs: <34 bytes>, solc: 0x000812}.
     const metadata = (body) => body + (body.length / 2).toString(16).padStart(4, '0');
+    const REAL_METADATA = 'a26469706673582212209d4fb54d6e64e32b2c832f7839e3f18a5e67b4affea29555725815fd3f22200b64736f6c63430008120033';
 
     it('finds PUSH4 and zero-led PUSH3 selectors and ignores events', () => {
       // cc7a262e = stakedToken(), 0x115269 = forceTokenSnapshotCheck(address) via PUSH3
@@ -254,8 +256,10 @@ describe('@vinu/registry package', function () {
       expect(pv.selectorCoverage(abi, asm(SELECTOR, '64acc7a262ef', REVERT)).present).to.deep.equal([]);
       // The bytes `63 cc7a262e` (PUSH4 stakedToken) as the data of a PUSH32 are skipped whole.
       expect(pv.selectorCoverage(abi, asm(SELECTOR, '7f' + '63cc7a262e'.padEnd(64, '0'), REVERT)).present).to.deep.equal([]);
-      // A push cut off by the end of the code is no constant.
-      expect(pv.selectorCoverage(abi, '0x63cc7a26').present).to.deep.equal([]);
+      // A push cut off by the end of the code is no constant: padded, `63 115269` would read as
+      // forceTokenSnapshotCheck (Opus R42-2, Codex WH-AI R43 4).
+      expect([...pv.pushedSelectors('0x63115269')]).to.deep.equal([]);
+      expect(pv.selectorCoverage(abi, '0x63115269').present).to.deep.equal([]);
       // PUSH4 0xff115269 is not forceTokenSnapshotCheck (0x00115269): the value must agree in all four bytes.
       expect(pv.selectorCoverage(abi, asm(SELECTOR, '63ff115269', REVERT)).present).to.deep.equal([]);
     });
@@ -264,15 +268,40 @@ describe('@vinu/registry package', function () {
       expect([...pv.pushedSelectors('0x6211526961abcd60015f')]).to.deep.equal(['00115269', '0000abcd', '00000001', '00000000']);
     });
 
-    it('stops at the Solidity metadata', () => {
-      // stakedToken's PUSH4 inside the CBOR metadata (`a2 64 'ipfs' ...`) is not code.
-      const meta = metadata('a264697066735863cc7a262e');
-      expect(pv.selectorCoverage(abi, '0x' + '5f5ffd' + meta).present).to.deep.equal([]);
+    it('stops at the Solidity metadata, and only at a map that decodes as solc writes it', () => {
+      // stakedToken's PUSH4 inside a real trailer's IPFS hash is not code: `63 cc7a262e` replaces
+      // four hash bytes, which keeps the map well formed.
+      const hashed = REAL_METADATA.replace('9d4fb54d6e', '63cc7a262e');
+      expect(pv.metadataStart(Buffer.from('5f5ffd' + hashed, 'hex'))).to.equal(3);
+      expect(pv.selectorCoverage(abi, '0x5f5ffd' + hashed).present).to.deep.equal([]);
       // The same bytes before metadata are found; code with no metadata is scanned to its end.
-      expect(pv.selectorCoverage(abi, '0x63cc7a262e50' + meta).present).to.deep.equal(['stakedToken']);
+      expect(pv.selectorCoverage(abi, '0x63cc7a262e50' + REAL_METADATA).present).to.deep.equal(['stakedToken']);
       expect(pv.selectorCoverage(abi, '0x63cc7a262e50').present).to.deep.equal(['stakedToken']);
-      // A last two bytes that do not point at a CBOR map leave the code whole.
-      expect(pv.selectorCoverage(abi, '0x63cc7a262e0003').present).to.deep.equal(['stakedToken']);
+      // A {bzzr1, experimental, solc} map (solc 0.5 and 0.6, experimental features on) decodes too.
+      const bzzr = 'a365627a7a72315820' + '11'.repeat(32) + '6c6578706572696d656e74616cf564736f6c6343000511';
+      expect(pv.metadataStart(Buffer.from('00' + metadata(bzzr), 'hex'))).to.equal(1);
+      // Last bytes that only look like metadata leave the code whole (Codex WH-AI R43 1, Neon substitute
+      // R14 1, Opus R42-2). The reviewers' cases hide a real PUSH4 behind a map head in push data or
+      // followed by code.
+      for (const code of ['0x60a05063cc7a262e50610009', '0x600456a05b63cc7a262e50000009', '0x60a063cc7a262e500007']) {
+        expect(pv.selectorCoverage(abi, code).present, code).to.deep.equal(['stakedToken']);
+      }
+      // And each rule of the decoder: an empty map, a map head of 0xb8 or more, a key solc never writes,
+      // a value that is no string or boolean, a map with bytes left over, a string past the end, a
+      // reserved argument size (0x5c), and a length past the start of the code.
+      for (const trailer of [
+        metadata('a0'),
+        metadata('b8' + REAL_METADATA.slice(2, -4)),
+        metadata('a1646162636443000812'),
+        metadata('a164736f6c6301'),
+        metadata('a164736f6c634300081200'),
+        metadata('a164736f6c634300'),
+        metadata('a164736f6c635c' + '00'.repeat(28)),
+        'ffff',
+      ]) {
+        const bytes = Buffer.from('63cc7a262e' + trailer, 'hex');
+        expect(pv.metadataStart(bytes), trailer).to.equal(bytes.length);
+      }
     });
 
     it('counts a selector found in any of several codes (a proxy shell and its implementation)', () => {

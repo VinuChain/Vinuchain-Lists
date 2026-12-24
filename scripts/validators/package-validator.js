@@ -220,23 +220,63 @@ function checkVinuswap(model) {
 /**
  * The selector-width constants a contract's code pushes: a linear scan, not an analysis of
  * the dispatcher. It walks the code one instruction at a time, so push data is never read as
- * instructions, and stops at the Solidity metadata (a CBOR map whose length is the code's
- * last two bytes). Each PUSH1 to PUSH4 value is one 4-byte constant, left-padded with zeros, so
- * a selector with leading zero bytes, which solc pushes with a shorter PUSH, is found too;
- * PUSH0 is 0x00000000.
+ * instructions, and stops at the Solidity metadata (see metadataStart). Each PUSH1 to PUSH4
+ * value is one 4-byte constant, left-padded with zeros, so a selector with leading zero bytes,
+ * which solc pushes with a shorter PUSH, is found too; PUSH0 is 0x00000000.
  *
  * The limit, by design: this finds a constant that appears in the code, not a function that is
- * dispatched. A selector used only as data (to call another contract, say) reads present, and
- * an ABI that is wrong but shares most of its selectors with the deployed code passes. The
- * pinned codeHash and implCodeHash are what tie a row to its exact bytecode; this check only
- * catches an ABI attached to the wrong contract.
+ * dispatched. A selector the code only uses as data reads present: one it passes to another
+ * contract, and every selector of a child contract whose creation code it embeds (a factory
+ * carries its pools' selectors). So an ABI that is wrong but shares most of its selectors with
+ * the code passes, with a warning or with none. The pinned codeHash ties a row's address to its
+ * exact bytecode; it says nothing about which ABI is attached, so a wrong ABI on a row whose
+ * address and code are right is caught only by this check or by review.
  */
+// The keys solc writes into its metadata map (docs.soliditylang.org, "Contract Metadata").
+const METADATA_KEYS = new Set(['ipfs', 'bzzr0', 'bzzr1', 'solc', 'experimental']);
+
+// Where the Solidity metadata starts, or the code's length when there is none. The last two bytes
+// are the metadata's length, and the bytes before them must decode exactly as solc's CBOR map:
+// text keys solc writes, each with a byte string, a text string or a boolean (Codex WH-AI R43 1,
+// Neon substitute R14 1: a byte that only looks like a map's head, followed by code, is not one).
 function metadataStart(bytes) {
   if (bytes.length < 2) return bytes.length;
   const length = (bytes[bytes.length - 2] << 8) | bytes[bytes.length - 1];
-  const start = bytes.length - 2 - length;
-  // A CBOR map (major type 5) of at most 23 entries: 0xa0 to 0xb7.
-  return length > 0 && start >= 0 && bytes[start] >= 0xa0 && bytes[start] <= 0xb7 ? start : bytes.length;
+  const end = bytes.length - 2;
+  const start = end - length;
+  if (length === 0 || start < 0) return bytes.length;
+  let p = start;
+  // One CBOR head: its major type and argument (an argument of up to two bytes, as solc writes).
+  const head = () => {
+    if (p >= end) return null;
+    const b = bytes[p++];
+    const info = b & 31;
+    let value = info;
+    if (info === 24) {
+      if (p + 1 > end) return null;
+      value = bytes[p++];
+    } else if (info === 25) {
+      if (p + 2 > end) return null;
+      value = (bytes[p] << 8) | bytes[p + 1];
+      p += 2;
+    } else if (info > 25) return null;
+    return { major: b >> 5, value, b };
+  };
+  const map = head();
+  if (!map || map.major !== 5 || map.value === 0) return bytes.length;
+  for (let k = 0; k < map.value; k += 1) {
+    const key = head();
+    if (!key || key.major !== 3) return bytes.length;
+    const name = bytes.subarray(p, p + key.value).toString('latin1');
+    p += key.value;
+    if (!METADATA_KEYS.has(name)) return bytes.length;
+    const value = head();
+    if (!value) return bytes.length;
+    // A string that runs past the end leaves p beyond it, which the last test rejects.
+    if (value.major === 2 || value.major === 3) p += value.value;
+    else if (value.b !== 0xf4 && value.b !== 0xf5) return bytes.length;
+  }
+  return p === end ? start : bytes.length;
 }
 
 function pushedSelectors(code) {
@@ -274,7 +314,7 @@ function selectorCoverage(abi, code) {
   return { present, missing, total: present.length + missing.length };
 }
 
-/** 'error': under half the ABI's functions are deployed (wrong ABI or address); 'warn': some are missing. */
+/** 'error': under half the ABI's selectors appear in the code (wrong ABI or address); 'warn': some are missing. */
 function classifyCoverage({ present, missing, total }) {
   if (!total) return 'ok';
   if (present.length * 2 < total) return 'error';
@@ -398,4 +438,5 @@ module.exports = {
   selectorCoverage,
   classifyCoverage,
   pushedSelectors,
+  metadataStart,
 };

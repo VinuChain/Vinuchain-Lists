@@ -37,9 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   left-padded, so selectors with leading zero bytes are found). Fewer than half of an ABI's
   selectors present is an error (wrong ABI or wrong address); any missing one is a warning. It
   finds a constant that appears in the code, not a function that is dispatched: a selector the
-  code only uses as data (to call another contract) reads present, so a wrong ABI that shares
-  most of its constants with the code passes. The pinned `codeHash` and `implCodeHash` are what
-  tie a row to its exact bytecode. A proxy is checked against its shell and EIP-1967
+  code only uses as data reads present (one it passes to another contract, and every selector of
+  a child whose creation code it embeds: a VinuSwap factory carries all 26 pool selectors), so a
+  wrong ABI that shares most of its constants with the code passes, with a warning or with none.
+  The pinned `codeHash` ties a row's address to its exact bytecode but says nothing about the ABI
+  attached to it, so a wrong ABI on a row whose address and code are right is caught only by
+  this check or by review. Metadata is stripped only when the trailer decodes exactly as solc's
+  CBOR map, so code that merely ends in bytes like a length is scanned whole. A proxy is checked against its shell and EIP-1967
   implementation together, using the bytes whose code hashes were just checked, read once, so an
   upgrade between two reads cannot make the two checks cover different code.
 - `getTokenStatus` returns `'blacklisted'` before `'verified'`, so a token in both lists fails
