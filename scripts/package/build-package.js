@@ -347,7 +347,11 @@ function generateSources(model) {
     ...indexModule(model),
   };
   for (const [slug, abis] of Object.entries(model.abis)) {
-    files[`abis/${slug}.mts`] = abiModule(slug, abis);
+    const file = `abis/${slug}.mts`;
+    if (Object.keys(files).some((f) => f.toLowerCase() === file.toLowerCase())) {
+      throw new Error(`${file} would replace another generated module (see bindingProblems)`);
+    }
+    files[file] = abiModule(slug, abis);
   }
   return files;
 }
@@ -386,7 +390,28 @@ function exportedNames(source, file) {
 // other module's exports, so a schema-valid key can still break the build: a reserved word (`class`), a name
 // chains.mts itself declares (`getChain`), or one another root module exports (`tokens`) (Neon substitute
 // R9 3). Returns one message per problem; `validate:package` and the build both report them.
+// ABI module paths a project's `abis/<slug>.mts` must not take, compared case-insensitively (Windows and
+// macOS checkouts): `index` is the shared `abis` namespace (Neon substitute R12 1).
+const RESERVED_ABI_FILES = new Set(['index']);
+
+function abiPathProblems(model) {
+  const problems = [];
+  const byFile = new Map();
+  for (const slug of Object.keys(model.abis)) {
+    const file = slug.toLowerCase();
+    if (RESERVED_ABI_FILES.has(file)) problems.push(`project ${slug}: its ABI module abis/${slug}.mjs would replace the shared abis/index.mjs`);
+    byFile.set(file, [...(byFile.get(file) || []), slug]);
+  }
+  for (const [file, slugs] of byFile) {
+    if (slugs.length > 1) problems.push(`projects ${slugs.join(', ')}: all write abis/${file}.mjs on a case-insensitive file system`);
+  }
+  return problems;
+}
+
 function bindingProblems(model) {
+  // A path collision overwrites a generated module, so nothing below can be read from the output.
+  const paths = abiPathProblems(model);
+  if (paths.length) return paths;
   const files = generateSources(model);
   const rootModules = ['types.mts', 'chains.mts', 'tokens.mts', 'contracts.mts', 'vinuswap.mts'];
   const declared = new Map([['abis', ['index.mts']]]);

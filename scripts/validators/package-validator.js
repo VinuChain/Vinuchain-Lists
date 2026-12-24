@@ -501,7 +501,9 @@ const WIDENED_NONZERO = 'WN';
 // A lost number that may be the selector plus an amount the analysis lost: a difference of a value
 // that may be the selector, widened at a loop head (`v := add(v, 1)` a hundred times). Compared with
 // a constant where the dispatcher's cases count, it may be a case on any selector: `lost` (Codex
-// WH-AI R40 2). Arithmetic of it with constants keeps it.
+// WH-AI R40 2). Arithmetic of it with constants keeps it, and so do its comparisons with constants
+// and its test for zero: a jump on any of them is derived (both sides go on as bodies, where cases
+// are hidden), never a case (Codex WH-AI R41 3).
 const WIDENED_SHIFTED = 'WQ';
 // `T`: a value computed only from the selector the dispatcher holds (or a comparison of it) and
 // constants, in a way the analysis does not model (`mul(sel, 3)`, `lt(add(sel, 1), 5)`). It is no
@@ -509,9 +511,21 @@ const WIDENED_SHIFTED = 'WQ';
 // the cases after it are hidden and never count (as in a possible body), and a function behind
 // it reads as incomplete, neither present nor missing (Codex WH-AI R39 1 to 5).
 const DERIVED = 'T';
+// The selector's high bits read from the calldata word (`shr(240, calldataload(0))`, a division by a
+// larger power of two, `byte(0, calldataload(0))`; the optimizer's form of `shr(16, sel)`), or the
+// word, raw or shifted by fewer bits, tested against constants (`and(shr(222, w), 0x3fffffffc)`, the
+// optimizer's `mul(sel, 4)`; `lt(w, c)`; a mask of its high bytes: Opus R40-2): a jump on
+// it sends both sides on as possible bodies, so cases behind it are hidden and read as incomplete
+// (Opus R39-2), but is no case itself, so a Solidity fallback's own `msg.sig` filter, after the
+// dispatcher, does not make the check incomplete (Codex WH-AI R41 2, 5). A dispatcher that decides a
+// function by such bits alone, with no case on the whole selector, reads it as missing (#126).
+const DERIVED_WORD = 'TW';
 // The selector's word read again while the selector is held (see the main loop).
 const REREAD_WORD = 'CD0:r';
 // Whether a value is 2**k for 224 < k < 256 (a division that keeps only the selector's high bits).
+ // A BYTE operand with a known bound or source: the word, the selector or a value derived from it, or an
+// unmodelled value.
+const byteOperand = (x) => x.startsWith('CD0:') || x.startsWith('CS:') || (!isMaybe(x) && (isSelector(x) || isHeldDerived(x))) || x === '?';
 const powerOfTwoAbove224 = (v) => v > 1n << 224n && v < 1n << 256n && (v & (v - 1n)) === 0n;
 // A true/false proposition: a comparison of the selector (`e`, `n`), held or maybe, the selector
 // compared with a lost number (`L:e`, `L:n`), or a range or length test. Its value is 1 or 0.
@@ -636,7 +650,9 @@ const isRanged = (token) => /^B:[0-9a-f]*:s$/.test(token) || token.startsWith('X
 const rangeToken = (lo, hi) => {
   const wrap = (v) => ((v % TWO_POW_256) + TWO_POW_256) % TWO_POW_256;
   const [l, h] = [wrap(lo), wrap(hi)];
-  return h - l === hi - lo ? `X:${l.toString(16)}:${h.toString(16)}` : DERIVED;
+  if (h - l !== hi - lo) return DERIVED;
+  // A range of one value is that value (Codex WH-AI R41 7: `sub(add(and(sel, 0x100000000), 1), 1)`).
+  return l === h ? constToken(l) : `X:${l.toString(16)}:${h.toString(16)}`;
 };
 // The two values and the proposition of a two-valued token or a proposition (1 and 0), else null.
 const valuesOf = (token) => (token.startsWith('V:') ? parseTwoValued(token) : isProposition(token) ? [1n, 0n, token] : null);
@@ -652,10 +668,24 @@ const unknownFrom = (...inputs) => (inputs.some(isWidened) ? WIDENED_OFFSET : '?
 // Pure arithmetic and comparison (0x01 to 0x1d) on a value that is not a constant: lost when an
 // input was lost, otherwise unknown.
 // Computed only from the held selector (or values derived from it) and constants: `T`.
+// The calldata word read whole or shifted by fewer than 224 bits (`CD0:`, `CS:`) holds the selector's
+// bits: computed from it and constants only, as from its high bits, it is `TW` (Opus R40-2: the
+// optimizer writes `mul(sel, 4) == 4` as `and(shr(222, w), 0x3fffffffc) == 4`, and `lt(w, c)` tests
+// the selector's high bits). Its high bits (`TW`) with the held selector are `T` (`add(sel, shr(240,
+// w))`); the selector met with the word itself is not (`eq(sel, w)`, Codex WH-AI R36 3), so it stays `?`.
+const isRawWord = (t) => t.startsWith('CD0:') || t.startsWith('CS:');
+const isWordDerived = (t) => t === DERIVED_WORD || isRawWord(t);
+// Inputs computed from the held selector, its high bits and constants only, with the selector among them.
+const heldOnly = (inputs) => inputs.some(isHeldDerived) && inputs.every((t) => isHeldDerived(t) || t === DERIVED_WORD || isConst(t));
+// Inputs computed from the selector's word (whole, shifted or its high bits) and constants only.
+const wordOnly = (inputs) => inputs.some(isWordDerived) && inputs.every((t) => isWordDerived(t) || isConst(t));
+// The lowest bit the selector occupies in the word (224) or in the word shifted by `bits` (224 - bits).
+const selectorBitAt = (t) => (t.startsWith('CS:') ? 224n - BigInt('0x' + t.split(':')[1]) : 224n);
 const computedFrom = (...inputs) => {
   if (inputs.includes(WIDENED_SHIFTED) && inputs.every((t) => t === WIDENED_SHIFTED || isConst(t))) return WIDENED_SHIFTED;
+  if (wordOnly(inputs)) return DERIVED_WORD;
   if (inputs.some(isWidened)) return WIDENED;
-  return inputs.some(isHeldDerived) && inputs.every((t) => isHeldDerived(t) || isConst(t)) ? DERIVED : '?';
+  return heldOnly(inputs) ? DERIVED : '?';
 };
 const isArithmetic = (op) => op >= 0x01 && op <= 0x1d;
 const TWO_POW_224 = 'C:1' + '0'.repeat(56);
@@ -741,6 +771,10 @@ const negateLengthTest = (token) => {
 // R33-5, Codex WH-AI R35 2); `y` for a `v` value masked to four bytes (Codex WH-AI R36 4);
 // `-` otherwise.
 const isSelector = (token) => token.startsWith('S:');
+// A jump destination computed from the selector, a lost value, a two-valued value or the selector's
+// high bits: the code it reaches is not followed, so cases there may be missed (Opus R39-3, Codex WH-AI
+// R41 6: `jump(add(11, mul(8, gt(calldatasize(), 3))))`).
+const computedDestination = (d) => isWidened(d) || isHeldDerived(d) || d.startsWith('V:') || d.startsWith('X:') || d === DERIVED_WORD;
 const isSelectorConst = (token) => {
   const v = constValue(token);
   return v !== null && v.length <= 8;
@@ -902,6 +936,13 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
   // fallback loop's `require(i != msg.data.length)`).
   const lengthFrom = (guard, inputs, equality = false) => {
     if (!equality && guard === NO_GUARD && inputs.includes('CDS') && inputs.some(isWidened)) lengthLost = true;
+    // A value derived from the held selector (a comparison of it, `T`, a bound) met with a lost
+    // number in a dispatcher opcode's rule: the result is lost, and the derived value it consumed may
+    // have been the dispatcher's last, so the path may end as the fallback before the cases after it.
+    // It is `lost`, as for other arithmetic (see hasSelector). Found by the round 41 mutation run:
+    // `and(iszero(w), eq(sel, f))`, w the selector plus a lost amount, then g's case (Hardhat: g() 43).
+    // The selector itself has lostCompare's rules.
+    if (inputs.some(isWidened) && inputs.some((t) => !isMaybe(t) && !isSelector(t) && (t.startsWith('L:') || isHeldDerived(t)))) lost = true;
     return computedFrom(...inputs);
   };
   // Arithmetic: as lengthFrom, but a value that may be the selector stays one (see isLostSelector).
@@ -1131,7 +1172,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           lengthLost = true;
           return WIDENED;
         }
-        if (t.startsWith('V:')) return isMaybe(t) ? WIDENED : DERIVED;
+        // A two-valued test of a value that may be the selector keeps that, as a difference does: it may
+        // be a case on any selector (Codex WH-AI R41 4).
         return isMaybe(t) ? WIDENED_SHIFTED : DERIVED;
       }
       if (t === 'CDS' || t.startsWith('G:')) lengthLost = true;
@@ -1201,6 +1243,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
       const [op, immediate] = ops[k];
       // The selector, or a pending comparison of it, is dispatcher state.
       const hasSelector = stack.some((t) => !isMaybe(t) && (t.startsWith('L:') || isHeldDerived(t)));
+      // An extracted selector itself, not only a value derived from one (Codex WH-AI R41 2: high bits
+      // read before the extraction).
+      const selectorHeld = stack.some((t) => isSelector(t) && !isMaybe(t));
       if (hasSelector) had = true;
       // The selector was popped: the fallback. A value that may be the selector, still waiting
       // for its comparison, keeps the path going (Codex WH-AI R35 1, Opus R34-2: a second
@@ -1321,12 +1366,14 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const inputs = effect ? stack.slice(stack.length - effect[0]) : [];
         // Arithmetic on the held selector (or values derived from it) and constants only goes on
         // as `T` (Codex WH-AI R39 3, 5).
-        const derived = isArithmetic(op) && inputs.some(isHeldDerived) && inputs.every((t) => isHeldDerived(t) || isConst(t));
-        // The selector's word read again, and a byte of it taken, go on: the optimizer rewrites
-        // `shr(16, sel)` as `shr(240, calldataload(0))` and `byte(28, sel)` as
-        // `byte(0, calldataload(0))` (Opus R39-2; see SHR, DIV and BYTE).
+        // So does arithmetic on the selector's word read before the extraction (`CD0:`, `CS:`, `TW`, see
+        // computedFrom), which ended the path before (Opus R40-2: `sub(mul(sel, 2), f)` optimized).
+        const derived = isArithmetic(op) && (heldOnly(inputs) || wordOnly(inputs));
+        // The selector's word read again goes on: the optimizer rewrites `shr(16, sel)` as
+        // `shr(240, calldataload(0))` and `byte(28, sel)` as `byte(0, calldataload(0))` (Opus R39-2;
+        // see SHR, DIV and BYTE). A byte of the word is arithmetic of the word (`derived`, above).
         const top = stack[stack.length - 1];
-        const reread = (op === 0x35 && top !== undefined && hasValue(top, '')) || (op === 0x1a && inputs.length === 2 && isConst(inputs[1]) && inputs[0].startsWith('CD0:'));
+        const reread = op === 0x35 && top !== undefined && hasValue(top, '');
         if (!derived && !reread) {
           if (!isArithmetic(op) || !inputs.some(isWidened)) break;
           if (inputs.some((t) => !isMaybe(t) && (t.startsWith('L:') || isHeldDerived(t)))) {
@@ -1376,8 +1423,6 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         if (b === undefined) break;
         // The dispatcher guard's comparisons of calldatasize with 4 (or 3).
         const lt = op === 0x10;
-        // A range test of a value that may be the selector plus a lost amount (see WIDENED_SHIFTED).
-        if (guard === LONG && [a, b].includes(WIDENED_SHIFTED) && [a, b].some(isConst)) lost = true;
         // A true/false result above 0 (`gt(eq(sel, c), 0)`, `lt(0, eq(sel, c))`) is itself, and one
         // below 1 (`lt(eq(sel, c), 1)`, `gt(1, eq(sel, c))`) its negation (Codex WH-AI R38 4).
         const truth = (x, y) => maxOf(x) === 1n && isZeroConst(y);
@@ -1436,7 +1481,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
       } else if (op === 0x35) { // CALLDATALOAD
         const offset = pop();
         if (offset === undefined) break;
-        if (hasValue(offset, '') && hasSelector) stack.push(REREAD_WORD);
+        if (hasValue(offset, '') && selectorHeld) stack.push(REREAD_WORD);
         else stack.push(hasValue(offset, '') ? `CD0:${guard === NO_GUARD && entry ? (entry === 'l' ? 'l' : 'u') : '-'}` : unknownFrom(offset));
       } else if (op === 0x1c) { // SHR(shift, value)
         const shift = pop();
@@ -1462,7 +1507,9 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           if (bits === 224n) stack.push(extracted(`CD0:${mark}`, guard === NO_GUARD && entry));
           else if (bits > 0n && bits < 224n) stack.push(`CS:${bits.toString(16)}:${mark}`);
           // Shifted further, it keeps only the selector's high bits: derived from it (Opus R39-2).
-          else if (bits > 224n && bits < 256n) stack.push(DERIVED);
+          else if (bits > 224n && bits < 256n) stack.push(DERIVED_WORD);
+          // Shifted by 256 bits or more, nothing is left: 0 (the 17-pattern test's `shr(0x7530, calldataload(0))`).
+          else if (bits >= 256n) stack.push('K:');
           else stack.push(arithmeticFrom(guard, [shift, value]));
         }
         // The selector (or a value that may be it) shifted right by a lost amount is still the
@@ -1481,15 +1528,29 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         } else if (a === WIDENED_OFFSET && hasValue(b, TWO_POW_224.slice(2))) stack.push(guard === NO_GUARD && entry ? 'S:x' : 'S:w');
         else if ((a.startsWith('CD0:') || a === WIDENED_OFFSET) && isWidened(b)) stack.push('S:v');
         else if (isSelector(a) && isWidened(b)) stack.push(a === 'S:v' ? 'S:v' : 'S:y');
-        // The word divided by a larger power of two keeps only the selector's high bits (Opus R39-2).
-        else if (a.startsWith('CD0:') && isConst(b) && powerOfTwoAbove224(bigOf(b))) stack.push(DERIVED);
+        // The word divided by a larger power of two keeps only the selector's high bits (Opus R39-2):
+        // `TW`, as any arithmetic of the word with constants is (see computedFrom).
         else stack.push(a.startsWith('CD0:') && hasValue(b, TWO_POW_224.slice(2)) ? extracted(a, guard === NO_GUARD && entry) : arithmeticFrom(guard, [a, b]));
-      } else if (op === 0x1a && stack.length >= 2 && isConst(stack[stack.length - 1]) && stack[stack.length - 2].startsWith('CD0:')) { // BYTE(i, word)
-        // One of the word's first four bytes is a byte of the selector (Opus R39-2); a later one is
-        // calldata past it.
-        const index = pop();
-        pop();
-        stack.push(bigOf(index) < 4n ? DERIVED : '?');
+      } else if (op === 0x1a && stack.length >= 2 && isConst(stack[stack.length - 1]) && byteOperand(stack[stack.length - 2])) { // BYTE(i, x)
+        // A byte is at most 255, and 0 at index 32 or more (Codex WH-AI R41 1). One of the word's
+        // first four bytes is a byte of the selector (Opus R39-2); a later one is calldata past it. The
+        // selector's bytes 0 to 27 are 0, and its last four, like a byte of a value derived from it,
+        // are bounded and derived from it.
+        const i = bigOf(pop());
+        const x = pop();
+        if (i >= 32n) stack.push('K:');
+        else if (x.startsWith('CD0:')) stack.push(i >= 4n ? 'B:ff' : DERIVED_WORD);
+        // A byte of the word shifted right by fewer than 224 bits: 0 in the bits the shift filled with
+        // zeros (from bit 256 less the shift up; the selector's bits end there), derived where it
+        // overlaps the selector's bits, and payload, bounded, below them.
+        else if (x.startsWith('CS:')) {
+          const lowBit = (31n - i) * 8n;
+          const at = selectorBitAt(x);
+          stack.push(lowBit >= at + 32n ? 'K:' : lowBit + 8n > at ? DERIVED_WORD : 'B:ff');
+        }
+        else if (isSelector(x)) stack.push(i < 28n ? 'K:' : 'B:ff:s');
+        else if (isHeldDerived(x)) stack.push('B:ff:s');
+        else stack.push('B:ff');
       } else if (op === 0x16) { // AND
         const a = pop();
         const b = pop();
@@ -1509,7 +1570,15 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         // With an even one, it is 0 (Codex WH-AI R38 3: `and(eq(sel, 1), 2)`).
         const truth = (x, y) => maxOf(x) === 1n && isConst(y);
         // Anything masked with 0 is 0 (Codex WH-AI R39 3: `and(sel, 0)` as a jump condition).
+        // The calldata word, or the word shifted by fewer than 224 bits, masked: a mask with a bit on
+        // the selector's bits keeps some of them (`TW`, Opus R40-2: `and(shr(216, w), 0xffffffff00)`
+        // for `shl(8, sel)`); one below them leaves payload, bounded by the mask.
+        const wordMask = (x, y) => isRawWord(x) && isConst(y);
         if (isZeroConst(a) || isZeroConst(b)) stack.push('K:');
+        else if (wordMask(a, b) || wordMask(b, a)) {
+          const [x, c] = wordMask(a, b) ? [a, b] : [b, a];
+          stack.push(bigOf(c) >> selectorBitAt(x) !== 0n ? DERIVED_WORD : `B:${bigOf(c).toString(16)}`);
+        }
         else if (truth(a, b) || truth(b, a)) {
           const [x, c] = truth(a, b) ? [a, b] : [b, a];
           stack.push((bigOf(c) & 1n) === 1n ? x : 'K:');
@@ -1562,9 +1631,13 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           if (op === 0x14) return v < lo || v > hi ? 'K:' : DERIVED;
           return x === a ? rangeToken(lo - v, hi - v) : rangeToken(v - hi, v - lo);
         };
-        // A lost number that may be the selector plus a lost amount, compared with a constant where
-        // the dispatcher's cases count, may be a case on any selector (Codex WH-AI R40 2).
-        if (guard === LONG && [a, b].includes(WIDENED_SHIFTED) && [a, b].some(isConst)) lost = true;
+        // A lost number that may be the selector plus a lost amount, compared with a constant, may be
+        // a case on any selector (Codex WH-AI R40 2): a jump on it is one on a value derived from the
+        // selector, so cases behind it are hidden too (Codex WH-AI R41 3). The comparison stays one
+        // until the jump, as do the value plus or less a constant and a range test of it: no rule
+        // below takes it, and computedFrom keeps it (the round 41 mutation run found a rule of its own
+        // here redundant). It is never `T`, which counts as the held selector: a path whose jump took
+        // it would end as the fallback, and the cases behind it would not be hidden.
         // SUB of the selector and any constant, four bytes or wider, is the exact difference (Codex
         // WH-AI R39 4: `sub(0x100000000, sel) == 0xd9ede010` is f()).
         const subtracted = op === 0x03 && ((isSelector(a) && isConst(b)) || (isSelector(b) && isConst(a)));
@@ -1621,12 +1694,11 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         else if (a === 'CDS') stack.push(lengthTest(0, 0)); // pre-0.4.18's guard: no calldata at all
         else if (isSelector(a)) stack.push(`Q:00000000:e:${a.slice(2)}`); // the optimizer's test for 0x00000000
         else if (a.startsWith('Q:')) stack.push(negatedTruth(a));
+        // A range holds two values or more (see rangeToken): above 0 it is never 0.
         else if (a.startsWith('X:')) stack.push(parseRange(a)[0] > 0n ? 'K:' : DERIVED);
-        // A test for zero of a value that may be the selector plus a lost amount (see WIDENED_SHIFTED).
-        else if (a === WIDENED_SHIFTED) {
-          if (guard === LONG) lost = true;
-          stack.push(WIDENED);
-        }
+        // A test for zero of a value that may be the selector plus a lost amount stays one (see the
+        // EQ rule).
+        else if (a === WIDENED_SHIFTED) stack.push(WIDENED_SHIFTED);
         // A bound is 0 or not: an unknown 0 or 1, derived from the selector if the bound was.
         else if (a.startsWith('B:')) stack.push(maxOf(a) === 0n ? 'K:1' : a.endsWith(':s') ? 'B:1:s' : 'B:1');
         else if (a.startsWith('L:')) stack.push(a.replace(/^L:[end]/, a[2] === 'e' ? 'L:n' : 'L:e'));
@@ -1637,7 +1709,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const target = jumpTarget(dest);
         // A widened destination ends a path the code may take: cases behind it may be missed.
         // So does one computed from the selector (Opus R39-3: `jump(add(base, mul(8, eq(sel, c))))`).
-        if (isWidened(dest) || isHeldDerived(dest)) lost = true;
+        if (computedDestination(dest)) lost = true;
         if (target === null) break;
         stack = tagReturns(k, stack);
         k = target;
@@ -1668,8 +1740,20 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         // A widened destination of a jump that may be taken: cases the code reaches may not
         // count (a constant-false condition never takes it: Codex WH-AI R31a 1). A widened
         // condition before any guard may be the guard's (see lostJump).
-        if ((isWidened(dest) || isHeldDerived(dest)) && !(isConst(cond) && constValue(cond) === '')) lost = true;
+        if (computedDestination(dest) && !(isConst(cond) && constValue(cond) === '')) lost = true;
         if (cond === WIDENED_NONZERO) cond = 'K:1'; // a jump on a non-zero value is taken
+        // A lost number that may be the selector plus a lost amount, tested for non-zero (Codex WH-AI R41 3).
+        if (cond === WIDENED_SHIFTED) cond = DERIVED;
+        if (cond === DERIVED_WORD) {
+          // The selector's high bits read from the word (see DERIVED_WORD): both sides go on as
+          // possible bodies, and the jump is no case.
+          const bodyGuard = guard === NO_GUARD || guard === BODY_PRE ? BODY_PRE : BODY;
+          if (target !== null) enqueue([target, stack, had, bodyGuard, false, lo, hi, slo, shi, excl]);
+          guard = bodyGuard;
+          entry = false;
+          k += 1;
+          continue;
+        }
         if ((isWidened(cond) || cond.startsWith('L:')) && guard === NO_GUARD) lostJump = true;
         if (isConst(cond)) {
           // A constant condition decides the jump: it is a JUMP, or no jump at all. Either way

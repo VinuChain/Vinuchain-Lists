@@ -139,7 +139,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `sub(t, 1)` (the optimizer's `add(t, not(0))`) is 0 or all ones, non-zero exactly when t
   is 0, and in general any arithmetic of t with constants is evaluated for t true and t false
   (`eq(sub(2, t), 1)` is t, `and(sub(lt(calldatasize(), 4), 1), 2)` is the guard's long side);
-  `lt(x, 0)` is false and `and(x, 0)` is 0; a masked value derived from the selector, less or plus
+  `lt(x, 0)` is false and `and(x, 0)` is 0; a byte is at most 255, and 0 at index 32 or more, and
+  the selector's bytes 0 to 27 are 0, and so are the bytes a right shift of the word filled
+  with zeros, while a byte below the selector's bits is payload; the word shifted by 256 bits or
+  more is 0; a range of one
+  value is that value; a masked value derived from the selector, less or plus
   a constant, keeps its bounds when it cannot wrap, so a comparison outside them is decided; the
   word shifted by constants that add up to 224 bits, a zero shift included, is the selector;
   arithmetic that leaves the selector or the word as it is, such as `shr(0, sel)`,
@@ -149,10 +153,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guard or at the unguarded entry; elsewhere with no guard only if the guard may have been lost,
   so a fallback's own `msg.sig % 3` test is not), the cases behind it hidden and the result
   incomplete, never present or missing; so do the optimizer's reads of the selector's high bits
-  from the word (`shr(240, calldataload(0))`, a division by 2^240, `byte(0, calldataload(0))`),
-  and a jump to a destination computed from the selector; and a word read at a lost offset, changed by a constant on
-  every pass of a loop, widens to a number that may be the selector plus a lost amount, which,
-  compared with a constant behind the guard, makes the result lost); or arithmetic, other than the dispatcher's
+  from the word (`shr(240, calldataload(0))`, a division by 2^240, `byte(0, calldataload(0))`)
+  and its tests of the word against constants (`mul(sel, 4)` as `and(shr(222, w), 0x3fffffffc)`,
+  `lt(w, c)`, a mask of its high bytes), where a jump sends both sides on as possible bodies, so
+  the cases behind it are hidden (a dispatcher that tests only the word's high bits, with no
+  extracted selector, still reads missing: #126); a jump to a destination computed from the
+  selector, a two-valued value or a range; any operation that meets a value derived from the
+  selector, or a comparison of it, with a lost number (at f6e445c the path ended there as the
+  fallback, with nothing marked, and 42 of 144 Hardhat-checked shapes missed a live function);
+  and a word read at a lost offset, changed by a constant on every pass of a loop, widens to a
+  number that may be the selector plus a lost amount, which, compared with a constant or tested
+  for zero, decides a jump only as a value derived from the selector does: the cases behind it
+  hidden, and behind the guard the result lost); or arithmetic, other than the dispatcher's
   own operations, on a lost value that reaches the selector, a case or a range, while
   arithmetic that does not continues (of the dispatcher's operations, `EQ`, `SUB` and `AND`
   of the selector and a lost number are lost, `DIV` and `SHR` only on the selector's word,

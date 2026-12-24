@@ -483,14 +483,24 @@ behind it, then compares the new tip with that release and publishes the next ve
 changed. Re-running a run retries. Re-running a run from before this workflow (before #116) uses that
 run's own older workflow file and its rules, which build its original commit, so do not re-run those
 once `main` has moved on; it no longer shares the queue with newer push runs. For the same reason,
-the merge that brings this workflow in waits until no release run from the older workflow is queued or
-running (`gh run list --workflow release.yml --limit 100 --json status,createdAt,headSha`): one still
-publishing after the first run of this workflow would become the latest release with older data. A
-push to `main` between that check and the merge would start one more such run, so after the merge,
-wait until every release run created before the merge's own run has finished, and only then check
-that the latest release's notes name the merge commit as `Registry commit`. If an older run published
-after it, re-run the newest push run, which compares `main` with that release and publishes the next
-version. All of this matters, because a pinned artifact that silently
+the merge that brings this workflow in waits until no release run from the older workflow is active:
+one still publishing after the first run of this workflow would become the latest release with older
+data. Ask for active runs by status, which GitHub filters on its side, so an old run re-run long after
+it was created is listed too, however far back it is:
+
+```bash
+for s in queued in_progress waiting requested pending action_required; do
+  gh run list --workflow release.yml --status "$s" --limit 1000 --json databaseId,status,createdAt,headSha
+done
+```
+
+A push to `main` between that check and the merge would start one more such run, so after the merge,
+repeat the same check until it lists nothing at all (the merge's own run included), and only then
+read the latest release's `Registry commit`. It must be the merge commit or a later commit of `main`
+(`git merge-base --is-ancestor <merge> <registry commit>`), since a push after the merge, before its
+run read `main`, is released instead and already contains the merge. If it is an older commit, an
+older run published last: re-run the newest push run, which compares `main` with that release and
+publishes the next version. All of this matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
 address) long after `main` has corrected it. Pushing a `v*` tag by hand still
 cuts that exact version, and the workflow can also be run manually from the
