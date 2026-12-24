@@ -352,6 +352,34 @@ function generateSources(model) {
   return files;
 }
 
+// Words a generated `export const <key>` cannot use (ECMAScript reserved words, in strict mode and in
+// modules, and the names strict mode forbids as bindings).
+const RESERVED = new Set(('break case catch class const continue debugger default delete do else enum export extends ' +
+  'false finally for function if import in instanceof new null return super switch this throw true try typeof var void ' +
+  'while with yield let static implements interface package private protected public await arguments eval').split(' '));
+
+// Chain keys become `export const` bindings in chains.mts, re-exported from the package root beside every
+// other module's exports, so a schema-valid key can still break the build: a reserved word (`class`), a name
+// chains.mts itself declares (`getChain`), or one another root module exports (`tokens`) (Neon substitute
+// R9 3). Returns one message per problem; `validate:package` and the build both report them.
+function bindingProblems(model) {
+  const files = generateSources(model);
+  const rootModules = ['types.mts', 'chains.mts', 'tokens.mts', 'contracts.mts', 'vinuswap.mts'];
+  const declared = new Map([['abis', ['index.mts']]]);
+  for (const file of rootModules) {
+    for (const m of files[file].matchAll(/^export\s+(?:declare\s+)?(?:const|let|function|type|interface|class|enum)\s+([A-Za-z_$][\w$]*)/gm)) {
+      declared.set(m[1], [...(declared.get(m[1]) || []), file]);
+    }
+  }
+  const problems = [];
+  for (const chain of model.chains) {
+    if (RESERVED.has(chain.key)) problems.push(`chain ${chain.id}: key "${chain.key}" is a reserved word and cannot be an export name`);
+    const where = declared.get(chain.key) || [];
+    if (where.length > 1) problems.push(`chain ${chain.id}: key "${chain.key}" collides with another export of the package root (${where.join(', ')})`);
+  }
+  return problems;
+}
+
 function writeTree(dir, files) {
   fs.rmSync(dir, { recursive: true, force: true });
   for (const [rel, content] of Object.entries(files)) {
@@ -392,7 +420,7 @@ function buildPackage({ root = ROOT } = {}) {
     throw err;
   }
   const model = loadRegistry(root);
-  const errors = checkRegistry(model, root);
+  const errors = [...checkRegistry(model, root), ...bindingProblems(model)];
   if (errors.length) {
     const err = new Error(`registry failed package checks:\n  ${errors.join('\n  ')}`);
     err.errors = errors;
@@ -427,4 +455,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { buildPackage, generateSources, lowerCamel, main };
+module.exports = { bindingProblems, buildPackage, generateSources, lowerCamel, main };

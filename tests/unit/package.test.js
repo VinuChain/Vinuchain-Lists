@@ -16,7 +16,7 @@ const { expect } = require('chai');
 const { AbiCoder, getCreate2Address, keccak256 } = require('ethers');
 
 const { loadRegistry, coingeckoIdFromUrl, ROOT } = require('../../scripts/package/load-registry');
-const { buildPackage, generateSources, lowerCamel } = require('../../scripts/package/build-package');
+const { bindingProblems, buildPackage, generateSources, lowerCamel } = require('../../scripts/package/build-package');
 const pv = require('../../scripts/validators/package-validator');
 const pkg = require('../../package.json');
 
@@ -1850,6 +1850,20 @@ describe('@vinu/registry package', function () {
       expect(lowerCamel('WETH9')).to.equal('weth9');
       expect(lowerCamel('ENSRegistry')).to.equal('ensRegistry');
       expect(lowerCamel('SFC')).to.equal('sfc');
+    });
+  });
+
+  describe('generated bindings', () => {
+    it('rejects a schema-valid chain key that is a reserved word or collides with another root export (Neon substitute R9 3)', () => {
+      const model = loadRegistry(ROOT);
+      expect(bindingProblems(model)).to.deep.equal([]);
+      for (const [key, pattern] of [['class', /reserved word/], ['getChain', /collides.*chains\.mts, chains\.mts/], ['tokens', /collides.*chains\.mts, tokens\.mts/]]) {
+        const bad = JSON.parse(JSON.stringify(model));
+        bad.chains[0].key = key;
+        const problems = bindingProblems(bad);
+        expect(problems, key).to.have.length(1);
+        expect(problems[0], key).to.match(pattern);
+      }
     });
   });
 

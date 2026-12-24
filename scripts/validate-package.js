@@ -22,12 +22,15 @@
 const { EXIT_CODES } = require('./utils/constants');
 const { loadRegistry, ROOT } = require('./package/load-registry');
 const { checkRegistry, checkRegistryLive, checkSchemas } = require('./validators/package-validator');
+const { bindingProblems } = require('./package/build-package');
 
 async function main() {
   const live = process.argv.includes('--live');
   // Schemas first: the loader assumes schema-valid JSON.
   const schemaErrors = checkSchemas(ROOT);
-  const errors = schemaErrors.length ? schemaErrors : checkRegistry(loadRegistry(ROOT), ROOT);
+  const model = schemaErrors.length ? null : loadRegistry(ROOT);
+  // Chain keys that would break the generated package (Neon substitute R9 3) fail here too, not only in the build.
+  const errors = schemaErrors.length ? schemaErrors : [...checkRegistry(model, ROOT), ...bindingProblems(model)];
   if (errors.length) {
     errors.forEach(e => console.error(`FAIL ${e}`));
     console.error(`\n${errors.length} off-chain package check(s) failed.`);

@@ -174,8 +174,9 @@ jobs:
               owner: context.repo.owner,
               repo: context.repo.repo,
               // Name the commit, so a comment from an older run is not read as the
-              // current head's (Codex WH-AI R37b 8).
-              body: `✅ All validations and tests passed at ${context.payload.pull_request.head.sha}! This submission looks good.`
+              // current head's (Codex WH-AI R37b 8), and the merge commit the checks
+              // ran on, which changes with the base (Neon substitute R9 4).
+              body: `✅ All validations and tests passed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha})! This submission looks good.`
             })
 
       - name: Comment failure
@@ -187,5 +188,5 @@ jobs:
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `❌ Validation or tests failed at ${context.payload.pull_request.head.sha}. Please check the errors above and update your submission.`
+              body: `❌ Validation or tests failed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha}). Please check the errors above and update your submission.`
             })

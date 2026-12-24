@@ -48,8 +48,13 @@ concurrency:
   # Main pushes supersede older pending main pushes (the newest commit contains
   # their registry changes), but a tag/manual run must never evict that pending
   # freshness release. Deliberate runs get unique groups; atomic tag reservation
-  # below serializes the version namespace across groups.
-  group: release-${{ github.event_name == 'push' && github.ref_type == 'branch' && 'main' || github.run_id }}
+  # below serializes the version namespace across groups. The main group is named
+  # `release-main-tip`, not the older workflow's `release-main`: re-running a run
+  # from before this workflow uses that run's own (older) workflow file, which
+  # would otherwise share the group and could replace the tip's pending run
+  # (Neon substitute R9 1). Such a re-run still follows its own older rules (see
+  # the README's release paragraph).
+  group: release-${{ github.event_name == 'push' && github.ref_type == 'branch' && 'main-tip' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -637,6 +642,11 @@ jobs:
           # meanwhile (Neon substitute R8 2). If main moved, fail here: the
           # cleanup step deletes this run's draft and frees its tag, and the
           # newer push's run, queued in this group, releases the new tip.
+          # main can still move between this fetch and the PATCH below (Neon
+          # substitute R9 2). Then this commit is published, and the newer
+          # push's run, queued behind this one in the same group, compares the
+          # new tip with this release and publishes the next version if the
+          # registry changed, so the latest release never stays older than main.
           if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE}" = "branch" ]; then
             git fetch --no-tags --quiet origin refs/heads/main
             MAIN_TIP="$(git rev-parse FETCH_HEAD)"
