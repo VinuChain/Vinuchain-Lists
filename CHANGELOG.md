@@ -43,7 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The pinned `codeHash` ties a row's address to its exact bytecode but says nothing about the ABI
   attached to it, so a wrong ABI on a row whose address and code are right is caught only by
   this check or by review. Metadata is stripped only when the trailer decodes exactly as solc's
-  CBOR map, so code that merely ends in bytes like a length is scanned whole. A proxy is checked against its shell and EIP-1967
+  CBOR map, each key once with the value solc writes for it (an IPFS or Swarm hash of its size,
+  a 3-byte release version or a version as text, `experimental: true`), so code that merely ends
+  in bytes like a length is scanned whole. A proxy is checked against its shell and EIP-1967
   implementation together, using the bytes whose code hashes were just checked, read once, so an
   upgrade between two reads cannot make the two checks cover different code.
 - `getTokenStatus` returns `'blacklisted'` before `'verified'`, so a token in both lists fails

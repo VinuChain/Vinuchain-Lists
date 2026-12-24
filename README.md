@@ -502,16 +502,22 @@ A push to `main` between that check and the merge would start one more such run,
 repeat the same check until every query succeeds and lists nothing at all (the merge's own run
 included). A push run that fails because `main` moved on before it published is superseded by
 design (the newer push's run releases the new tip), so what must be green is the newest push run.
-Only then read the latest release's `Registry commit`. It must contain the merge and be a commit
-`main` itself pointed at: after `git fetch origin main`, both `git merge-base --is-ancestor <merge>
-<registry commit>` and `git rev-list --first-parent origin/main | grep -qx <registry commit>`
-succeed. A push run releases the tip of `main`, so its commit is on that first-parent line. A push
+Only then read the latest release's `Registry commit`. It must contain the merge, be a commit
+`main` itself pointed at, and carry the registry `main` carries now: after `git fetch origin main`,
+`git merge-base --is-ancestor <merge> <registry commit>`, `git rev-list --first-parent origin/main |
+grep -qx <registry commit>` and `git diff --quiet <registry commit> origin/main -- tokens contracts
+schemas registry scripts/build-tokenlist.js scripts/utils/safe-json.js` all succeed (those paths
+are the ones the workflow's change check reads). A push run releases the tip of `main`, so its commit is on that first-parent line. A push
 after the merge, before its run read `main`, is released instead and already contains the merge. A
 commit on a side branch that forked after the merge passes the first test but not the second, even
 once that branch is merged into `main` (it is then an ancestor of `main`, but never its tip). If
-either test fails, an older or unrelated run published last. Run the workflow manually from `main`
-in the Actions tab: a manual run always releases, whatever changed (a re-run of a push run does
-not, when nothing release-relevant differs from that release). Then repeat the release checks. All of this matters, because a pinned artifact that silently
+the first or second test fails, an older or unrelated run published last. If only the third fails,
+a release published after a newer registry change was released: a manual run has its own queue and
+no check that its commit is still the tip, so a recovery started before a push can publish after
+that push's release, and its older commit passes the first two tests (Codex WH-AI R44 2). In either
+case, run the workflow manually from `main` in the Actions tab: a manual run always releases,
+whatever changed (a re-run of a push run does not, when nothing release-relevant differs from that
+release). Then repeat the active-run check and all three tests, and run it again until they pass. All of this matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
 address) long after `main` has corrected it. Pushing a `v*` tag by hand still
 cuts that exact version, and the workflow can also be run manually from the

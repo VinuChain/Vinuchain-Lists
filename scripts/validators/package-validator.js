@@ -217,6 +217,65 @@ function checkVinuswap(model) {
   return errors;
 }
 
+// What solc writes for each key of its metadata map (docs.soliditylang.org, "Contract Metadata";
+// CompilerStack::createCBORMetadata): the IPFS multihash (34 bytes), a Swarm hash (32 bytes), the
+// compiler version as 3 bytes for a release or as text for a prerelease, and `experimental: true`.
+const SOLC_VERSION_TEXT = /^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$/;
+const METADATA_VALUES = {
+  ipfs: (v) => v.major === 2 && v.value === 34,
+  bzzr0: (v) => v.major === 2 && v.value === 32,
+  bzzr1: (v) => v.major === 2 && v.value === 32,
+  solc: (v, text) => (v.major === 2 && v.value === 3) || (v.major === 3 && SOLC_VERSION_TEXT.test(text)),
+  experimental: (v) => v.b === 0xf5,
+};
+
+// Where the Solidity metadata starts, or the code's length when there is none. The last two bytes
+// are the metadata's length, and the bytes before them must decode exactly as solc's CBOR map:
+// each key one solc writes, once, with the value solc writes for it (METADATA_VALUES). Codex WH-AI
+// R43 1 and R44 1, Neon substitute R14 1: bytes that only look like a map, followed by code, are not one.
+function metadataStart(bytes) {
+  if (bytes.length < 2) return bytes.length;
+  const length = (bytes[bytes.length - 2] << 8) | bytes[bytes.length - 1];
+  const end = bytes.length - 2;
+  const start = end - length;
+  if (start < 0) return bytes.length; // a negative start fails the map test too; this keeps reads inside the code
+  let p = start;
+  // p only moves forward, so a head or string that runs past the metadata (into the length bytes or
+  // beyond the code) leaves p beyond its end, which the last test rejects. No length (0x0000) puts the
+  // map head on the length's first byte, 0x00, which is no map.
+  //
+  // One CBOR head: its major type and argument. solc writes an argument inline or in one more byte
+  // (0x58, 0x78: CompilerStack's MetadataCBOREncoder), never wider.
+  const head = () => {
+    const b = bytes[p++];
+    const info = b & 31;
+    let value = info;
+    if (info === 24) value = bytes[p++];
+    else if (info > 24) return null;
+    return { major: b >> 5, value, b };
+  };
+  const string = (n) => {
+    const s = bytes.subarray(p, p + n).toString('latin1');
+    p += n;
+    return s;
+  };
+  const map = head();
+  if (!map || map.major !== 5 || map.value === 0) return bytes.length;
+  const seen = new Set();
+  for (let k = 0; k < map.value; k += 1) {
+    const key = head();
+    if (!key || key.major !== 3) return bytes.length;
+    const name = string(key.value);
+    if (!Object.hasOwn(METADATA_VALUES, name) || seen.has(name)) return bytes.length;
+    seen.add(name);
+    const value = head();
+    if (!value) return bytes.length;
+    const text = value.major === 2 || value.major === 3 ? string(value.value) : '';
+    if (!METADATA_VALUES[name](value, text)) return bytes.length;
+  }
+  return p === end ? start : bytes.length;
+}
+
 /**
  * The selector-width constants a contract's code pushes: a linear scan, not an analysis of
  * the dispatcher. It walks the code one instruction at a time, so push data is never read as
@@ -232,53 +291,6 @@ function checkVinuswap(model) {
  * exact bytecode; it says nothing about which ABI is attached, so a wrong ABI on a row whose
  * address and code are right is caught only by this check or by review.
  */
-// The keys solc writes into its metadata map (docs.soliditylang.org, "Contract Metadata").
-const METADATA_KEYS = new Set(['ipfs', 'bzzr0', 'bzzr1', 'solc', 'experimental']);
-
-// Where the Solidity metadata starts, or the code's length when there is none. The last two bytes
-// are the metadata's length, and the bytes before them must decode exactly as solc's CBOR map:
-// text keys solc writes, each with a byte string, a text string or a boolean (Codex WH-AI R43 1,
-// Neon substitute R14 1: a byte that only looks like a map's head, followed by code, is not one).
-function metadataStart(bytes) {
-  if (bytes.length < 2) return bytes.length;
-  const length = (bytes[bytes.length - 2] << 8) | bytes[bytes.length - 1];
-  const end = bytes.length - 2;
-  const start = end - length;
-  if (length === 0 || start < 0) return bytes.length;
-  let p = start;
-  // One CBOR head: its major type and argument (an argument of up to two bytes, as solc writes).
-  const head = () => {
-    if (p >= end) return null;
-    const b = bytes[p++];
-    const info = b & 31;
-    let value = info;
-    if (info === 24) {
-      if (p + 1 > end) return null;
-      value = bytes[p++];
-    } else if (info === 25) {
-      if (p + 2 > end) return null;
-      value = (bytes[p] << 8) | bytes[p + 1];
-      p += 2;
-    } else if (info > 25) return null;
-    return { major: b >> 5, value, b };
-  };
-  const map = head();
-  if (!map || map.major !== 5 || map.value === 0) return bytes.length;
-  for (let k = 0; k < map.value; k += 1) {
-    const key = head();
-    if (!key || key.major !== 3) return bytes.length;
-    const name = bytes.subarray(p, p + key.value).toString('latin1');
-    p += key.value;
-    if (!METADATA_KEYS.has(name)) return bytes.length;
-    const value = head();
-    if (!value) return bytes.length;
-    // A string that runs past the end leaves p beyond it, which the last test rejects.
-    if (value.major === 2 || value.major === 3) p += value.value;
-    else if (value.b !== 0xf4 && value.b !== 0xf5) return bytes.length;
-  }
-  return p === end ? start : bytes.length;
-}
-
 function pushedSelectors(code) {
   const bytes = Buffer.from(String(code || '').replace(/^0x/i, ''), 'hex');
   const end = metadataStart(bytes);
