@@ -24,6 +24,11 @@ Addresses are EIP-55 checksummed. Apps that key maps by lowercase address must
 lowercase at the call site (`getToken`, `getTokenStatus` and `isBlacklistedPool`
 already compare case-insensitively).
 
+`getTokenStatus` checks the blacklist first: a token in both lists reads
+`'blacklisted'`, so it fails safe. `npm run validate:package` rejects an address
+that is both verified and blacklisted on the same chain, so the registry never
+ships that state.
+
 Generations: `current` is what new activity uses. `legacy-2024-09` and
 `legacy-2024-06` are superseded VinuSwap deployments that still hold pools and
 positions, so they need their own router, position manager and quoter. A legacy

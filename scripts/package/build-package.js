@@ -196,10 +196,13 @@ export function isBlacklistedToken(chainId: number, address: string): boolean {
   return getBlacklistedToken(chainId, address) !== undefined;
 }
 
-/** 'verified' for registry tokens, 'blacklisted' for hidden ones, 'unknown' for everything else. */
+/**
+ * 'blacklisted' for hidden tokens, 'verified' for registry tokens, 'unknown' for everything else.
+ * The blacklist wins, so a token in both lists fails safe (validate:package rejects that state).
+ */
 export function getTokenStatus(chainId: number, address: string): TokenStatus {
-  if (getToken(chainId, address)) return 'verified';
   if (getBlacklistedToken(chainId, address)) return 'blacklisted';
+  if (getToken(chainId, address)) return 'verified';
   return 'unknown';
 }
 `;

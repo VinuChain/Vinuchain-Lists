@@ -131,7 +131,7 @@ jobs:
       # Same RPC, package view: chain metadata, multicall3, blacklisted
       # tokens/pools, the Controller's live fee-tier tick spacings, and, for
       # mainnet (chain 207) contract rows, each ABI's function selectors against
-      # the deployed dispatcher (heuristic; testnet drift is tracked in #110).
+      # the constants the deployed code pushes (a linear scan; testnet drift is tracked in #110).
       - name: Run package live check
         run: npm run validate:package:live
         env:

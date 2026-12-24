@@ -486,21 +486,28 @@ once `main` has moved on; it no longer shares the queue with newer push runs. Fo
 the merge that brings this workflow in waits until no release run from the older workflow is active:
 one still publishing after the first run of this workflow would become the latest release with older
 data. Ask for active runs by status, which GitHub filters on its side, so an old run re-run long after
-it was created is listed too, however far back it is:
+it was created is listed too, however far back it is. A query that fails leaves its status unknown,
+so the check fails as a whole and the cutover waits:
 
 ```bash
-for s in queued in_progress waiting requested pending action_required; do
-  gh run list --workflow release.yml --status "$s" --limit 1000 --json databaseId,status,createdAt,headSha
-done
+(
+  for s in queued in_progress waiting requested pending action_required; do
+    gh run list --workflow release.yml --status "$s" --limit 1000 --json databaseId,status,createdAt,headSha || exit 1
+  done
+) || { echo "A status query failed: the active runs are unknown. Do not cut over; run the check again." >&2; false; }
 ```
 
 A push to `main` between that check and the merge would start one more such run, so after the merge,
-repeat the same check until it lists nothing at all (the merge's own run included), and only then
-read the latest release's `Registry commit`. It must be the merge commit or a later commit of `main`
-(`git merge-base --is-ancestor <merge> <registry commit>`), since a push after the merge, before its
-run read `main`, is released instead and already contains the merge. If it is an older commit, an
-older run published last: re-run the newest push run, which compares `main` with that release and
-publishes the next version. All of this matters, because a pinned artifact that silently
+repeat the same check until every query succeeds and lists nothing at all (the merge's own run
+included). A push run that fails because `main` moved on before it published is superseded by
+design (the newer push's run releases the new tip), so what must be green is the newest push run.
+Only then read the latest release's `Registry commit`. It must contain the merge and be on `main`:
+after `git fetch origin main`, both `git merge-base --is-ancestor <merge> <registry commit>` and
+`git merge-base --is-ancestor <registry commit> origin/main` succeed. A push after the merge, before
+its run read `main`, is released instead and already contains the merge; a commit on a side branch
+that forked after the merge passes the first test but not the second. If either test fails, an older
+or unrelated run published last: re-run the newest push run, which compares `main` with that release
+and publishes the next version. All of this matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
 address) long after `main` has corrected it. Pushing a `v*` tag by hand still
 cuts that exact version, and the workflow can also be run manually from the

@@ -9,9 +9,9 @@
  *                                             failure or a wrong chain is an error, an unreachable
  *                                             testnet RPC a warning); checks mainnet (207) code,
  *                                             pinned code hashes and EIP-1967 implementations; and
- *                                             compares each mainnet ABI's selectors with the deployed
- *                                             dispatcher, a heuristic (under half present is an error,
- *                                             any missing a warning, "incomplete" an error).
+ *                                             compares each mainnet ABI's selectors with the 4-byte
+ *                                             constants the deployed code pushes, a linear scan (under
+ *                                             half present is an error, any missing a warning).
  *                                             RPC methods: eth_chainId, eth_getCode, eth_getStorageAt,
  *                                             eth_call
  *
