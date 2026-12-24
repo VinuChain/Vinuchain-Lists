@@ -115,7 +115,7 @@ describe('VNS pricing oracle registry', () => {
     expect(deployer).to.include(
       'const ORACLE_MAX_AGE = BigInt(process.env.VNS_ORACLE_MAX_AGE_SECONDS || 12 * 60 * 60);',
     );
-    expect(updater).to.include('function readRecordedOracleMaxAgeSeconds()');
+    expect(updater).to.include('function readRecordedOracleMaxAgeSeconds(chainId = EXPECTED_TARGET_CHAIN_ID)');
     expect(updater).to.include('deployment.oracleStack?.oracleMaxAgeSeconds');
     expect(updater).to.include('return readRecordedOracleMaxAgeSeconds() || 12n * 60n * 60n;');
     expect(workflow).to.not.include('VNS_EXPECTED_ORACLE_MAX_AGE_SECONDS');
@@ -362,11 +362,11 @@ describe('computeSteppedAnswers recovery helper', () => {
 });
 
 describe('VNS oracle health check script', () => {
-  const { id } = require('ethers');
+  const { Interface } = require('ethers');
   const {
     DEFAULT_TESTNET_ORACLE,
     ORACLE_HEALTH_ABI,
-    ORACLE_SELECTORS,
+    describeConfirmedRevert,
     evaluateOracleHealth,
     resolveCheckConfig,
   } = require('../../scripts/check-vns-oracle');
@@ -384,14 +384,27 @@ describe('VNS oracle health check script', () => {
     expect(fnNames).to.not.include('latestRoundData');
     expect(fnNames).to.not.include('latestTimestamp');
 
-    expect(ORACLE_SELECTORS.latestAnswer).to.equal(id('latestAnswer()').slice(0, 10));
-    expect(ORACLE_SELECTORS.latestStoredAnswer).to.equal(
-      id('latestStoredAnswer()').slice(0, 10),
+    // Every function the check calls must exist, with the same selector, in
+    // the published contract ABI; the hex values are the ones documented in
+    // contracts/vns/README.md.
+    const published = new Interface(oracleAbi);
+    const used = new Interface(ORACLE_HEALTH_ABI);
+    const usedSelectors = {};
+    used.forEachFunction((fn) => {
+      usedSelectors[fn.name] = fn.selector;
+      expect(published.getFunction(fn.name).selector, fn.name).to.equal(fn.selector);
+    });
+    expect(usedSelectors).to.deep.equal({
+      latestAnswer: '0x50d25bcd',
+      latestStoredAnswer: '0x98920d46',
+      updatedAt: '0x7519ab50',
+      maxAge: '0x687043c5',
+      decimals: '0x313ce567',
+      source: '0x67e828bf',
+    });
+    expect(used.getError('StaleAnswer').selector).to.equal(
+      published.getError('StaleAnswer').selector,
     );
-    expect(ORACLE_SELECTORS.updatedAt).to.equal(id('updatedAt()').slice(0, 10));
-    expect(ORACLE_SELECTORS.maxAge).to.equal(id('maxAge()').slice(0, 10));
-    expect(ORACLE_SELECTORS.decimals).to.equal(id('decimals()').slice(0, 10));
-    expect(ORACLE_SELECTORS.source).to.equal(id('source()').slice(0, 10));
 
     const pkg = JSON.parse(read('package.json'));
     expect(pkg.scripts['vns:oracle:check']).to.equal('node scripts/check-vns-oracle.js');
@@ -498,7 +511,7 @@ describe('VNS oracle health check script', () => {
   });
 
   it('decodes the StaleAnswer revert by name through the health-check ABI', async () => {
-    const { Contract, Interface, makeError } = require('ethers');
+    const { Contract, makeError } = require('ethers');
     const oracleAbi = abi('contracts/vns/VinuUsdOracle_abi.json');
     const revertData = new Interface(oracleAbi).encodeErrorResult('StaleAnswer', [1n, 86_400n]);
     // Same bytes the live testnet oracle returned for latestAnswer() with
@@ -523,6 +536,22 @@ describe('VNS oracle health check script', () => {
     expect(caught, 'latestAnswer() should reject').to.exist;
     expect(caught.revert.name).to.equal('StaleAnswer');
     expect(caught.revert.args.map(String)).to.deep.equal(['1', '86400']);
+    expect(describeConfirmedRevert(caught)).to.equal('StaleAnswer(1, 86400)');
+
+    // A failed call with no revert data (rate limit, dropped connection) is an
+    // RPC failure, not an oracle fault, so it must not be reported as a revert.
+    const noData = makeError('missing revert data', 'CALL_EXCEPTION', { data: null });
+    expect(describeConfirmedRevert(noData)).to.equal(null);
+    expect(describeConfirmedRevert(new Error('rate limited'))).to.equal(null);
+  });
+
+  it('reads the recorded maxAge for the chain being checked', () => {
+    const { readRecordedOracleMaxAgeSeconds } = require('../../scripts/update-vns-oracle');
+    const recorded = JSON.parse(read('contracts/vns/deployment-testnet.json')).oracleStack
+      .oracleMaxAgeSeconds;
+    expect(readRecordedOracleMaxAgeSeconds(206)).to.equal(BigInt(recorded));
+    // No mainnet deployment record yet, so there is nothing to compare against.
+    expect(readRecordedOracleMaxAgeSeconds(207)).to.equal(null);
   });
 
   it('picks the RPC per chain and requires an explicit oracle off testnet', () => {

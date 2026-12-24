@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 
-const { Contract, formatUnits } = require('ethers');
+const { Contract, formatUnits, isCallException } = require('ethers');
 const {
   describeRpcUrl,
   logger,
   readRecordedOracleMaxAgeSeconds,
   resolveCheckedProvider,
   rpcUrlsWithFallback,
+  sanitizeRpcError,
 } = require('./update-vns-oracle');
 
 const DEFAULT_TESTNET_ORACLE = '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52';
@@ -33,15 +34,7 @@ const ORACLE_HEALTH_ABI = [
 
 // VinuUsdOracle does NOT implement Chainlink AggregatorV3's latestRoundData()
 // (0xfeaf968c) or latestTimestamp() (0x8205bf6a). Health checks must query the
-// contract's own getters below.
-const ORACLE_SELECTORS = Object.freeze({
-  latestAnswer: '0x50d25bcd',
-  latestStoredAnswer: '0x98920d46',
-  updatedAt: '0x7519ab50',
-  maxAge: '0x687043c5',
-  decimals: '0x313ce567',
-  source: '0x67e828bf',
-});
+// contract's own getters above.
 
 function evaluateOracleHealth({
   answer,
@@ -157,70 +150,85 @@ function resolveCheckConfig(env = process.env) {
   return { expectedChainId, oracleAddress, rpcUrls };
 }
 
-function describeCallError(error) {
-  if (error && typeof error === 'object') {
-    if (error.revert && error.revert.name) {
-      return `${error.revert.name}(${(error.revert.args || []).map(String).join(', ')})`;
-    }
-    if (error.shortMessage) return error.shortMessage;
+// Only a revert that carries data (VinuUsdOracle reverts with custom errors)
+// counts as the contract refusing. Anything else, such as a rate limit or a
+// dropped connection, is an RPC failure and aborts the check instead of being
+// reported as an oracle fault.
+function describeConfirmedRevert(error) {
+  if (!isCallException(error) || !error.data || error.data === '0x') return null;
+  if (error.revert && error.revert.name) {
+    return `${error.revert.name}(${(error.revert.args || []).map(String).join(', ')})`;
   }
-  return error instanceof Error ? error.message : String(error);
+  return `unrecognised revert data ${error.data}`;
 }
 
-// Reads process.env only: readRecordedOracleMaxAgeSeconds() in the updater
-// resolves its deployment record from process.env.VNS_ORACLE_CHAIN_ID too, so
-// a separate env object here could pair one chain's oracle with another's
-// recorded maxAge.
 async function checkOracleHealth() {
   const { expectedChainId, oracleAddress, rpcUrls } = resolveCheckConfig(process.env);
 
-  const { provider, chainId, rpcUrl } = await resolveCheckedProvider(
+  const { provider, chainId, blockNumber, rpcUrl } = await resolveCheckedProvider(
     rpcUrls,
     expectedChainId,
     'target oracle',
   );
 
-  const code = await provider.getCode(oracleAddress);
-  if (!code || code === '0x') {
-    throw new Error(
-      `no contract code at ${oracleAddress} on chain ${chainId}; ` +
-        'is VinuUsdOracle deployed there and VNS_USD_ORACLE_ADDRESS correct?',
-    );
+  try {
+    // Pin every read to the probed block so an update landing between calls
+    // cannot make latestAnswer() and latestStoredAnswer() disagree.
+    const overrides = { blockTag: blockNumber };
+    const code = await provider.getCode(oracleAddress, blockNumber);
+    if (!code || code === '0x') {
+      throw new Error(
+        `no contract code at ${oracleAddress} on chain ${chainId}; ` +
+          'is VinuUsdOracle deployed there and VNS_USD_ORACLE_ADDRESS correct?',
+      );
+    }
+
+    const oracle = new Contract(oracleAddress, ORACLE_HEALTH_ABI, provider);
+
+    const [answerResult, storedAnswer, updatedAt, maxAge, decimals, source] =
+      await Promise.all([
+        oracle.latestAnswer(overrides).then(
+          (value) => ({ value, error: null }),
+          (error) => {
+            const revert = describeConfirmedRevert(error);
+            if (revert === null) throw error;
+            return { value: null, error: revert };
+          },
+        ),
+        oracle.latestStoredAnswer(overrides),
+        oracle.updatedAt(overrides),
+        oracle.maxAge(overrides),
+        oracle.decimals(overrides),
+        oracle.source(overrides),
+      ]);
+
+    const recordedMaxAgeSeconds = readRecordedOracleMaxAgeSeconds(expectedChainId);
+    const report = evaluateOracleHealth({
+      answer: answerResult.value,
+      answerError: answerResult.error,
+      storedAnswer,
+      updatedAt,
+      maxAge,
+      decimals,
+      source,
+      recordedMaxAgeSeconds,
+    });
+
+    return {
+      oracleAddress,
+      chainId,
+      blockNumber,
+      rpcEndpoint: describeRpcUrl(rpcUrl),
+      ...report,
+    };
+  } catch (error) {
+    // ethers errors embed the request URL, which can carry an RPC API key.
+    throw new Error(sanitizeRpcError(error, rpcUrls));
+  } finally {
+    // Stops ethers' background network-detection retry loop, which otherwise
+    // keeps the process alive after a failed read.
+    provider.destroy();
   }
-
-  const oracle = new Contract(oracleAddress, ORACLE_HEALTH_ABI, provider);
-
-  const [answerResult, storedAnswer, updatedAt, maxAge, decimals, source] =
-    await Promise.all([
-      oracle.latestAnswer().then(
-        (value) => ({ value, error: null }),
-        (error) => ({ value: null, error: describeCallError(error) }),
-      ),
-      oracle.latestStoredAnswer(),
-      oracle.updatedAt(),
-      oracle.maxAge(),
-      oracle.decimals(),
-      oracle.source(),
-    ]);
-
-  const recordedMaxAgeSeconds = readRecordedOracleMaxAgeSeconds();
-  const report = evaluateOracleHealth({
-    answer: answerResult.value,
-    answerError: answerResult.error,
-    storedAnswer,
-    updatedAt,
-    maxAge,
-    decimals,
-    source,
-    recordedMaxAgeSeconds,
-  });
-
-  return {
-    oracleAddress,
-    chainId,
-    rpcEndpoint: describeRpcUrl(rpcUrl),
-    ...report,
-  };
 }
 
 async function main() {
@@ -246,8 +254,8 @@ module.exports = {
   DEFAULT_RPC_BY_CHAIN,
   DEFAULT_TESTNET_ORACLE,
   ORACLE_HEALTH_ABI,
-  ORACLE_SELECTORS,
   checkOracleHealth,
+  describeConfirmedRevert,
   evaluateOracleHealth,
   resolveCheckConfig,
 };
