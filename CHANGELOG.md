@@ -28,8 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   function selectors of each mainnet contract row's ABI against its deployed dispatcher; testnet
   rows and ABIs with no mainnet row, such as `VinuSwapPool`, `TieredDiscount` and `WETH9`, are
   not compared). The validation, release and npm publish workflows run both live checks with
-  `PACKAGE_LIVE_PACE_MS` and `ONCHAIN_RPC_RETRY_BASE_MS` at 3000, because the public RPC answers
-  HTTP 429 at the 250 ms defaults. The selector check is a heuristic built on a small abstract interpreter: it
+  a 3000 ms retry backoff (`ONCHAIN_RPC_RETRY_BASE_MS`), and the package live check also with
+  3000 ms between requests (`PACKAGE_LIVE_PACE_MS`), because the public RPC answers HTTP 429 at
+  the 250 ms defaults. The selector check is a heuristic built on a small abstract interpreter: it
   follows the code's control flow from offset 0, tracks the calldata selector (`CALLDATALOAD(0)
   >> 224`, or the pre-Constantinople `DIV` by `2**224`, pushed or built with `EXP`, masked or
   not), and counts a selector only where that value is compared with it (`EQ`, `SUB`, or for
@@ -75,7 +76,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself, or one in a contract with `receive()`, whose own empty-calldata check acts as the
   guard) reads as having those functions; a contract that dispatches only from its fallback
   (OpenZeppelin's TransparentUpgradeableProxy admin functions) reads as having none, unless its
-  fallback has the dispatcher shape just described; a condition the check cannot evaluate
+  fallback has the dispatcher shape just described; a fallback's `msg.sig` filter behind the
+  guard reads as a function when every function case before it was on a value that may be the
+  selector (a calldata word at a lost offset, or shifted by a lost amount), since that case's
+  no-match side may still be the dispatcher (tracked in #126); a condition the check cannot evaluate
   (`CALLVALUE`, storage, or a widened constant) takes either side each time it is tested, so a
   case reachable only under contradictory outcomes of the same value can count; a constant
   widens when it changes more than 64 times at one jump destination in one context, whether it
@@ -92,14 +96,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   selector (the selector's mask, or the calldata word it is extracted from, which a widened
   number never is; a lost number compared with it, which with no guard, on a selector
   extracted past the entry, counts only when the dispatcher guard may have been lost; a jump
-  destination; two calldata values compared with each other, such as two payload fields or a
-  field and `msg.sig`, are never a case; the selector's word shifted or divided by a lost
-  amount, such as a fallback's `w >> i` in a loop, may be the selector, so a lost number compared
-  with it is lost and a case on it is hidden; and,
+  destination; two calldata values compared with each other, such as two payload fields, a
+  field and `msg.sig`, or a raw calldata word and `msg.sig`, are never a case; a calldata word,
+  at a lost offset or not, shifted or divided by a lost amount, such as a fallback's `w >> i` in
+  a loop, may be the selector and may be wider than four bytes, so a lost number compared with
+  it is lost, a case on it is hidden, and a path keeps going while one still waits for its
+  comparison after the selector itself was consumed; the selector compared with a lost number
+  may be a case on a lost constant, so its matched side is a possible function body where no
+  case counts; and,
   for only the selectors of the cases it set aside, a case on a word read at a lost offset where
   the dispatcher's cases count (behind the guard or at the unguarded entry) and every case on
-  its matched side, which may be a function body (so a `require` on a payload field behind the
-  guard makes the check incomplete for the functions after it), a case rejected for
+  the matched side of a case on such a word, with a guard or without one, which may be a
+  function body where no guard counts either (so a `require` on a payload field before the
+  dispatcher's cases makes the check incomplete for the functions after it), a case rejected for
   having no guard on the unguarded entry when a lost condition decided its first jump, and every
   case rejected for having no guard (its path goes on past it as fallback code, so later cases
   are recorded too) when the dispatcher guard may have been lost: a length was lost
@@ -107,8 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   length test widened; an equality with calldatasize is no bound) and a lost condition decided
   a jump before it, while another selector with no case still reads as missing (a word read at a
   lost offset may be a payload field, so it is otherwise a lost number: storing, popping or
-  range-testing it neither ends nor narrows the dispatcher, it never equals a constant wider
-  than four bytes, and a case on it is followed both ways); or arithmetic, other than the dispatcher's
+  range-testing it neither ends nor narrows the dispatcher, shifted by exactly 224 bits it never
+  equals a constant wider than four bytes (EQ is 0 and SUB non-zero), and a case on it is followed
+  both ways); or arithmetic, other than the dispatcher's
   own operations, on a lost value that reaches the selector, a case or a range, while
   arithmetic that does not continues (of the dispatcher's operations, `EQ`, `SUB` and `AND`
   of the selector and a lost number are lost, `DIV` and `SHR` only on the selector's word,

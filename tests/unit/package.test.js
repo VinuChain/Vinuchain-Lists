@@ -1088,6 +1088,16 @@ describe('@vinu/registry package', function () {
         expect(field.lost, String(n)).to.equal(false);
         expect([...field.hidden], String(n)).to.deep.equal(['26121ff0']);
       }
+      // The R35 mutation run's rows. At 17 the crowded slot is the widened `calldataload(0)` word; `msg.sig` compared
+      // with it behind the guard is calldata against calldata, so nothing is lost (`lostnum-wd`).
+      const word = pv.dispatchedSelectors(crowd(17, ['5f35'], ['5f35', '60e0', '1c', '14', '15'], false, [GUARD]));
+      expect(word.lost).to.equal(false);
+      // With no guard, a slot widened by crowding alone (no loop) added to calldatasize loses a length, and `msg.sig`
+      // compared with it is a comparison on a lost constant whose jump is a lost condition before any guard: the
+      // guard may have been lost, so the result is `lost` (`l-lostjump`).
+      const lengthAndCase = pv.dispatchedSelectors(crowd(17, ['6005'], ['80', '36', '01', '50', '5f35', '60e0', '1c', '14', '15']));
+      expect(lengthAndCase.lost).to.equal(true);
+      expect(pv.dispatchedSelectors(crowd(16, ['6005'], ['80', '36', '01', '50', '5f35', '60e0', '1c', '14', '15'])).lost).to.equal(false);
       // A `callvalue()` check, a 100-step loop, then a guard whose bound is the loop's counter less 4 (Opus
       // R29-1's first row); 10 steps stay exact.
       const loopBound = (n) => asm('34', { to: 'rev' }, '57', '60' + h2(n), { label: 'L' }, '6001', '90', '03', '80', { to: 'L' }, '57',
@@ -1296,6 +1306,104 @@ describe('@vinu/registry package', function () {
       const entryDiv = '0x6064805b6025576326121ff09060e060020a90350414601c575f80fd5b602a5f5260205ff35b6001900380600356';
       expect([...pv.dispatchedSelectors(entryDiv).hidden]).to.deep.equal(['26121ff0']);
       expect(() => pv.selectorCoverage(fg, entryDiv)).to.throw(/lost the guard or offset of the case for f \(incomplete/);
+    });
+
+    it('keeps a lost constant in a possible body, and a second extraction past the first, from going silent (Opus R34-1 to R34-4)', () => {
+      // R34-1: a `require` on a field behind the guard, then a field compared with f + i (on Hardhat f() followed by the
+      // field 0xaabbccdd returns 42): the comparison in that possible body is `lost`.
+      const bodyLost = pv.dispatchedSelectors('0x6064805b603f5760043610603b5763aabbccdd816004013560e01c03603b576326121ff08101903560e01c146032575f80fd5b602a5f5260205ff35b5f80fd5b5f190180600356');
+      expect([...bodyLost]).to.deep.equal([]);
+      expect(bodyLost.lost).to.equal(true);
+      // R34-2: the selector extracted twice, once shifted by a lost amount; the exact copy is consumed first. Behind a
+      // real guard (0x30000000 returns 77, 0x11223344 41) the later case is hidden; behind a lost one (0x11223344
+      // returns 77) the result is `lost`.
+      const realGuard = pv.dispatchedSelectors('0x5f5b60648110605c5760043610605857607c905f35918291011c906326121ff08214604f5760e01c631122334414604657633000000014603d575f80fd5b604d5f5260205ff35b60295f5260205ff35b60285f5260205ff35b5f80fd5b600101600156');
+      expect([...realGuard]).to.deep.equal(['11223344']);
+      expect([...realGuard.hidden]).to.deep.equal(['26121ff0', '30000000']);
+      expect(pv.dispatchedSelectors('0x6064805b605957600381013611156055575f358060e083011c916326121ff09160e01c8214604c57018114604357631122334414603a575f80fd5b604d5f5260205ff35b602a5f5260205ff35b60295f5260205ff35b5f80fd5b5f190180600356').lost).to.equal(true);
+      // R34-3: `lt(calldatasize(), 4)` computed before the extraction, a rejected filter, then the guard's jump and f
+      // (solc Yul, optimizer off; f() returns 42): the guard still counts, and so does f.
+      const keptGuard = pv.dispatchedSelectors('0x34603857600436105f3560e01c90631122334482146034576030576326121ff0146027575f80fd5b602a5f5260205ff35b5f80fd5b5f80fd5b5f80fd');
+      expect([...keptGuard]).to.deep.equal(['26121ff0']);
+      expect(settled(keptGuard)).to.equal(true);
+      // R34-4 (documented limit, VinuChain/Vinuchain-Lists#126): a fallback's `msg.sig` filter after a dispatcher whose
+      // only case was on a selector shifted by a lost amount reads as a function (0x11223344 runs the fallback).
+      const filter = pv.dispatchedSelectors('0x6064805b60415760043610603d576326121ff05f35809260e0011c1460345760e01c631122334414602e575f80fd5b60015f55005b602a5f5260205ff35b5f80fd5b5f190180600356');
+      expect([...filter]).to.deep.equal(['11223344']);
+      expect([...filter.hidden]).to.deep.equal(['26121ff0']);
+    });
+
+    it('keeps a waiting maybe-selector, its width, and the bodies of lost cases apart (Codex WH-AI R35 1 to 6)', () => {
+      const abi = (...names) => names.map((name) => ({ type: 'function', name, inputs: [], outputs: [], stateMutability: 'view' }));
+      // Each after a 100-step loop whose counter `i` is 0 by then; Hardhat results as noted.
+      // 1: two extractions of the first word, `shr(224 + i, w)` kept while `shr(224, w)` is tested for g, then the first
+      // tested for f (f() returns 42, g() 43): f is hidden, not missing.
+      const stackedV = '0x6004361060305760645b60019003806009575f35808260e0011c9060e01c63e2179b8e14603d576326121ff0146034575b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
+      const stacked = pv.dispatchedSelectors(stackedV);
+      expect([...stacked]).to.deep.equal(['e2179b8e']);
+      expect([...stacked.hidden]).to.deep.equal(['26121ff0']);
+      expect(() => pv.selectorCoverage(abi('g', 'f'), stackedV)).to.throw(/case for f \(incomplete/);
+      // 2: `shr(216 + i, calldataload(i))` compared with the five-byte 0x26121ff000 (f() returns 42): a lost shift may
+      // leave more than four bytes, so both sides go on and f counts.
+      const wideLost = '0x6004361060355760645b600190038060095780359060d8011c6426121ff000146026575f80fd5b5f3560e01c6326121ff0146039575b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
+      expect(pv.selectorCoverage(abi('f'), wideLost)).to.deep.equal({ present: ['f'], missing: [], total: 1 });
+      // 3: `shr(224, calldataload(i))` less 0x1122334455, then ISZERO (f() reverts): never zero, so f, behind the
+      // equality, reads as missing.
+      const wideSub = '0x6004361060335760645b60019003806009573560e01c64112233445503156024575f80fd5b5f3560e01c6326121ff0146037575b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
+      expect(settled(pv.dispatchedSelectors(wideSub))).to.equal(true);
+      expect(pv.selectorCoverage(abi('f'), wideSub).missing).to.deep.equal(['f']);
+      // 4: after a `callvalue()` check and a lost length guard, a field case for g whose matched side tests the length
+      // again and then f (g() returns 43, f() reverts): no guard in that body counts, so f is hidden, not present.
+      const unguardedBody = '0x3460465760645b60019003806006578060040336106046573560e01c63e2179b8e146028575f80fd5b600436106046575f3560e01c6326121ff014604a57602b5f5260205ff35b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
+      const ub = pv.dispatchedSelectors(unguardedBody);
+      expect([...ub]).to.deep.equal([]);
+      expect([...ub.hidden].sort()).to.deep.equal(['26121ff0', 'e2179b8e']);
+      // 5: the selector, or a field, compared with g + i, f tested only in the matched body (g() returns 43, f()
+      // reverts): `lost`, and f never counts, so an ABI of f alone is incomplete, not present.
+      for (const code of [
+        '0x6004361060385760645b600190038060095763e2179b8e015f3560e01c8091146026575f80fd5b6326121ff014603c57602b5f5260205ff35b5f80fd5b602a5f5260205ff35b602b5f5260205ff3',
+        '0x60043610603c5760645b60019003806009578063e2179b8e01903560e01c146025575f80fd5b5f3560e01c6326121ff014604057602b5f5260205ff35b5f80fd5b602a5f5260205ff35b602b5f5260205ff3',
+      ]) {
+        const found = pv.dispatchedSelectors(code);
+        expect([...found]).to.deep.equal([]);
+        expect(found.lost).to.equal(true);
+        expect(() => pv.selectorCoverage(abi('f'), code)).to.throw(/incomplete, not a missing selector/);
+      }
+      // 6: raw `calldataload(i)` compared with `msg.sig` (both sides revert): calldata, so a stale function is missing.
+      const rawCalldata = '0x60043610601f5760645b6001900380600957355f3560e01c14601f575f80fd5b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
+      expect(settled(pv.dispatchedSelectors(rawCalldata))).to.equal(true);
+      expect(pv.selectorCoverage(abi('retired'), rawCalldata).missing).to.deep.equal(['retired']);
+      // Rows the R35 mutation run asked for (analysis only, after a 100-step loop).
+      const loop = ['6064', { label: 'L' }, '6001', '90', '03', '80', { to: 'L' }, '57'];
+      const end = ['00', { label: 'd' }, '00'];
+      // A lost-offset word shifted (SHR) or divided (DIV) by a lost amount is `S:v`: a case on it is hidden; and,
+      // possibly wider than four bytes, it may equal a five-byte constant, so f behind that jump counts.
+      const shrV = ['80', '35', '81', '60e0', '01', '1c'];
+      const divV = ['80', '6001', '01', '81', '35', '04'];
+      for (const v of [shrV, divV]) {
+        expect([...pv.dispatchedSelectors(asm(GUARD, loop, v, '6326121ff0', '14', { to: 'd' }, '57', end)).hidden]).to.deep.equal(['26121ff0']);
+        expect([...pv.dispatchedSelectors(asm(GUARD, loop, v, '6426121ff000', '14', { to: 'm' }, '57', '00', { label: 'm' },
+          '5f35', '60e0', '1c', '6326121ff0', '14', { to: 'd' }, '57', end))]).to.deep.equal(['26121ff0']);
+      }
+      // A four-byte field less a wider constant, jumped on directly, is never zero: f, on the fall-through, never counts.
+      const field = ['80', '35', '60e0', '1c'];
+      expect([...pv.dispatchedSelectors(asm(GUARD, loop, field, '641122334455', '03', { to: 'm' }, '57',
+        '5f35', '60e0', '1c', '6326121ff0', '14', { to: 'd' }, '57', '00', { label: 'm' }, end))]).to.deep.equal([]);
+      // ISZERO swaps a lost case's sides: `iszero(eq(sel, i))` jumps on a mismatch, so f's case on the jump side counts.
+      const flipped = pv.dispatchedSelectors(asm(GUARD, loop, '5f35', '60e0', '1c', '80', '82', '14', '15', { to: 'm' }, '57', '00',
+        { label: 'm' }, '6326121ff0', '14', { to: 'd' }, '57', end));
+      expect([...flipped]).to.deep.equal(['26121ff0']);
+      expect(flipped.lost).to.equal(true);
+      // Arithmetic on a lost case is `lost`, with no guard too, where the comparison alone is not.
+      const arith = (add) => asm('34', { to: 'r' }, '57', loop, '5f35', '60e0', '1c', '81', '14', add ? ['81', '01'] : [], '50', '00', { label: 'r' }, '00');
+      expect(pv.dispatchedSelectors(arith(false)).lost).to.equal(false);
+      expect(pv.dispatchedSelectors(arith(true)).lost).to.equal(true);
+      // Past a second extraction's exact copy, no case counts: a fresh one there is hidden, not present.
+      const twice = pv.dispatchedSelectors(asm(GUARD, loop, '5f35', '80', '82', '60e0', '01', '1c', '90', '60e0', '1c',
+        '6311111111', '14', { to: 'a' }, '57', '5f35', '60e0', '1c', '6322222222', '14', { to: 'b' }, '57', '00',
+        { label: 'a' }, '00', { label: 'b' }, '00'));
+      expect([...twice]).to.deep.equal(['11111111']);
+      expect([...twice.hidden]).to.deep.equal(['22222222']);
     });
 
     it('records every case behind a lost guard, and keeps calldata compared with calldata from deciding a case (Opus R33-1 to R33-5)', () => {

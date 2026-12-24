@@ -220,7 +220,9 @@ function assertChainId(chainId, name) {
  * Writes row `name` for a contract on `chainId` (the chain the run verified it is
  * talking to). Rows are matched by chain and name, so a same-name row on another chain is
  * never touched (Neon substitute R3 1). A new row gets every field the contract schema requires, chainId
- * included; an existing row is updated with mergeInfoContract.
+ * included, except a `codeHash` the run could not read (see deployedCodeHash: the row then
+ * fails the schema until `npm run capture:codehashes` pins it); an existing row is updated with
+ * mergeInfoContract.
  */
 function upsertInfoContract(info, chainId, name, patch) {
   assertChainId(chainId, name);

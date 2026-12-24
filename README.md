@@ -200,18 +200,17 @@ contracts/{project-slug}/
 
 To add a new contract to an existing project (e.g., `vinuswap`):
 
-1. **Update `info.json`** - Add new contract to the `contracts` array:
+1. **Update `info.json`** - Append the new contract to the `contracts` array, after the
+   existing entries. A new entry looks like this (`chainId` and `codeHash` are required; the
+   `codeHash` below is a placeholder that step 4 replaces):
    ```json
    {
-     "contracts": [
-       // ... existing contracts ...
-       {
-         "name": "NewContract",
-         "address": "0x...",
-         "type": "helper",
-         "description": "New contract description"
-       }
-     ]
+     "name": "NewContract",
+     "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
+     "type": "helper",
+     "chainId": 207,
+     "codeHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+     "description": "New contract description"
    }
    ```
 
@@ -219,14 +218,19 @@ To add a new contract to an existing project (e.g., `vinuswap`):
 
 3. **Add ABI:** `contracts/{project}/NewContract_abi.json`
 
-4. **Validate:** `npm run validate`
+4. **Pin the bytecode:** `npm run capture:codehashes` writes each new entry's `codeHash` (and
+   `implCodeHash` for an EIP-1967 proxy) from the live chain. Delete the placeholder first: the
+   script leaves an existing pin as it is.
 
-5. **Submit PR** with all three changes
+5. **Validate:** `npm run validate`
+
+6. **Submit PR** with all three changes
 
 **Requirements:**
-- Contract name must be unique within the project (duplicate detection active)
+- A name may repeat within the project only on another chain or generation (see the contract
+  name rules below)
 - Must follow PascalCase naming convention
-- Address must not duplicate any existing address in the registry
+- Address must not duplicate any existing address on the same chain
 - All validation rules apply
 
 ---
@@ -254,28 +258,34 @@ Each token submission requires **two files** in `tokens/{address}/`:
 
 ```json
 {
-  "symbol": "TOKEN",              // Uppercase, 1-20 chars
-  "name": "Token Name",           // 1-100 chars
-  "address": "0x...",             // EIP-55 checksummed
-  "decimals": 18,                 // 0-77 (values >18 trigger warning)
-  "chainId": 207,                 // 207 = mainnet, 206 = testnet
-  "codeHash": "0x..."             // keccak256 of deployed bytecode (pins type, not instance — see above);
-                                  // `npm run capture:codehashes` fills it in
+  "symbol": "TOKEN",
+  "name": "Token Name",
+  "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
+  "decimals": 18,
+  "chainId": 207,
+  "codeHash": "0x1111111111111111111111111111111111111111111111111111111111111111"
 }
 ```
+
+| Field | Rule |
+|---|---|
+| `symbol` | Uppercase, 1-20 characters |
+| `name` | 1-100 characters |
+| `address` | EIP-55 checksummed |
+| `decimals` | 0-77 (values above 18 give a warning) |
+| `chainId` | 207 = mainnet, 206 = testnet |
+| `codeHash` | keccak256 of the deployed bytecode (pins the type, not the instance: see above). The value shown is a placeholder: leave the field out, run `npm run capture:codehashes`, and it is filled in from the live chain |
 
 ### Optional Fields
 
 ```json
 {
-  "description": "Brief description of the token and its purpose (10-500 chars)",
-  "implCodeHash": "0x...",        // EIP-1967 implementation pin, for proxy tokens (see above)
-  "project": "project-slug",      // Reference to contracts/{project-slug}/
-  "logoURI": "https://...",       // HTTPS URL to logo (200x200px PNG recommended).
-                                  // Prefer this repo's own copy of your logo file
-                                  // (see "Logo hosting" below) over a third-party host.
-  "website": "https://...",       // Official website
-  "support": "email@domain.com",  // Support email (no disposable domains)
+  "description": "Brief description of the token and its purpose",
+  "implCodeHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+  "project": "project-slug",
+  "logoURI": "https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/tokens/0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe/0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe.png",
+  "website": "https://project.io",
+  "support": "support@project.io",
   "github": "https://github.com/org/repo",
   "twitter": "https://twitter.com/handle",
   "telegram": "https://t.me/channel",
@@ -286,9 +296,9 @@ Each token submission requires **two files** in `tokens/{address}/`:
   "facebook": "https://facebook.com/pagename",
   "reddit": "https://reddit.com/r/community",
   "youtube": "https://www.youtube.com/c/channelname",
-  "coingecko": "https://www.coingecko.com/...",
-  "coinmarketcap": "https://coinmarketcap.com/...",
-  "redFlags": [                   // Security warnings (structured)
+  "coingecko": "https://www.coingecko.com/en/coins/token-name",
+  "coinmarketcap": "https://coinmarketcap.com/currencies/token-name/",
+  "redFlags": [
     {
       "severity": "high",
       "description": "Clear description of concern",
@@ -298,6 +308,12 @@ Each token submission requires **two files** in `tokens/{address}/`:
   ]
 }
 ```
+
+Notes: `description` is 10-500 characters. `implCodeHash` pins an EIP-1967 proxy token's
+implementation (see above; `npm run capture:codehashes` fills it in). `project` refers to
+`contracts/{project-slug}/`. `logoURI` is an HTTPS URL; prefer this repository's own copy of
+your logo (see "Logo hosting" below) over a third-party host. `support` must not use a
+disposable email domain. `redFlags` are structured warnings with evidence.
 
 ### Submission Process
 
@@ -310,9 +326,10 @@ Each token submission requires **two files** in `tokens/{address}/`:
 #### Option 2: Pull Request (Advanced)
 1. Fork this repository
 2. Create directory: `tokens/{address}/`
-3. Create file: `tokens/{address}/{address}.json`
-4. Run validation: `npm run validate`
-5. Create pull request with your changes
+3. Create file: `tokens/{address}/{address}.json`, and add the logo file
+4. Pin the bytecode: `npm run capture:codehashes` (leave `codeHash` out first)
+5. Run validation: `npm run validate`
+6. Create pull request with your changes
 
 **Important:** Address must be EIP-55 checksummed. Use [EIP-55 Converter](https://ethsum.netlify.app/) if needed.
 
@@ -342,14 +359,14 @@ contracts/{project-slug}/
   "security": "security@project.io",
   "contracts": [
     {
-      "name": "Factory",                                    // PascalCase only
-      "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe", // EIP-55 checksummed
-      "type": "factory",                                    // See contract types below
-      "chainId": 207,                                       // Required: 207 = mainnet, 206 = testnet
-      "codeHash": "0x...",                                  // Required bytecode-type pin (see above)
-      "implCodeHash": "0x...",                              // Optional EIP-1967 impl pin (proxy contracts)
-      "generation": "legacy-2024-05",                       // Optional: omit for the current deployment
-      "artifact": "FactoryV2",                              // Optional: name of the .sol/_abi.json files when they differ from `name`
+      "name": "Factory",
+      "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
+      "type": "factory",
+      "chainId": 207,
+      "codeHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "implCodeHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+      "generation": "legacy-2024-05",
+      "artifact": "FactoryV2",
       "description": "Factory contract description"
     }
   ],
@@ -360,6 +377,17 @@ contracts/{project-slug}/
   }
 }
 ```
+
+| Contract field | Rule |
+|---|---|
+| `name` | PascalCase only |
+| `address` | EIP-55 checksummed |
+| `type` | One of the contract types below |
+| `chainId` | Required: 207 = mainnet, 206 = testnet |
+| `codeHash` | Required bytecode-type pin (see above); `npm run capture:codehashes` fills it in, so the value shown is a placeholder |
+| `implCodeHash` | Optional EIP-1967 implementation pin (proxy contracts) |
+| `generation` | Optional: omit it for the current deployment; `legacy-YYYY-MM` for a superseded one |
+| `artifact` | Optional: the name of the `.sol` and `_abi.json` files when they differ from `name` |
 
 ### Contract Types
 
@@ -431,13 +459,15 @@ published with:
   `schemas/` and `registry/` tree;
 - `SHA256SUMS` — checksums for both artifacts.
 
-Releases are cut **automatically**: any push to `main` that changes `tokens/`,
-`contracts/`, `schemas/` or `registry/` publishes a new patch version, gated on `npm run
-validate`, the on-chain cross-check and the package live check (`npm run
-validate:package:live`). A release therefore lags `main` by one CI run when those
-checks pass; when one fails (an RPC outage, say, or rate limiting the checks' pacing and
-retries do not absorb), no release is cut until the release workflow is re-run or a
-later qualifying push passes — which matters, because a pinned artifact that silently
+Releases are cut **automatically**: each push to `main` compares `main` with the commit of
+the latest published release, and when `tokens/`, `contracts/`, `schemas/`, `registry/`,
+`scripts/build-tokenlist.js` or `scripts/utils/safe-json.js` differ, publishes a new patch
+version, gated on `npm run validate`, the on-chain cross-check and the package live check
+(`npm run validate:package:live`). A release therefore lags `main` by one CI run when those
+checks pass. When one fails (an RPC outage, say, or rate limiting the checks' pacing and
+retries do not absorb), nothing is released, and the unreleased changes go out with the next
+push to `main` whose checks pass, a docs-only push included, since the comparison is with the
+last release rather than the previous push; re-running the workflow also retries — which matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
 address) long after `main` has corrected it. Pushing a `v*` tag by hand still
 cuts that exact version, and the workflow can also be run manually from the
@@ -536,8 +566,11 @@ allTokens.forEach(token => {
 - `name` - Token name (1-100 characters)
 - `address` - EIP-55 checksummed Ethereum address (NOT zero address)
 - `decimals` - Integer (0-77, values > 18 show warning)
+- `chainId` - 207 (mainnet) or 206 (testnet)
+- `codeHash` - keccak256 of the deployed bytecode (`npm run capture:codehashes`)
 
 **Optional JSON Fields:**
+- `implCodeHash` - EIP-1967 implementation pin for a proxy token
 - `project` - Reference to contracts/{project-slug} if token has contracts
 - `logoURI` - Optional external HTTPS URL to logo (physical file is REQUIRED)
 - `website` - Official website (HTTPS only)
