@@ -445,15 +445,19 @@ describe('@vinu/registry package', function () {
       const P = '0x4444444444444444444444444444444444444444';
       const I = '0x5555555555555555555555555555555555555555';
       const implCode = codeWith(['a', 'b', 'c', 'd']);
-      // Row A's pinned codeHash is wrong; row P is a proxy whose slot read fails.
+      // Row A's pinned codeHash is wrong, so every run has one row error before anything fails.
+      // Row P is a proxy (shell 0x6000) whose EIP-1967 slot points at implementation I; each
+      // test injects one failure, chosen by failMethod and failAt ('*' matches any target). With
+      // badImpl, I's code is malformed and row B (wrong codeHash) is checked after P.
+      const B = '0x6666666666666666666666666666666666666666';
       const TOKEN = '0x8888888888888888888888888888888888888888';
       const CONTROLLER = '0x9999999999999999999999999999999999999999';
-      function runFailing({ failMethod = 'eth_getStorageAt', failAt = P, badAbi = false, extras = false } = {}) {
-        const codes = { [A]: codeWith(['a', 'b', 'c', 'd']), [P]: '0x6000', [I]: implCode, [TOKEN]: '0x6000' };
+      function runFailing({ failMethod = 'none', failAt = P, badAbi = false, extras = false, badImpl = false } = {}) {
+        const codes = { [A]: codeWith(['a', 'b', 'c', 'd']), [P]: '0x6000', [I]: badImpl ? '0x0' : implCode, [TOKEN]: '0x6000', [B]: codeWith(['a', 'b', 'c', 'd']) };
         const fetchImpl = async (url, init) => {
           const { method, params } = JSON.parse(init.body);
           const target = method === 'eth_call' ? params[0].to : params[0];
-          if (method === failMethod && String(target).toLowerCase() === failAt) throw new Error('ECONNRESET');
+          if (method === failMethod && (failAt === '*' || String(target).toLowerCase() === failAt)) throw new Error('ECONNRESET');
           let result;
           if (method === 'eth_chainId') result = '0xcf';
           else if (method === 'eth_blockNumber') result = '0x1';
@@ -468,6 +472,7 @@ describe('@vinu/registry package', function () {
           projects: { t: { contracts: [
             row(A, codeWith(['a'])),
             { ...row(P, '0x6000', { implCodeHash: keccak256(implCode) }), artifact: badAbi ? 'Bad' : 'X' },
+            ...(badImpl ? [row(B, codeWith(['a']))] : []),
           ] } },
           abis: { t: { X: abi, Bad: bad } },
           blacklistedTokens: extras ? [{ symbol: 'FAKE', address: TOKEN, chainId: 207 }] : [],
@@ -491,11 +496,12 @@ describe('@vinu/registry package', function () {
       // must not hide it, and must say what was being checked.
       for (const [kind, failMethod, failAt, checking] of [
         ['a contract row', 'eth_getCode', P, `t/X ${P}`],
-        ['an implementation read', 'eth_getCode', I, `t/X ${P}`],
+        ["a proxy's EIP-1967 slot", 'eth_getStorageAt', P, `t/X ${P}`],
+        ["a proxy's implementation", 'eth_getCode', I, `t/X ${P}`],
         ['a blacklisted token', 'eth_getCode', TOKEN, `blacklisted token FAKE ${TOKEN}`],
         ['a fee tier', 'eth_call', CONTROLLER, 'vinuswap fee 500 tick spacing'],
       ]) {
-        it(`reports the errors found so far and what it was checking when ${kind} read fails`, async () => {
+        it(`reports the errors found so far and what it was checking when reading ${kind} fails`, async () => {
           const thrown = await thrownBy({ failMethod, failAt, extras: true });
           expect(thrown.message).to.include('ECONNRESET');
           expect(thrown.collectedErrors).to.have.length(1);
@@ -504,12 +510,61 @@ describe('@vinu/registry package', function () {
         });
       }
 
+      it('says it was checking the mainnet RPC when no mainnet RPC answers (Opus R5 2)', async () => {
+        const thrown = await thrownBy({ failMethod: 'eth_chainId', failAt: '*' });
+        expect(thrown.checking).to.equal('the RPC for chain 207');
+        expect(thrown.collectedErrors).to.deep.equal([]);
+      });
+
       it('does the same for an exception that is not the RPC\'s (Codex R4 2)', async () => {
-        const thrown = await thrownBy({ failMethod: 'none', badAbi: true });
+        const thrown = await thrownBy({ badAbi: true });
         expect(thrown.rpcFailure).to.not.equal(true);
         expect(thrown.checking).to.equal(`t/X ${P}`);
         expect(thrown.collectedErrors).to.have.length(1);
         expect(thrown.collectedErrors[0]).to.include(A).and.include('pinned codeHash');
+      });
+
+      // Malformed data inside a row's EIP-1967 proxy check is not a failure to read: it is an error
+      // on that row, the later rows are still checked, and the run returns its errors (exit 1).
+      it('records malformed implementation code as an error on the proxy row and checks the later rows', async () => {
+        const { errors } = await runFailing({ badImpl: true });
+        expect(errors).to.have.length(3);
+        expect(errors[0]).to.include(A).and.include('pinned codeHash');
+        expect(errors[1]).to.include(`t/X (${P})`).and.include('EIP-1967 proxy slot check failed').and.include('invalid BytesLike');
+        expect(errors[2]).to.include(B).and.include('pinned codeHash');
+      });
+
+      // The CLI half (Opus R5 1): the real registry against a fake RPC that answers every read
+      // with code no row pins, so every mainnet row fails, then fails the first fee-tier read.
+      it('validate-package --live prints the errors found, then the failure and its label, and exits 2', function () {
+        this.timeout(60_000);
+        const os = require('os');
+        const { spawnSync } = require('child_process');
+        const preload = path.join(os.tmpdir(), `vinu-fake-rpc-${process.pid}.js`);
+        fs.writeFileSync(preload, `globalThis.fetch = async (url, init) => {
+  const { method } = JSON.parse(init.body);
+  if (method === 'eth_call') throw new Error('ECONNRESET');
+  const result = method === 'eth_chainId' ? (String(url).includes('testnet') ? '0xce' : '0xcf')
+    : method === 'eth_getCode' ? '0x6000' : method === 'eth_getStorageAt' ? '0x' + '0'.repeat(64) : '0x1';
+  return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+};
+`);
+        try {
+          const env = { ...process.env, PACKAGE_LIVE_PACE_MS: '0', ONCHAIN_RPC_MAX_RETRIES: '0', ONCHAIN_RPC_RETRY_BASE_MS: '1' };
+          delete env.VINUCHAIN_MAINNET_RPC_URL;
+          delete env.VINUCHAIN_TESTNET_RPC_URL;
+          delete env.ONCHAIN_STRICT_TESTNET;
+          const run = spawnSync(process.execPath, ['-r', preload, path.join(ROOT, 'scripts', 'validate-package.js'), '--live'], { cwd: ROOT, encoding: 'utf8', env });
+          const lines = run.stderr.split(/\r?\n/);
+          const fatal = lines.findIndex(l => l.startsWith('FATAL'));
+          expect(run.status, run.stderr).to.equal(2);
+          expect(fatal).to.be.greaterThan(0);
+          expect(lines.slice(0, fatal).filter(l => l.startsWith('FAIL ') && l.includes('pinned codeHash'))).to.not.be.empty;
+          expect(lines[fatal]).to.match(/^FATAL while checking vinuswap fee \d+ tick spacing: .*ECONNRESET/);
+          expect(lines[fatal + 1]).to.equal('Every live check after that one did not run, on either chain.');
+        } finally {
+          fs.rmSync(preload, { force: true });
+        }
       });
     });
 

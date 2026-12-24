@@ -313,7 +313,10 @@ async function checkRegistryLive(model, options = {}) {
   // Error reporting has one mechanism (#131 review): every check below pushes into `errors`, and
   // `checking` names what is being checked. Any exception that ends the run gets both attached
   // in the one catch at the bottom (`collectedErrors`, `checking`), so the caller prints every
-  // error found before it and what it was checking.
+  // error found before it and what it was checking. Malformed data inside a row's EIP-1967 proxy
+  // check is an error on that row and the run goes on (exit 1); any other exception (a failed
+  // mainnet read, or malformed data anywhere else: code at a row's own address, an ABI that does
+  // not parse, an undecodable fee-tier answer) ends the run (the CLI exits 2).
   const errors = [];
   let checking = 'the live checks';
 
@@ -412,7 +415,7 @@ async function checkRegistryLive(model, options = {}) {
     // testnet RPC answers, or one stops answering partway (an RPC failure reading any row's
     // code, proxy slot or implementation code), the rows not yet checked are skipped with a
     // warning naming where it stopped, and errors already found stand. That is outage policy,
-    // not error reporting: any other exception ends the run like one on mainnet. An RPC
+    // not error reporting: any other exception is handled as on mainnet (see the top). An RPC
     // answering another chain's ID is an error. ONCHAIN_STRICT_TESTNET=1 makes an outage an
     // error too, as it does for validate:onchain.
     const testnet = model.chains.find(c => c.id === TESTNET);
@@ -423,7 +426,6 @@ async function checkRegistryLive(model, options = {}) {
     if (testnet) {
       const outage = line => (strictTestnet ? errors.push(line) : warn(line));
       let testnetUrl;
-      checking = `the RPC for chain ${TESTNET}`;
       try {
         testnetUrl = await onchain.resolveCheckedRpc(TESTNET, fetchImpl, timeoutMs);
       } catch (e) {

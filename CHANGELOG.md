@@ -31,10 +31,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   check, and when no testnet RPC answers, or one stops answering partway (an RPC failure reading
   any row's code, proxy slot or implementation code), the rows not yet checked are skipped with a
   warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`), keeping the errors
-  already found; any other failure ends the run: every live check adds to one error list, and the
-  CLI prints that list, then the failure and what was being checked, says the remaining checks
-  did not run, and exits 2 (a mainnet RPC failure partway used to be reported as one more error,
-  exit 1; the workflows only need a non-zero exit);
+  already found; every live check adds to one error list, and malformed data inside a row's
+  EIP-1967 proxy check (the slot or the implementation's code) is an error on that row and the
+  later rows are still checked (exit 1); an RPC listed for a chain that fails its probe is an
+  error or warning like any other; an exception that stops the run (a failed mainnet read during
+  the checks, or malformed data anywhere else: code at a row's own address, an ABI that does not
+  parse, an undecodable fee-tier answer) makes the CLI print the error list, then the failure and
+  what was being checked, say the remaining checks did not run, and exit 2 (on mainnet, a failed
+  proxy-slot or implementation read used to be reported as one more error, exit 1; other failed
+  reads already exited 2, without the errors found before them);
   contract rows on chain 206 with no chain 206 in `registry/chains.json` are an error; and an RPC
   override list in which an endpoint tried before the healthy one answers another chain's ID is
   an error for both live checks and for `npm run capture:codehashes`, which used to skip the

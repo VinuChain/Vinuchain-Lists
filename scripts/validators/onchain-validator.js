@@ -489,7 +489,10 @@ async function checkToken(url, token, fetchImpl, timeoutMs) {
  *
  * With `rethrowRpcFailures`, an RPC failure while reading the EIP-1967 slot or the
  * implementation's code is thrown (tagged `rpcFailure`), as one reading the contract's own code
- * already is, instead of being reported as a registry error. With `errors`, errors are pushed
+ * already is, instead of being reported as a registry error. Any other exception in the proxy
+ * check, such as malformed implementation code, is still an error on this row
+ * ("EIP-1967 proxy slot check failed"), and the function returns normally. Malformed code at the
+ * contract's own address is not caught here: keccak256 throws to the caller. With `errors`, errors are pushed
  * into that list as they are found (and it is the returned `errors`), so a caller keeps them
  * even when a later read throws.
  */
