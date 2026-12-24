@@ -15,12 +15,14 @@
  * testnet RPC is a warning), the current Controller's defaultTickSpacing must agree
  * with the current fee tiers, and each contract row's ABI must match its deployed
  * bytecode: fewer than half of the ABI's function selectors appearing in the code
- * as pushed constants is an error (wrong ABI or wrong address); any missing
- * selector is a warning. This checks for a constant that appears in the code, not
- * a function that is dispatched (see pushedSelectors): it can miss a wrong ABI that
- * shares constants with the code, and the pinned codeHash is what pins the code.
- * Only ABIs attached to a contract row are compared. When no testnet RPC answers,
- * the testnet rows are skipped with a warning.
+ * as pushed constants is an error (wrong ABI or wrong address), and so is any
+ * missing selector (an ABI listing functions the code lacks; issue #110). This
+ * checks for a constant that appears in the code, not a function that is
+ * dispatched (see pushedSelectors): it can miss a wrong ABI whose selectors all
+ * appear as constants in the code, and the pinned codeHash is what pins the code.
+ * Only ABIs attached to a contract row are compared. The testnet rows are checked
+ * last; when no testnet RPC answers, or it stops partway, the rows left are skipped
+ * with a warning (an error with ONCHAIN_STRICT_TESTNET=1).
  */
 
 const fs = require('fs');
@@ -231,10 +233,10 @@ function checkVinuswap(model) {
  * contract, and every selector of a child contract whose creation code it embeds (a factory
  * carries its pools' selectors). The metadata is scanned too, so a constant in it can read as
  * present; the trailer sits at the end, so it cannot shift the instructions before it. So an ABI
- * that is wrong but shares most of its selectors with the code passes, with a warning or with
- * none. The pinned codeHash ties a row's address to its exact bytecode; it says nothing about
- * which ABI is attached, so a wrong ABI on a row whose address and code are right is caught only
- * by this check or by review.
+ * that is wrong but whose every selector appears as a constant in the code passes. The pinned
+ * codeHash ties a row's address to its exact bytecode; it says nothing about which ABI is
+ * attached, so a wrong ABI on a row whose address and code are right is caught only by this
+ * check or by review.
  */
 function pushedSelectors(code) {
   const bytes = Buffer.from(String(code || '').replace(/^0x/i, ''), 'hex');
@@ -271,11 +273,15 @@ function selectorCoverage(abi, code) {
   return { present, missing, total: present.length + missing.length };
 }
 
-/** 'error': under half the ABI's selectors appear in the code (wrong ABI or address); 'warn': some are missing. */
+/**
+ * 'wrong': under half the ABI's selectors appear in the code (wrong ABI or address);
+ * 'incomplete': some are missing (an ABI that lists functions the code lacks); 'ok'. The live
+ * check reports both failures as errors (issue #110: the check gates registry PRs).
+ */
 function classifyCoverage({ present, missing, total }) {
   if (!total) return 'ok';
-  if (present.length * 2 < total) return 'error';
-  return missing.length ? 'warn' : 'ok';
+  if (present.length * 2 < total) return 'wrong';
+  return missing.length ? 'incomplete' : 'ok';
 }
 
 function checkRegistry(model, root) {
@@ -295,6 +301,9 @@ const DEFAULT_TICK_SPACING = keccakId('defaultTickSpacing(address,uint24)').slic
 async function checkRegistryLive(model, options = {}) {
   const onchain = require('./onchain-validator');
   const { fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = options;
+  const strictTestnet = options.strictTestnet === undefined
+    ? process.env.ONCHAIN_STRICT_TESTNET === '1'
+    : options.strictTestnet;
   // The public RPC rate-limits bursts (HTTP 429); pace calls so a full run stays under it.
   const paceMs = options.paceMs === undefined ? Number(process.env.PACKAGE_LIVE_PACE_MS || 250) : options.paceMs;
   const pace = () => new Promise(resolve => setTimeout(resolve, paceMs));
@@ -331,7 +340,13 @@ async function checkRegistryLive(model, options = {}) {
     }
     for (const { slug, contract } of rows) {
       await pace();
-      const result = await onchain.checkContractCode(rpcUrl, contract, slug, fetchImpl, timeoutMs);
+      let result;
+      try {
+        result = await onchain.checkContractCode(rpcUrl, contract, slug, fetchImpl, timeoutMs);
+      } catch (e) {
+        e.rowLabel = `${slug}/${contract.name} ${contract.address}`;
+        throw e;
+      }
       errors.push(...result.errors);
       if (!result.errors.length) log(`ok   ${slug}/${contract.name} ${contract.address} (chain ${chain.id})`);
       const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
@@ -346,31 +361,16 @@ async function checkRegistryLive(model, options = {}) {
       const { present, missing, total } = coverage;
       const verdict = classifyCoverage(coverage);
       const label = `${slug}/${contract.name} ${contract.address} (chain ${chain.id}): ${contract.artifact}_abi.json`;
-      if (verdict === 'error') {
+      if (verdict === 'wrong') {
         errors.push(`${label} matches only ${present.length}/${total} function selectors in the deployed bytecode (wrong ABI or wrong address)`);
-      } else if (verdict === 'warn') {
-        warn(`${label} has ${missing.length}/${total} functions not in the deployed bytecode: ${missing.join(', ')}`);
+      } else if (verdict === 'incomplete') {
+        errors.push(`${label} has ${missing.length}/${total} functions not in the deployed bytecode: ${missing.join(', ')}`);
       } else if (total) {
         log(`ok   ${slug}/${contract.name} ABI ${present.length}/${total} selectors (chain ${chain.id})`);
       }
     }
   };
   await checkRows(url, mainnet);
-
-  // Testnet rows get the same checks (issue #110). A testnet outage is not a registry error,
-  // so an unreachable testnet RPC skips them with a warning; one answering another chain's
-  // ID is an error.
-  const testnet = model.chains.find(c => c.id === TESTNET);
-  if (testnet) {
-    let testnetUrl;
-    try {
-      testnetUrl = await onchain.resolveCheckedRpc(TESTNET, fetchImpl, timeoutMs);
-    } catch (e) {
-      if (e.chainMismatch) errors.push(`chain ${TESTNET}: ${e.message}`);
-      else warn(`chain ${TESTNET} contract rows not checked: ${e.message}`);
-    }
-    if (testnetUrl) await checkRows(testnetUrl, testnet);
-  }
 
   const mustHaveCode = [
     ...model.blacklistedTokens.filter(t => t.chainId === MAINNET).map(t => [`blacklisted token ${t.symbol}`, t.address]),
@@ -396,6 +396,35 @@ async function checkRegistryLive(model, options = {}) {
         errors.push(`vinuswap fee ${tier.fee}: Controller.defaultTickSpacing is ${live}, registry says ${expected}`);
       } else {
         log(`ok   vinuswap fee ${tier.fee} tickSpacing ${live}`);
+      }
+    }
+  }
+
+  // Testnet rows get the same checks (issue #110), after every mainnet check, so a testnet
+  // outage can never cut those short. A testnet outage is not a registry error: when no
+  // testnet RPC answers, or one stops answering partway, the rows not yet checked are skipped
+  // with a warning naming where it stopped, and errors already found stand. An RPC answering
+  // another chain's ID is an error. ONCHAIN_STRICT_TESTNET=1 makes an outage an error too, as
+  // it does for validate:onchain.
+  const testnet = model.chains.find(c => c.id === TESTNET);
+  const testnetRows = Object.values(model.projects).some(p => p.contracts.some(c => c.chainId === TESTNET));
+  // As for mainnet above: rows on a chain the registry has no metadata for cannot be checked,
+  // which must not read as a pass (Codex review of #131, 6).
+  if (!testnet && testnetRows) errors.push(`registry/chains.json has no chain ${TESTNET}, but contract rows are on it`);
+  if (testnet) {
+    const outage = line => (strictTestnet ? errors.push(line) : warn(line));
+    let testnetUrl;
+    try {
+      testnetUrl = await onchain.resolveCheckedRpc(TESTNET, fetchImpl, timeoutMs);
+    } catch (e) {
+      if (e.chainMismatch) errors.push(`chain ${TESTNET}: ${e.message}`);
+      else outage(`chain ${TESTNET} contract rows not checked: ${e.message}`);
+    }
+    if (testnetUrl) {
+      try {
+        await checkRows(testnetUrl, testnet);
+      } catch (e) {
+        outage(`chain ${TESTNET} check stopped at ${e.rowLabel || 'a contract row'}; it and the rows after it were not checked: ${e.message}`);
       }
     }
   }

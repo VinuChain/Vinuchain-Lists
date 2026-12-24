@@ -231,7 +231,11 @@ async function probeEndpoint(url, expectedChainId, fetchImpl, timeoutMs) {
 
 /**
  * Resolve a healthy, chain-ID-verified RPC URL for a chain, walking the
- * configured fallback list. Throws with all failure reasons if none pass.
+ * configured fallback list. Throws with all failure reasons if none pass, and
+ * also when an endpoint tried before the healthy one answered another chain's
+ * ID: a misconfigured list must not pass because a later fallback is healthy
+ * (Neon substitute review of #131, 4). Fallbacks after the healthy endpoint
+ * are not probed.
  */
 async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
   const urls = rpcUrlsForChain(chainId);
@@ -241,12 +245,18 @@ async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
   const failures = [];
   let sawChainMismatch = false;
   for (const url of urls) {
+    let healthy;
     try {
-      return await probeEndpoint(url, chainId, fetchImpl, timeoutMs);
+      healthy = await probeEndpoint(url, chainId, fetchImpl, timeoutMs);
     } catch (e) {
       if (e.chainMismatch) sawChainMismatch = true;
       failures.push(`${redactUrl(url)}: ${e.message}`);
+      continue;
     }
+    if (!sawChainMismatch) return healthy;
+    const err = new Error(`RPC list for chain ${chainId} is misconfigured: ${failures.join('; ')}`);
+    err.chainMismatch = true;
+    throw err;
   }
   const err = new Error(`all RPC endpoints for chain ${chainId} failed health checks: ${failures.join('; ')}`);
   // If any endpoint answered with the wrong chainId, this is a config error,

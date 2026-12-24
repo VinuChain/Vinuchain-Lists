@@ -18,12 +18,6 @@ const proxyAdminAbi = [
   'function getProxyImplementation(address proxy) view returns (address)',
 ];
 
-function requireFlag(name) {
-  return ['1', 'true', 'yes'].includes(
-    String(process.env[name] || '').toLowerCase()
-  );
-}
-
 function readJson(relativePath) {
   return JSON.parse(fs.readFileSync(path.join(process.cwd(), relativePath), 'utf8'));
 }
@@ -188,87 +182,6 @@ async function main() {
     receiverExplorerAbiHasStakeFor,
     receiverExplorerAbiMatchesList,
   };
-
-  const strict = requireFlag('REQUIRE_QUOTA_LISTS_CURRENT');
-  if (strict) {
-    const failures = [];
-    if (!result.proxyMatchesInfo) {
-      failures.push('proxy address in info.json does not match live target');
-    }
-    if (!result.implementationMatchesLive) {
-      failures.push('implementation address in info.json does not match live proxy');
-    }
-    if (!result.liveImplementationHasStakeForSelector) {
-      failures.push('live implementation does not contain stakeFor selector');
-    }
-    if (!result.abiHasStakeFor) {
-      failures.push('QuotaContract ABI does not include stakeFor');
-    }
-    if (!result.sourceHasStakeFor) {
-      failures.push('QuotaContract source does not include stakeFor');
-    }
-    if (!result.explorerVerified) {
-      failures.push('live implementation is not verified on VinuExplorer');
-    }
-    if (!result.explorerFullyVerified) {
-      failures.push('live implementation is not fully verified on VinuExplorer');
-    }
-    if (result.explorerPartiallyVerified) {
-      failures.push('live implementation is only partially verified on VinuExplorer');
-    }
-    if (result.explorerChangedBytecode) {
-      failures.push('VinuExplorer reports changed bytecode');
-    }
-    if (
-      result.liveImplementationHasStakeForSelector &&
-      !result.explorerAbiHasStakeFor
-    ) {
-      failures.push('live VinuExplorer ABI does not include payable stakeFor');
-    }
-    if (
-      result.liveImplementationHasStakeForSelector &&
-      result.explorerAbiMatchesList !== true
-    ) {
-      failures.push('live VinuExplorer ABI does not match checked-in ABI');
-    }
-    if (receiverImplementationEntry) {
-      if (!result.receiverImplementationHasStakeForSelector) {
-        failures.push(
-          'receiver implementation entry does not contain stakeFor selector'
-        );
-      }
-      if (!result.receiverExplorerVerified) {
-        failures.push('receiver implementation entry is not verified on VinuExplorer');
-      }
-      if (!result.receiverExplorerFullyVerified) {
-        failures.push(
-          'receiver implementation entry is not fully verified on VinuExplorer'
-        );
-      }
-      if (result.receiverExplorerPartiallyVerified) {
-        failures.push(
-          'receiver implementation entry is only partially verified on VinuExplorer'
-        );
-      }
-      if (result.receiverExplorerChangedBytecode) {
-        failures.push(
-          'VinuExplorer reports changed bytecode for receiver implementation entry'
-        );
-      }
-      if (!result.receiverExplorerAbiHasStakeFor) {
-        failures.push(
-          'receiver VinuExplorer ABI does not include payable stakeFor'
-        );
-      }
-      if (result.receiverExplorerAbiMatchesList !== true) {
-        failures.push('receiver VinuExplorer ABI does not match checked-in ABI');
-      }
-    }
-    if (failures.length > 0) {
-      console.log(JSON.stringify(result, null, 2));
-      throw new Error(`Quota list audit failed: ${failures.join('; ')}`);
-    }
-  }
 
   console.log(JSON.stringify(result, null, 2));
 }

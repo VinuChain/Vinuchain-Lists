@@ -33,14 +33,36 @@ only so the file declares that name: `ETHRegistrarControllerPrePause` (the
 controllers before the F3 pause change), `VinuUsdOraclePreCeiling` (both testnet
 VC/USD oracles, deployed before the setter ceilings) and
 `ExponentialPremiumPriceOraclePreOwnable` (the Legacy and Previous premium
-oracles, whose rent prices are immutable). The header of each file names the
-addresses it describes and how it was checked against them.
+oracles, whose rent prices are immutable; the file inlines its parent
+`StablePriceOracle` too). The header of each file names the addresses it
+describes. For the two oracle files it also says how they were checked: the
+original source, compiled from the build-info committed at the time,
+reproduces the deployed code, and the renamed file compiles to the same code
+apart from the trailing metadata hash, which covers the source text. The
+controller file was checked by selectors only: all 21 functions in its ABI are
+in the three controllers' code (`npm run validate:package:live`).
+
+The active `ExponentialPremiumPriceOracle` (`0xf165…`) has code identical to a
+build of `ExponentialPremiumPriceOracle.sol` from the committed build-info,
+but a different trailing metadata hash, so no committed build reproduces it
+byte for byte (VinuChain/Vinuchain-Lists#130).
 `npm run validate:package:live` compares every row's ABI with its deployed code
 on both chains. `VinuUsdOracle.sol`, with the setter ceilings, is the source for
 the next oracle deploy; no deployed oracle runs it yet.
 
-`VinuUsdOracle.sol` is the VinuChain-specific VC/USD conversion oracle for the
-active testnet VNS pricing stack. It exposes the `latestAnswer()` interface
+The testnet `PublicResolver` sets its trusted controller in its constructor, so
+it still trusts only the legacy controller it was deployed with, not the active
+`ETHRegistrarController` (VinuChain/Vinuchain-Lists#132). A `setAddr` call made
+through the active controller reverts in `eth_call`, so a registration that
+passes resolver data through it is expected to revert. Until that is fixed,
+register with empty resolver data and have the owner set records in a second
+transaction. Deploying a new controller, as `scripts/deploy-vns-oracle-stack.js`
+does, does not change this; the script warns about it.
+
+`VinuUsdOracle.sol` is the source of the VinuChain-specific VC/USD conversion
+oracle; the active testnet VNS pricing stack runs its version from before the
+setter ceilings, `VinuUsdOraclePreCeiling.sol`, and what follows holds for
+both. It exposes the `latestAnswer()` interface
 expected by `StablePriceOracle`, stores VC/USD with 8 decimals, enforces
 configured answer bounds and max-change limits, and reverts when the answer is
 stale. The registrar controller does not update this feed; it reads the active

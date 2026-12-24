@@ -305,9 +305,10 @@ describe('@vinu/registry package', function () {
       });
     });
 
-    it('classifies coverage: under half an error, any missing a warning', () => {
-      expect(pv.classifyCoverage({ present: ['a'], missing: ['b', 'c'], total: 3 })).to.equal('error');
-      expect(pv.classifyCoverage({ present: ['a'], missing: ['b'], total: 2 })).to.equal('warn');
+    it('classifies coverage: under half wrong, any missing incomplete', () => {
+      expect(pv.classifyCoverage({ present: ['a'], missing: ['b', 'c'], total: 3 })).to.equal('wrong');
+      expect(pv.classifyCoverage({ present: ['a'], missing: ['b'], total: 2 })).to.equal('incomplete');
+      expect(pv.classifyCoverage({ present: ['a', 'b', 'c'], missing: ['d'], total: 4 })).to.equal('incomplete');
       expect(pv.classifyCoverage({ present: ['a', 'b'], missing: [], total: 2 })).to.equal('ok');
       expect(pv.classifyCoverage({ present: [], missing: [], total: 0 })).to.equal('ok');
     });
@@ -369,16 +370,16 @@ describe('@vinu/registry package', function () {
       expect(warnings.find((w) => /rpcUrl/.test(w))).to.match(/chain 206 rpcUrl https:\/\/test-down\.invalid unreachable/);
     });
 
-    it('errors below half, warns at exactly half, passes when complete', async () => {
+    it('errors when any selector is missing, naming the wrong-ABI case apart, and passes when complete', async () => {
       const A = '0x1111111111111111111111111111111111111111';
       const B = '0x2222222222222222222222222222222222222222';
       const C = '0x3333333333333333333333333333333333333333';
       const codes = { [A]: codeWith(['a']), [B]: codeWith(['a', 'b']), [C]: codeWith(['a', 'b', 'c', 'd']) };
       const { errors, warnings } = await run([row(A, codes[A]), row(B, codes[B]), row(C, codes[C])], codes);
-      expect(errors).to.have.length(1);
+      expect(errors).to.have.length(2);
       expect(errors[0]).to.include(A).and.include('matches only 1/4');
-      expect(warnings).to.have.length(1);
-      expect(warnings[0]).to.include(B).and.include('2/4 functions not in the deployed bytecode: c, d');
+      expect(errors[1]).to.include(B).and.include('2/4 functions not in the deployed bytecode: c, d');
+      expect(warnings).to.deep.equal([]);
     });
 
     it('checks a proxy against its EIP-1967 implementation code', async () => {
@@ -427,12 +428,28 @@ describe('@vinu/registry package', function () {
     describe('testnet rows (issue #110)', () => {
       const T = '0x8888888888888888888888888888888888888888';
       const U = '0x9999999999999999999999999999999999999999';
+      // The fake RPC tells the chains apart by URL, so RPC overrides from the environment must not
+      // apply here (Codex review of #131, 8); nor may a strict-testnet setting from the shell.
+      const ENV = ['VINUCHAIN_MAINNET_RPC_URL', 'VINUCHAIN_TESTNET_RPC_URL', 'ONCHAIN_STRICT_TESTNET'];
+      let savedEnv;
+      beforeEach(() => {
+        savedEnv = Object.fromEntries(ENV.map(k => [k, process.env[k]]));
+        ENV.forEach(k => delete process.env[k]);
+      });
+      afterEach(() => {
+        for (const [k, v] of Object.entries(savedEnv)) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      });
       // Answers by URL: the testnet fallback is testnet-rpc.vinuchain.org; any other URL is mainnet.
-      function runBoth(rows, codes, { testnetChainId = '0xce', testnetDown = false } = {}) {
+      function runBoth(rows, codes, { testnetChainId = '0xce', testnetDown = false, testnetFailAt, extra = {} } = {}) {
         const fetchImpl = async (url, init) => {
           const testnet = /testnet/.test(url);
           if (testnet && testnetDown) throw new Error('ECONNREFUSED');
           const { method, params } = JSON.parse(init.body);
+          // The testnet RPC drops partway: it answers until asked for this address's code.
+          if (testnet && method === 'eth_getCode' && params[0].toLowerCase() === testnetFailAt) throw new Error('ECONNRESET');
           let result;
           if (method === 'eth_chainId') result = testnet ? testnetChainId : '0xcf';
           else if (method === 'eth_blockNumber') result = '0x1';
@@ -450,7 +467,7 @@ describe('@vinu/registry package', function () {
         };
         const warnings = [];
         return pv
-          .checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w) })
+          .checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w), ...extra })
           .then(errors => ({ errors, warnings }));
       }
       const testRow = (address, code) => row(address, code, { chainId: 206 });
@@ -460,9 +477,11 @@ describe('@vinu/registry package', function () {
         const test = { [T]: codeWith(['a']), [U]: codeWith(['a', 'b', 'c']) };
         const main = { [T]: codeWith(['a', 'b', 'c', 'd']), [U]: codeWith(['a', 'b', 'c', 'd']) };
         const { errors, warnings } = await runBoth([testRow(T, test[T]), testRow(U, test[U])], { test, main });
-        expect(errors).to.have.length(1);
-        expect(errors[0]).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
-        expect(warnings).to.deep.equal([`t/X ${U} (chain 206): X_abi.json has 1/4 functions not in the deployed bytecode: d`]);
+        expect(errors).to.deep.equal([
+          `t/X ${T} (chain 206): X_abi.json matches only 1/4 function selectors in the deployed bytecode (wrong ABI or wrong address)`,
+          `t/X ${U} (chain 206): X_abi.json has 1/4 functions not in the deployed bytecode: d`,
+        ]);
+        expect(warnings).to.deep.equal([]);
       });
 
       it('pins testnet codeHashes too', async () => {
@@ -477,6 +496,71 @@ describe('@vinu/registry package', function () {
         expect(errors).to.deep.equal([]);
         expect(warnings).to.have.length(1);
         expect(warnings[0]).to.match(/^chain 206 contract rows not checked: all RPC endpoints for chain 206 failed/);
+      });
+
+      it('stops at a mid-run testnet outage with a warning naming the row, keeping errors already found (Opus review of #131, finding 3)', async () => {
+        const M = '0x1111111111111111111111111111111111111111';
+        const V = '0x7777777777777777777777777777777777777777';
+        const main = { [M]: codeWith(['a']) };
+        // V would be an error if it were read: the stop must leave it unchecked.
+        const test = { [T]: codeWith(['a']), [U]: codeWith(['a', 'b', 'c', 'd']), [V]: codeWith(['a']) };
+        const rows = [row(M, main[M]), testRow(T, test[T]), testRow(U, test[U]), testRow(V, test[V])];
+        const { errors, warnings } = await runBoth(rows, { test, main }, { testnetFailAt: U });
+        // The mainnet error and the testnet error found before the outage both stand.
+        expect(errors).to.have.length(2);
+        expect(errors[0]).to.include(`${M} (chain 207)`).and.include('matches only 1/4');
+        expect(errors[1]).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
+        expect(warnings).to.have.length(1);
+        expect(warnings[0]).to.match(new RegExp(`^chain 206 check stopped at t/X ${U}; it and the rows after it were not checked: `));
+      });
+
+      it('makes a testnet outage an error with strictTestnet or ONCHAIN_STRICT_TESTNET=1 (Opus review of #131, finding 11)', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        const down = await runBoth([testRow(T, test[T])], { test, main: {} }, { testnetDown: true, extra: { strictTestnet: true } });
+        expect(down.warnings).to.deep.equal([]);
+        expect(down.errors).to.have.length(1);
+        expect(down.errors[0]).to.match(/^chain 206 contract rows not checked: all RPC endpoints for chain 206 failed/);
+        process.env.ONCHAIN_STRICT_TESTNET = '1'; // restored by afterEach
+        const mid = await runBoth([testRow(T, test[T])], { test, main: {} }, { testnetFailAt: T });
+        expect(mid.warnings).to.deep.equal([]);
+        expect(mid.errors).to.have.length(1);
+        expect(mid.errors[0]).to.match(new RegExp(`^chain 206 check stopped at t/X ${T}; `));
+        delete process.env.ONCHAIN_STRICT_TESTNET;
+        // Without either, the same outage is a warning.
+        const lax = await runBoth([testRow(T, test[T])], { test, main: {} }, { testnetFailAt: T, extra: { strictTestnet: false } });
+        expect(lax.errors).to.deep.equal([]);
+        expect(lax.warnings).to.have.length(1);
+      });
+
+      it('errors when contract rows are on chain 206 but the registry has no chain 206 (Codex review of #131, 6)', async () => {
+        const fetchImpl = async (url, init) => {
+          const { method } = JSON.parse(init.body);
+          const result = method === 'eth_chainId' ? '0xcf' : method === 'eth_blockNumber' ? '0x1' : '0x';
+          return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+        };
+        const model = {
+          chains: [{ id: 207, rpcUrls: [], contracts: {} }],
+          projects: { t: { contracts: [testRow(T, codeWith(['a']))] } },
+          abis: { t: { X: abi } },
+          blacklistedTokens: [],
+          vinuswap: { chainId: 0, poolBlacklist: [] },
+        };
+        const errors = await pv.checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: () => {} });
+        expect(errors).to.deep.equal(['registry/chains.json has no chain 206, but contract rows are on it']);
+      });
+
+      it('errors when an override endpoint answers another chain, even with a healthy fallback after it (Neon substitute review of #131, 4)', async () => {
+        // runBoth answers chain 207 for any URL without "testnet" in it.
+        process.env.VINUCHAIN_TESTNET_RPC_URL = 'https://points-at-main.invalid,https://testnet-ok.invalid'; // restored by afterEach
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        const { errors, warnings } = await runBoth([testRow(T, test[T])], { test, main: {} });
+        expect(warnings).to.deep.equal([]);
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.match(/^chain 206: RPC list for chain 206 is misconfigured: https:\/\/points-at-main\.invalid: .*is chain 207; expected 206/);
+        // A healthy endpoint first still wins, as before.
+        process.env.VINUCHAIN_TESTNET_RPC_URL = 'https://testnet-ok.invalid,https://points-at-main.invalid';
+        const ok = await runBoth([testRow(T, test[T])], { test, main: {} });
+        expect(ok.errors).to.deep.equal([]);
       });
 
       it('errors when the testnet RPC answers another chain', async () => {

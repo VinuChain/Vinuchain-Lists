@@ -1,6 +1,7 @@
 const { expect } = require("chai");
 const fs = require("fs");
 const path = require("path");
+const { Interface } = require("ethers");
 
 const QUOTA_PROXY = "0x824B93dE7221cf8a35FBd29d5202f6eFa3A29C5D";
 const PRE_RECEIVER_IMPLEMENTATION =
@@ -70,12 +71,42 @@ function hasGetExternallyFundedStake(abi) {
   );
 }
 
+// The deployed implementation's full surface, from the solc 0.8.19 compile that reproduces its
+// runtime code: any substitution, not just a change in count, fails (Codex review of #131, 9).
+const DEPLOYED_FUNCTIONS = [
+  "MAX_FEE_REFUND_BLOCK_COUNT()", "MAX_HOLD_TIME()", "MAX_MIN_STAKE()", "MAX_QUOTA_FACTOR()",
+  "MIN_FEE_REFUND_BLOCK_COUNT()", "MIN_HOLD_TIME()", "MIN_MIN_STAKE()", "MIN_QUOTA_FACTOR()",
+  "completedWithdrawalRequestIDs(address,uint256)", "feeRefundBlockCount()",
+  "getActiveWithdrawalRequestIDs(address,uint256,uint256)", "getActiveWrRequests(address,uint256,uint256)",
+  "getCompletedWrRequests(address,uint256,uint256)", "getNumberOfActiveWithdrawalRequestIDs(address)",
+  "getNumberOfCompletedWithdrawalRequestIDs(address)", "getStake(address)",
+  "getWithdrawalRequest(address,uint256)", "hasActiveWithdrawalRequestId(address,uint256)", "holdTime()",
+  "initialize(address,uint16,uint256,uint256,uint256)", "minStake()", "owner()", "quotaFactor()",
+  "renounceOwnership()", "setFeeRefundBlockCount(uint16)", "setHoldTime(uint256)", "setMinStake(uint256)",
+  "setQuotaFactor(uint256)", "stake()", "totalStake()", "transferOwnership(address)", "unstake(uint256)",
+  "withdrawStake(uint256)", "withdrawalRequestIdCounter()",
+];
+const DEPLOYED_EVENTS = [
+  "Delegate(address,uint256)", "FeeRefundBlockCountUpdated(uint16)", "HoldTimeUpdated(uint256)",
+  "Initialized(uint8)", "MinStakeUpdated(uint256)", "OwnershipTransferred(address,address)",
+  "QuotaFactorUpdated(uint256)", "Undelegated(address,uint256,uint256)", "Withdrawn(address,uint256,uint256)",
+];
+
+function signatures(abi, type) {
+  const iface = new Interface(abi);
+  const out = [];
+  if (type === "function") iface.forEachFunction((f) => out.push(f.format("sighash")));
+  else iface.forEachEvent((e) => out.push(e.format("sighash")));
+  return out.sort();
+}
+
 describe("VinuChain quota registry receiver metadata", () => {
   // The QuotaContract artifact describes the implementation actually deployed at
-  // 0x0c87…: the source in vinu-quotacontract's hardhat-deploy solc input
-  // (deployments/testnet/solcInputs/39830f8872629c9ebbe7f9ccda6a7752.json), which solc
-  // 0.8.19 compiles to its runtime code byte for byte. That implementation predates the
-  // receiver functions; they exist only in QuotaContractV2 (issue #110).
+  // 0x0c87…: the source verified for it on the testnet explorer (fully verified, solc
+  // 0.8.19), which compiles to its runtime code byte for byte. That implementation predates the
+  // receiver functions (stakeFor, unstakeFor, getFundedStake) and
+  // getWithdrawalRequestDelegator, which QuotaContractV2 has; getExternallyFundedStake is in
+  // neither deployed generation (issue #110).
   it("tracks the Quota proxy and the pre-receiver implementation's deployed ABI/source", () => {
     const info = readJson("contracts/vinuchain/info.json");
     const abi = readJson("contracts/vinuchain/QuotaContract_abi.json");
@@ -90,7 +121,8 @@ describe("VinuChain quota registry receiver metadata", () => {
     expect(quota.address).to.equal(PRE_RECEIVER_IMPLEMENTATION);
     expect(quota.artifact || quota.name).to.equal("QuotaContract");
     expect(quota.description).to.include("Historical verified pre-PaybackV2");
-    expect(abi.filter((entry) => entry.type === "function")).to.have.length(34);
+    expect(signatures(abi, "function")).to.deep.equal([...DEPLOYED_FUNCTIONS].sort());
+    expect(signatures(abi, "event")).to.deep.equal([...DEPLOYED_EVENTS].sort());
     expect(hasPayableStakeFor(abi)).to.equal(false);
     expect(hasUnstakeFor(abi)).to.equal(false);
     expect(hasGetFundedStake(abi)).to.equal(false);
@@ -103,6 +135,14 @@ describe("VinuChain quota registry receiver metadata", () => {
     expect(source).to.not.include("function unstakeFor(");
     expect(source).to.not.include("getFundedStake");
     expect(source).to.not.include("getExternallyFundedStake");
+    expect(source).to.not.include("getWithdrawalRequestDelegator");
+
+    // Both getters on both generations: V2 has getWithdrawalRequestDelegator and, like the
+    // legacy implementation, no getExternallyFundedStake.
+    const v2 = readJson("contracts/vinuchain/QuotaContractV2_abi.json");
+    expect(signatures(abi, "function")).to.not.include("getWithdrawalRequestDelegator(address,uint256)");
+    expect(signatures(v2, "function")).to.include("getWithdrawalRequestDelegator(address,uint256)");
+    expect(hasGetExternallyFundedStake(v2)).to.equal(false);
 
     expect(getContract(info, "QuotaContractReceiverImplementation")).to.equal(
       undefined,

@@ -7,16 +7,19 @@
  *   node scripts/validate-package.js --live   also checks live, read-only: probes every listed RPC of
  *                                             every chain for that chain's eth_chainId (a mainnet
  *                                             failure or a wrong chain is an error, an unreachable
- *                                             testnet RPC a warning); checks mainnet (207) code,
- *                                             pinned code hashes and EIP-1967 implementations; and
- *                                             compares each mainnet ABI's selectors with the 4-byte
- *                                             constants the deployed code pushes, a linear scan (under
- *                                             half present is an error, any missing a warning).
+ *                                             testnet RPC a warning); on mainnet (207), then testnet
+ *                                             (206), checks each contract row's code, pinned code
+ *                                             hashes and EIP-1967 implementations, and compares its
+ *                                             ABI's selectors with the 4-byte constants the deployed
+ *                                             code pushes, a linear scan (any missing selector is an
+ *                                             error). A testnet outage, at the start or partway,
+ *                                             skips the rows not yet checked with a warning (an
+ *                                             error with ONCHAIN_STRICT_TESTNET=1).
  *                                             RPC methods: eth_chainId, eth_getCode, eth_getStorageAt,
  *                                             eth_call
  *
- * Override the RPC with VINUCHAIN_MAINNET_RPC_URL (comma-separated fallbacks), as for
- * validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
+ * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
+ * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
  */
 
 const { EXIT_CODES } = require('./utils/constants');
@@ -39,7 +42,7 @@ async function main() {
   console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles).');
 
   if (!live) return;
-  console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207):');
+  console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207) and testnet (206):');
   const liveErrors = await checkRegistryLive(loadRegistry(ROOT), {
     log: line => console.log(line),
     warn: line => console.warn(`WARN ${line}`),

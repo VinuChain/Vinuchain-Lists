@@ -238,6 +238,19 @@ function upsertInfoContract(info, chainId, name, patch) {
   }
 }
 
+/**
+ * Artifact for a row that archives the contract at `address`: the artifact of the row that
+ * describes that address on `chainId` now (its `artifact`, or its name when it has none), so
+ * a curated artifact such as VinuUsdOraclePreCeiling follows the contract into its archived
+ * row instead of being replaced by the current source's (Opus review of #131, finding 1).
+ * `fallback` only when no row describes the address. Read `info` before any row is rewritten.
+ */
+function archivedArtifact(info, chainId, address, fallback) {
+  assertChainId(chainId, fallback);
+  const row = info.contracts.find((contract) => contract.chainId === chainId && sameAddress(contract.address, address));
+  return row ? row.artifact || row.name : fallback;
+}
+
 /** Renames row `from` to `to` (or writes `to` if `from` is absent); chainId as for upsertInfoContract. */
 function renameInfoContract(info, chainId, from, to, patch) {
   assertChainId(chainId, to);
@@ -514,6 +527,14 @@ async function main() {
       2,
     ),
   );
+
+  // PublicResolver takes its trusted registrar controller in the constructor and has no
+  // setter. This run deploys a new controller but not a new resolver, so registrations that
+  // pass resolver data through the new controller revert in the resolver until one trusting
+  // it is deployed (issue #132; the active one trusts only the legacy controller).
+  logger.warn('PublicResolver keeps its constructor-bound trusted controller; deploy a resolver that trusts the new controller, or register without resolver data (issue #132)', {
+    publicResolver: deployment.contracts.PublicResolver && deployment.contracts.PublicResolver.address,
+  });
 
   const oracleDeployment = await deploy(
     'VinuUsdOracle',
@@ -820,8 +841,11 @@ async function main() {
     deployment.smoke.priceWei = renewalQuote.base;
   }
 
+  // Archived rows keep the artifact their contract runs, read before any row changes.
+  const infoBefore = JSON.parse(JSON.stringify(info));
+  const artifactOf = (address, fallback) => archivedArtifact(infoBefore, targetChainId, address, fallback);
   renameInfoContract(info, targetChainId, 'DummyOracle', 'LegacyDummyOracle', {
-    artifact: 'DummyOracle',
+    artifact: artifactOf(contracts.LegacyDummyOracle.address, 'DummyOracle'),
     generation: archived.LegacyDummyOracle.generation,
     codeHash: archived.LegacyDummyOracle.codeHash,
     address: contracts.LegacyDummyOracle.address,
@@ -831,7 +855,7 @@ async function main() {
   });
   if (isOracleStackRedeploy) {
     upsertInfoContract(info, targetChainId, 'PreviousVinuUsdOracle', {
-      artifact: 'VinuUsdOracle',
+      artifact: artifactOf(previousActive.VinuUsdOracle.address, 'VinuUsdOracle'),
       generation: archived.PreviousVinuUsdOracle.generation,
       codeHash: archived.PreviousVinuUsdOracle.codeHash,
       address: previousActive.VinuUsdOracle.address,
@@ -840,7 +864,7 @@ async function main() {
         'Previous active VC/USD conversion oracle retained after the mutable USD-curve stack redeploy.',
     });
     upsertInfoContract(info, targetChainId, 'PreviousExponentialPremiumPriceOracle', {
-      artifact: 'ExponentialPremiumPriceOracle',
+      artifact: artifactOf(previousActive.ExponentialPremiumPriceOracle.address, 'ExponentialPremiumPriceOracle'),
       generation: archived.PreviousExponentialPremiumPriceOracle.generation,
       codeHash: archived.PreviousExponentialPremiumPriceOracle.codeHash,
       address: previousActive.ExponentialPremiumPriceOracle.address,
@@ -849,7 +873,7 @@ async function main() {
         'Previous active VNS price oracle retained after the mutable USD-curve stack redeploy.',
     });
     upsertInfoContract(info, targetChainId, 'PreviousVNSRegistrarController', {
-      artifact: 'ETHRegistrarController',
+      artifact: artifactOf(previousActive.VNSRegistrarController.address, 'ETHRegistrarController'),
       generation: archived.PreviousVNSRegistrarController.generation,
       codeHash: archived.PreviousVNSRegistrarController.codeHash,
       address: previousActive.VNSRegistrarController.address,
@@ -858,7 +882,7 @@ async function main() {
         'Previous active VNS registrar controller retained after the mutable USD-curve stack redeploy.',
     });
     upsertInfoContract(info, targetChainId, 'PreviousVNSBulkRenewal', {
-      artifact: 'StaticBulkRenewal',
+      artifact: artifactOf(previousActive.VNSBulkRenewal.address, 'StaticBulkRenewal'),
       generation: archived.PreviousVNSBulkRenewal.generation,
       codeHash: archived.PreviousVNSBulkRenewal.codeHash,
       address: previousActive.VNSBulkRenewal.address,
@@ -875,7 +899,7 @@ async function main() {
       'Automated VC/USD conversion oracle used by the active VNS price oracle to enforce current VC name costs. Scheduled updates are sourced from CoinGecko and guarded by VinuSwap V3 TWAP fallback pricing.',
   });
   upsertInfoContract(info, targetChainId, 'LegacyExponentialPremiumPriceOracle', {
-    artifact: 'ExponentialPremiumPriceOracle',
+    artifact: artifactOf(contracts.LegacyExponentialPremiumPriceOracle.address, 'ExponentialPremiumPriceOracle'),
     generation: archived.LegacyExponentialPremiumPriceOracle.generation,
     codeHash: archived.LegacyExponentialPremiumPriceOracle.codeHash,
     address: contracts.LegacyExponentialPremiumPriceOracle.address,
@@ -891,7 +915,7 @@ async function main() {
       'Active ENS exponential premium price oracle for VNS testnet registrations. It converts the owner-governed USD rent curve into the enforced VC payment amount using VinuUsdOracle at quote time.',
   });
   upsertInfoContract(info, targetChainId, 'LegacyVNSRegistrarController', {
-    artifact: 'ETHRegistrarController',
+    artifact: artifactOf(contracts.LegacyVNSRegistrarController.address, 'ETHRegistrarController'),
     generation: archived.LegacyVNSRegistrarController.generation,
     codeHash: archived.LegacyVNSRegistrarController.codeHash,
     address: contracts.LegacyVNSRegistrarController.address,
@@ -908,7 +932,7 @@ async function main() {
       'Active patched ENS registrar controller that registers .vinu names, reads the real VinuUsdOracle-backed price oracle, and writes VNS reverse records.',
   });
   upsertInfoContract(info, targetChainId, 'LegacyVNSBulkRenewal', {
-    artifact: 'StaticBulkRenewal',
+    artifact: artifactOf(contracts.LegacyVNSBulkRenewal.address, 'StaticBulkRenewal'),
     generation: archived.LegacyVNSBulkRenewal.generation,
     codeHash: archived.LegacyVNSBulkRenewal.codeHash,
     address: contracts.LegacyVNSBulkRenewal.address,
@@ -966,10 +990,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  archivedArtifact,
   archivedGeneration,
   archivedGenerations,
-  codeHashAt,
-  deployedCodeHash,
   mergeInfoContract,
   upsertInfoContract,
   renameInfoContract,

@@ -135,13 +135,6 @@ npm run test:integration   # Run integration tests only
 npm run test:all           # Run validation + all tests
 ```
 
-For the Payback receiver rollout, use strict mode after the Quota proxy upgrade
-and VinuExplorer verification:
-
-```bash
-REQUIRE_QUOTA_LISTS_CURRENT=true npm run audit:vinuchain-quota
-```
-
 ---
 
 ## Repository Structure

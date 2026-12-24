@@ -130,8 +130,9 @@ jobs:
 
       # Same RPC, package view: chain metadata, multicall3, blacklisted
       # tokens/pools, the Controller's live fee-tier tick spacings, and, for
-      # mainnet (chain 207) contract rows, each ABI's function selectors against
-      # the constants the deployed code pushes (a linear scan; testnet drift is tracked in #110).
+      # mainnet (207) and testnet (206) contract rows, code hashes and each ABI's
+      # function selectors against the constants the deployed code pushes (a
+      # linear scan; any missing selector fails). A testnet outage is a warning.
       - name: Run package live check
         run: npm run validate:package:live
         env:

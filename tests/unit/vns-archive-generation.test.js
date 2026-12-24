@@ -11,6 +11,7 @@ const Ajv = require('ajv');
 const addFormats = require('ajv-formats');
 const { keccak256 } = require('ethers');
 const {
+  archivedArtifact,
   archivedGeneration,
   archivedGenerations,
   mergeInfoContract,
@@ -217,5 +218,46 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
     expect(() => renameInfoContract(existing, '206', 'Old', 'New', archive(A, 'New'))).to.throw('chainId');
     expect(JSON.stringify(existing)).to.equal(before);
     expect(() => renameInfoContract({ contracts: [] }, undefined, 'Old', 'New', archive(A, 'New'))).to.throw('chainId');
+  });
+
+  describe('archivedArtifact (Opus review of #131, finding 1)', () => {
+    const OLD_ORACLE = '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52';
+    const NEW_ORACLE = '0x1212121212121212121212121212121212121212';
+
+    it('keeps the artifact of the row that describes the archived address', () => {
+      const info = realInfo();
+      expect(archivedArtifact(info, 206, OLD_ORACLE, 'VinuUsdOracle')).to.equal('VinuUsdOraclePreCeiling');
+      expect(archivedArtifact(info, 206, OLD_ORACLE.toLowerCase(), 'VinuUsdOracle')).to.equal('VinuUsdOraclePreCeiling');
+      expect(archivedArtifact(info, 206, '0x8B889e24679BfB83af796dAD6676C85237ca3b31', 'ExponentialPremiumPriceOracle'))
+        .to.equal('ExponentialPremiumPriceOraclePreOwnable');
+      // A row with no artifact field runs the artifact named after it.
+      expect(archivedArtifact(info, 206, '0xf165a2a7858C6E215e56B27a3Bf4565Bcf16e226', 'X')).to.equal('ExponentialPremiumPriceOracle');
+    });
+
+    it('falls back only when no row on that chain describes the address', () => {
+      const info = { contracts: [{ name: 'Other', artifact: 'OtherArtifact', chainId: 207, address: A }] };
+      expect(archivedArtifact(info, 206, A, 'Fallback')).to.equal('Fallback');
+      expect(archivedArtifact(info, 207, A, 'Fallback')).to.equal('OtherArtifact');
+      expect(() => archivedArtifact(info, undefined, A, 'Fallback')).to.throw('chainId');
+    });
+
+    it('archives the active oracle under PreviousVinuUsdOracle with its pre-ceiling artifact, as a redeploy would', () => {
+      // main() archives with upsertInfoContract and a patch whose artifact comes from archivedArtifact,
+      // read before any row changes; the address differs from the old Previous row's, so only the
+      // patch's artifact survives.
+      const info = realInfo();
+      const before = JSON.parse(JSON.stringify(info));
+      upsertInfoContract(info, 206, 'PreviousVinuUsdOracle', {
+        artifact: archivedArtifact(before, 206, OLD_ORACLE, 'VinuUsdOracle'),
+        generation: 'legacy-2026-05', codeHash: HASH, address: OLD_ORACLE, type: 'oracle', description: 'Previous.',
+      });
+      upsertInfoContract(info, 206, 'VinuUsdOracle', { address: NEW_ORACLE, codeHash: HASH, type: 'oracle', description: 'New.' });
+      const previous = info.contracts.find(c => c.chainId === 206 && c.name === 'PreviousVinuUsdOracle');
+      const active = info.contracts.find(c => c.chainId === 206 && c.name === 'VinuUsdOracle');
+      expect([previous.address, previous.artifact]).to.deep.equal([OLD_ORACLE, 'VinuUsdOraclePreCeiling']);
+      // The new oracle is deployed from VinuUsdOracle.sol: its row drops the curated artifact.
+      expect([active.address, active.artifact]).to.deep.equal([NEW_ORACLE, undefined]);
+      assertValid(info);
+    });
   });
 });
