@@ -3,7 +3,7 @@
  */
 
 const { expect } = require('chai');
-const { rpcFailureTolerated } = require('../../scripts/capture-codehashes');
+const { readImplAddr, rpcFailureTolerated } = require('../../scripts/capture-codehashes');
 const { resolveCheckedRpc } = require('../../scripts/validators/onchain-validator');
 
 describe('capture-codehashes RPC tolerance (Opus review of #131, R2 1)', () => {
@@ -49,4 +49,35 @@ describe('capture-codehashes RPC tolerance (Opus review of #131, R2 1)', () => {
   it('never skips mainnet', () => {
     expect(rpcFailureTolerated(207, new Error('ECONNREFUSED'), false)).to.equal(false);
   });
+});
+
+// The capture script reads the implementation slot with the live checks' parser (Neon substitute
+// review of #131, R6): a malformed answer throws, and main() leaves that entry unpinned.
+describe('capture-codehashes implementation slot', () => {
+  const IMPL = '5555555555555555555555555555555555555555';
+  const answering = result => async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) });
+  const rejection = async promise => {
+    try {
+      await promise;
+    } catch (e) {
+      return e;
+    }
+    throw new Error('expected a rejection');
+  };
+
+  it('returns the address for a well-formed slot and null for an all-zero slot', async () => {
+    expect(await readImplAddr('http://rpc', '0x' + '4'.repeat(40), answering('0x' + IMPL.padStart(64, '0')), 1000)).to.equal('0x' + IMPL);
+    expect(await readImplAddr('http://rpc', '0x' + '4'.repeat(40), answering('0x' + '0'.repeat(64)), 1000)).to.equal(null);
+  });
+
+  for (const [kind, slot] of [
+    ['non-hex high bytes', '0x' + 'zz' + '0'.repeat(22) + IMPL],
+    ['non-zero high bytes', '0x' + '1'.padStart(24, '0') + IMPL],
+    ['a short value', '0x' + IMPL],
+  ]) {
+    it(`rejects a slot answer with ${kind}`, async () => {
+      const e = await rejection(readImplAddr('http://rpc', '0x' + '4'.repeat(40), answering(slot), 1000));
+      expect(e.message).to.include('malformed EIP-1967 implementation slot value');
+    });
+  }
 });

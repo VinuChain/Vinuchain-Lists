@@ -38,6 +38,7 @@ const { safeReadJSON } = require('./utils/safe-json');
 const {
   resolveCheckedRpc,
   EIP1967_IMPL_SLOT,
+  parseEip1967Slot,
 } = require('./validators/onchain-validator');
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.ONCHAIN_RPC_TIMEOUT_MS || 10_000);
@@ -91,12 +92,11 @@ function getStorageAt(url, address, slot, fetchImpl, timeoutMs) {
 /**
  * Read the EIP-1967 implementation slot for a potential proxy. Returns the
  * implementation address (lowercase `0x`-prefixed, 42 chars) or null if the
- * slot is zero/unset.
+ * slot is zero. A malformed slot value throws (the same `parseEip1967Slot` as the
+ * live checks), and the caller leaves that entry unpinned.
  */
 async function readImplAddr(url, address, fetchImpl, timeoutMs) {
-  const raw = await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs);
-  if (!raw || raw === '0x' || raw === ('0x' + '0'.repeat(64))) return null;
-  return '0x' + raw.slice(-40).toLowerCase();
+  return parseEip1967Slot(await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs));
 }
 
 /**
@@ -271,7 +271,7 @@ async function main() {
       try {
         implAddr = await readImplAddr(rpcUrl, target.address, fetchImpl, DEFAULT_TIMEOUT_MS);
       } catch (e) {
-        unpinned.push(`${target.label} [implCodeHash]: eth_getStorageAt failed: ${e.message}`);
+        unpinned.push(`${target.label} [implCodeHash]: implementation slot read failed: ${e.message}`);
         continue;
       }
       if (!implAddr) {
@@ -349,4 +349,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { collectTargets, rpcFailureTolerated };
+module.exports = { collectTargets, readImplAddr, rpcFailureTolerated };

@@ -314,9 +314,11 @@ async function checkRegistryLive(model, options = {}) {
   // `checking` names what is being checked. Any exception that ends the run gets both attached
   // in the one catch at the bottom (`collectedErrors`, `checking`), so the caller prints every
   // error found before it and what it was checking. Malformed data inside a row's EIP-1967 proxy
-  // check is an error on that row and the run goes on (exit 1); any other exception (a failed
-  // mainnet read, or malformed data anywhere else: code at a row's own address, an ABI that does
-  // not parse, an undecodable fee-tier answer) ends the run (the CLI exits 2).
+  // check (its slot or its implementation's code) is an error on that row and the run goes on
+  // (exit 1). An exception that stops the run (a failed mainnet read, or malformed data anywhere
+  // else: code at a row's own address, an ABI that does not parse, an undecodable fee-tier
+  // answer) reaches that catch (the CLI exits 2). A listed RPC failing its probe is caught below
+  // and recorded, not an exception that stops the run.
   const errors = [];
   let checking = 'the live checks';
 

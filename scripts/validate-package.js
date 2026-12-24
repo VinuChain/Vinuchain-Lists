@@ -20,9 +20,10 @@
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
- * Malformed data inside a row's EIP-1967 proxy check is a failed check (1); any other exception in
- * the live run (a failed mainnet read, or malformed data anywhere else) is fatal (2), printed after
- * every error found before it.
+ * Malformed data inside a row's EIP-1967 proxy check (its slot or its implementation's code) is a
+ * failed check (1). An exception that stops the live run (a failed mainnet read, or malformed data
+ * anywhere else) is fatal (2), printed after every error found before it. A listed RPC that fails
+ * its probe is an error or a warning, not an exception that stops the run.
  */
 
 const { EXIT_CODES } = require('./utils/constants');

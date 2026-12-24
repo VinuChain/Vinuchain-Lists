@@ -278,16 +278,33 @@ async function getStorageAt(url, address, slot, fetchImpl, timeoutMs) {
   return rawJsonRpc(url, 'eth_getStorageAt', [address, slot, 'latest'], fetchImpl, timeoutMs);
 }
 
+// An EIP-1967 implementation slot holds an address: 32 bytes, the upper 12 zero.
+const EIP1967_SLOT_VALUE = /^0x0{24}[0-9a-fA-F]{40}$/;
+
+/**
+ * Parse an eth_getStorageAt answer for the EIP-1967 implementation slot. Returns the
+ * implementation address (lowercase `0x`-prefixed, 42 chars), or null when the slot is all
+ * zero (not a proxy). Anything else that is not exactly 32 bytes with the upper 12 zero (short,
+ * non-hex, or dirty high bytes) throws: it is malformed data, not a reason to read only its low
+ * 20 bytes (Neon substitute review of #131, R6). The error is not an RPC failure, so the live
+ * checks record it as an error on the row.
+ */
+function parseEip1967Slot(raw) {
+  if (raw === '0x' + '0'.repeat(64)) return null;
+  if (typeof raw !== 'string' || !EIP1967_SLOT_VALUE.test(raw)) {
+    throw new Error(`malformed EIP-1967 implementation slot value ${JSON.stringify(raw)} (expected 32 bytes: 12 zero bytes, then an address)`);
+  }
+  return '0x' + raw.slice(-40).toLowerCase();
+}
+
 /**
  * Given a contract address that may be an EIP-1967 transparent/UUPS proxy,
  * read the implementation slot and return the implementation address (lowercase
- * `0x`-prefixed, 42 chars), or null if the slot is zero / unset.
+ * `0x`-prefixed, 42 chars), or null if the slot is zero. A malformed slot value throws
+ * (`parseEip1967Slot`).
  */
 async function readEip1967Impl(url, address, fetchImpl, timeoutMs) {
-  const raw = await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs);
-  // Storage value is a 32-byte hex; the address occupies the low 20 bytes.
-  if (!raw || raw === '0x' || raw === ('0x' + '0'.repeat(64))) return null;
-  return '0x' + raw.slice(-40).toLowerCase();
+  return parseEip1967Slot(await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs));
 }
 
 /**
@@ -700,4 +717,5 @@ module.exports = {
   SELECTOR_NAME,
   EIP1967_IMPL_SLOT,
   readEip1967Impl,
+  parseEip1967Slot,
 };
