@@ -1568,20 +1568,20 @@ describe('@vinu/registry package', function () {
       }
     });
 
-    it('keeps a difference\'s direction, decides true/false results through SUB, LT and masks, and joins constant shifts (Codex WH-AI R38 1 to 6, Opus R37-1 to R37-3)', () => {
+    it('keeps a difference\'s direction, decides true/false results through SUB, LT and masks, and joins constant shifts (Codex WH-AI R38 1 to 6, R39 1 to 7, Opus R37-1 to R37-3, R38-1 to R38-3)', () => {
       const found = (code) => [...pv.dispatchedSelectors(code)];
       // R38 1, R37-1: `sub(c, sel) == k` is sel = c - k. Hardhat: `sub(0x26121fef, sel) == 1` returns 42 for 0x26121fee
-      // only; `sub(0x26121ff1, sel) == 1` for f() only; `sub(0x26121ff2, sel) == 2` for f(), with g() returning 43
-      // (11387bb read 0x26121fee, 0x26121ff2 and 0x26121ff4 as present instead).
+      // only; `sub(0x26121ff1, sel) == 1` for f() only; `sub(0x26121ff2, sel) == 2` and `sub(0x26121ff4, sel) == 4` for
+      // f(), with g() returning 43 (11387bb read 0x26121ff0, 0x26121ff2, 0x26121ff4 and 0x26121ff8 instead).
       expect(found('0x6004361060245760015f3560e01c6326121fef0314601b575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121fee']);
       expect(found('0x6004361060245760015f3560e01c6326121ff10314601b575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121ff0']);
-      for (const code of ['0x600436106037575f3560e01c6002816326121ff20314602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x600436106037575f3560e01c6002816326121ff20314602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal(['26121ff0', 'e2179b8e']);
+      for (const code of ['0x600436106037575f3560e01c6002816326121ff20314602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x600436106037575f3560e01c6004816326121ff40314602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal(['26121ff0', 'e2179b8e']);
       // R38 2: the ADD form with a wide constant stays the exact difference. `add(sel, not(0xffffffff)) == 0` is never
-      // true (Hardhat: every call returns 7), and equal to f - 2^32 it is f() (Hardhat: f() returns 42).
+      // true (Hardhat: every four-byte call returns 7; shorter calldata reverts), and equal to f - 2^32 it is f() (Hardhat: f() returns 42).
       expect(found('0x600436106037575f3560e01c5f63ffffffff1982011460215760075f5260205ff35b6326121ff014602e575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal([]);
       expect(found('0x600436106029575f3560e01c63ffffffff190163d9ede00f19146020575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121ff0']);
       // R38 3 and 5: `and(eq(sel, 1), 2)`, `lt(eq(sel, 1), 0)`, `eq(gt(sel, 123), 2)` and `eq(and(sel, 0xff), 0x100)` are
-      // never true (Hardhat: every call returns 7), so f()'s case behind each is unreachable (11387bb: f() present).
+      // never true (Hardhat: every four-byte call returns 7; shorter calldata reverts), so f()'s case behind each is unreachable (11387bb: f() present).
       for (const code of ['0x600436106034575f3560e01c60026001821416601e5760075f5260205ff35b6326121ff014602b575f80fd5b602a5f5260205ff35b5f80fd', '0x600436106033575f3560e01c5f6001821410601d5760075f5260205ff35b6326121ff014602a575f80fd5b602a5f5260205ff35b5f80fd', '0x600436106034575f3560e01c6002607b821114601e5760075f5260205ff35b6326121ff014602b575f80fd5b602a5f5260205ff35b5f80fd', '0x600436106035575f3560e01c61010060ff821614601f5760075f5260205ff35b6326121ff014602c575f80fd5b602a5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal([]);
       // R38 4, R37-3: `iszero(lt(eq(sel, f), 1))` and `iszero(sub(eq(sel, f), 1))` are `eq(sel, f)` (Hardhat: f() returns
       // 42); `iszero(eq(eq(sel, f), 0))` too (solc without the optimizer writes it as a SUB).
@@ -1598,6 +1598,49 @@ describe('@vinu/registry package', function () {
       // reverts, 0x11111111 returns 43).
       expect(found('0x600436105f14600c575f80fd5b5f3560e01c6326121ff014601e575f80fd5b602a5f5260205ff3')).to.deep.equal(['26121ff0']);
       expect(found('0x600436106044575f3560e01c80633000000090105f146025576311111111146032575f80fd5b6326121ff014603b575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd')).to.deep.equal(['11111111']);
+      // Codex WH-AI R39 (Hardhat for each): `eq(and(sel, 1), 0)` tests a bit of the selector, which the analysis does
+      // not model, so the jump is lost and f()'s case behind it hidden (f() returns 42; 9c21442 read `00000001` as a
+      // selector), and so is `mul(sel, 3) == 3f` (f() returns 42).
+      for (const code of ['0x600436106000575f3560e01c806001165f1461001e5760075f5260205ff35b6326121ff01461002c575f80fd5b602a5f5260205ff3', '0x600436106024575f3560e01c6003026372365fd014601b575f80fd5b602a5f5260205ff35b5f80fd']) {
+        const r = pv.dispatchedSelectors(code);
+        expect([...r]).to.deep.equal([]);
+        expect(r.lost).to.equal(true);
+      }
+      // R39 2, 3, 5, 6: `lt(add(sel, 1), 1)`, `eq(and(add(sel, 1), 0xff), 0x100)`, `sub(gt(sel, 123), 1)` leading to f()'s
+      // case only for selectors up to 123, `eq(sub(eq(sel, 1), 1), 1)`, `and(sel, 0)` and `eq(and(sel, 0x1000000ff), 0x100)`
+      // never let f() through (Hardhat: f() returns 7 or reverts; 9c21442 counted it). `and(sel, 0)` leaves g()'s case.
+      for (const code of ['0x600436106000575f3560e01c6001600182011061001f5760075f5260205ff35b6326121ff01461002d575f80fd5b602a5f5260205ff3', '0x600436106000575f3560e01c61010060ff8260010116146100235760075f5260205ff35b6326121ff014610031575f80fd5b602a5f5260205ff3', '0x600436106000575f3560e01c6001607b82110361001f5760075f5260205ff35b6326121ff01461002d575f80fd5b602a5f5260205ff3', '0x600436106000575f3560e01c600160016001831403146100225760075f5260205ff35b6326121ff014610030575f80fd5b602a5f5260205ff3', '0x600436106039575f3560e01c806401000000ff166101001460235760075f5260205ff35b6326121ff0146030575f80fd5b602a5f5260205ff35b5f80fd']) {
+        expect(found(code)).to.deep.equal([]);
+        expect(settled(pv.dispatchedSelectors(code))).to.equal(true);
+      }
+      expect(found('0x60043610603d575f3560e01c805f16601e5763e2179b8e14602b575f80fd5b6326121ff0146034575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd')).to.deep.equal(['e2179b8e']);
+      // R39 4 to 7 (Hardhat: f() returns 42 for each): `sub(0x100000000, sel) == 0xd9ede010` is f(); `sub(lt(calldatasize(),
+      // 4), 1)` is the guard; `sub(iszero(eq(sel, f)), 1) == not(0)` is `eq(sel, f)`; `shr(224, shr(0, calldataload(0)))`
+      // is the selector (9c21442 found none). After a countdown the SUB form is a field's: f()'s case is hidden.
+      for (const code of ['0x6004361060005763d9ede0105f3560e01c6401000000000314610020575f80fd5b602a5f5260205ff3', '0x6001600436100361000e575f80fd5b5f3560e01c6326121ff014610021575f80fd5b602a5f5260205ff3', '0x600436106000575f1960016326121ff05f3560e01c14150314610020575f80fd5b602a5f5260205ff3', '0x600436106000575f355f1c60e01c6326121ff01461001b575f80fd5b602a5f5260205ff3']) expect(found(code)).to.deep.equal(['26121ff0']);
+      expect([...pv.dispatchedSelectors('0x600436106000576064805b6100315763d9ede010903560e01c6401000000000314610028575f80fd5b602a5f5260205ff35b600190038061000a56').hidden]).to.deep.equal(['26121ff0']);
+      // 0 less a true/false value: masked with 1, above 5 or below 5, it is decided like the value (Hardhat: f() 42, g() 43).
+      for (const code of ['0x600436106045575f3560e01c806001906326121ff0140360011660265750602a5f5260205ff35b63e2179b8e146033575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x600436106046575f3560e01c806005906001906326121ff014031160275750602a5f5260205ff35b63e2179b8e146034575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x60043610603c575f3560e01c806005906001906326121ff014031060335763e2179b8e14602a575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal(['26121ff0', 'e2179b8e']);
+      // Opus R38-1: `require(flags & 1 == 0)` from storage before solc's dispatcher (0.7.6, optimizer off) is no selector
+      // case (Hardhat: f() 42, g() 43; 9c21442 read both as missing); a `switch and(sel, 1)` is a bit test, so lost.
+      expect(found('0x6080604052348015600f57600080fd5b50600060016000541614602157600080fd5b6004361015602e57600080fd5b60003560e01c6326121ff0811415604a57602a60005260206000f35b63e2179b8e811415606057602b60005260206000f35b600080fdfea26469706673582212201fd48e1f0ae0d6e6327d81434a78647a689b7599ab5a9a9be987367072f3533364736f6c63430007060033')).to.deep.equal(['26121ff0', 'e2179b8e']);
+      expect(pv.dispatchedSelectors('0x600436106050575f3560e01c600181165f14602b576311223345146022575b5f80fd5b602c5f5260205ff35b6326121ff0811460475763e2179b8e03601e57602b5f5260205ff35b602a5f5260205ff35b5f80fd').lost).to.equal(true);
+      // Opus R38-2: a pointer loop `p := add(p, 32)` from a payload field converges (the difference widens at the loop
+      // head), and Opus R38-3: the optimizer's `add(eq(sel, f), not(0))` is `sub(eq(sel, f), 1)` (Hardhat: f() 42, g() 43).
+      for (const code of ['0x6064805b6058576004013560e01c5b368110604d57600436106049575f3560e01c6326121ff0811460405763e2179b8e146037575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd5b80358155602001600e565b5f190180600356', '0x600436106038575f3560e01c6326121ff081145f190115602f5763e2179b8e146026575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal(['26121ff0', 'e2179b8e']);
+      // Mutation checks (Hardhat: g() returns 43, f() reverts): `and(sel, 0x100000000)` is 0 as a jump condition, and
+      // `eq(and(sel, 0), 0)` and `iszero(and(sel, 0x100000000))` are 1, so only g()'s case is reached.
+      for (const code of ['0x60043610610046575f3560e01c80640100000000166100265763e2179b8e14610034575f80fd5b6326121ff01461003d575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x60043610610043575f3560e01c805f165f14610023576326121ff01461003a575f80fd5b63e2179b8e14610031575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x60043610610047575f3560e01c806401000000001615610027576326121ff01461003e575f80fd5b63e2179b8e14610035575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd']) {
+        expect(found(code)).to.deep.equal(['e2179b8e']);
+        expect(settled(pv.dispatchedSelectors(code))).to.equal(true);
+      }
+      // `add(sub(eq(sel, f), 1), 1)` is `eq(sel, f)` (Hardhat: f() 42, g() 43).
+      expect(found('0x6004361061003e575f3560e01c8060016001836326121ff01403016100355763e2179b8e1461002c575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121ff0', 'e2179b8e']);
+      // `x := add(sel, 1)`, then a 100-step loop adding 32 to x, then the dispatcher (Hardhat: f() 42, g() 43): the
+      // difference widens at the loop head, within 3,000 steps; behind nine independent flags, which crowd that head, it
+      // widens there too, within 40,000.
+      expect([...pv.dispatchedSelectors('0x6004361061004e575f3560e01c8060010160645b90602001906001900380610013575050806326121ff0146100455763e2179b8e1461003c575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', 3000)]).to.deep.equal(['26121ff0', 'e2179b8e']);
+      expect([...pv.dispatchedSelectors('0x600436106100f05761004435610016576011610019565b60125b6100643561002857601161002b565b60125b6100843561003a57601161003d565b60125b6100a43561004c57601161004f565b60125b6100c43561005e576011610061565b60125b6100e435610070576011610073565b60125b61010435610082576011610085565b60125b61012435610094576011610097565b60125b610144356100a65760116100a9565b60125b5f3560e01c8060010160645b906020019060019003806100b5575050806326121ff0146100e75763e2179b8e146100de575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', 40000)]).to.deep.equal(['26121ff0', 'e2179b8e']);
       // R38 6: `shr(8, shr(216, calldataload(0)))` is the selector (Hardhat: f() returns 42; 11387bb: f() missing).
       expect(found('0x600436106024576326121ff05f3560d81c60081c14601b575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121ff0']);
       // R38 7: `add(shr(224, calldataload(i)), 0)` after a countdown keeps the field (identity), so f()'s case is hidden.
@@ -1912,6 +1955,12 @@ describe('@vinu/registry package', function () {
         expect(problems, key).to.have.length(1);
         expect(problems[0], key).to.match(pattern);
       }
+    });
+
+    it('counts only real declarations, not text in a generated comment (Neon substitute R10 2)', () => {
+      const model = JSON.parse(JSON.stringify(loadRegistry(ROOT)));
+      model.chains[0].name = 'VinuChain Mainnet\nexport const vinuchain';
+      expect(bindingProblems(model)).to.deep.equal([]);
     });
   });
 

@@ -482,7 +482,12 @@ that its commit is no longer the tip deletes its draft and leaves the release to
 behind it, then compares the new tip with that release and publishes the next version if the registry
 changed. Re-running a run retries. Re-running a run from before this workflow (before #116) uses that
 run's own older workflow file and its rules, which build its original commit, so do not re-run those
-once `main` has moved on; it no longer shares the queue with newer push runs. All of this matters, because a pinned artifact that silently
+once `main` has moved on; it no longer shares the queue with newer push runs. For the same reason,
+the merge that brings this workflow in waits until no release run from the older workflow is queued or
+running: one still publishing after the first run of this workflow would become the latest release
+with older data. After that merge, check that the latest release's notes name the merge commit as
+`Registry commit`; if an older run published after it anyway, re-run the newest push run, which
+compares `main` with that release and publishes the next version. All of this matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
 address) long after `main` has corrected it. Pushing a `v*` tag by hand still
 cuts that exact version, and the workflow can also be run manually from the

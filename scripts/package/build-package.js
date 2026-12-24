@@ -358,6 +358,30 @@ const RESERVED = new Set(('break case catch class const continue debugger defaul
   'false finally for function if import in instanceof new null return super switch this throw true try typeof var void ' +
   'while with yield let static implements interface package private protected public await arguments eval').split(' '));
 
+// The names a generated module's top-level statements export, read from TypeScript's parse of it, so text
+// inside a comment or string (a registry name with a line break, Neon substitute R10 2) is never counted.
+function exportedNames(source, file) {
+  const ts = require('typescript');
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  const names = [];
+  for (const statement of tree.statements) {
+    if (ts.isExportDeclaration(statement)) {
+      if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+        for (const element of statement.exportClause.elements) names.push(element.name.text);
+      }
+      continue;
+    }
+    const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) || [] : [];
+    if (!modifiers.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+    if (ts.isVariableStatement(statement)) {
+      for (const declaration of statement.declarationList.declarations) {
+        if (ts.isIdentifier(declaration.name)) names.push(declaration.name.text);
+      }
+    } else if (statement.name && ts.isIdentifier(statement.name)) names.push(statement.name.text);
+  }
+  return names;
+}
+
 // Chain keys become `export const` bindings in chains.mts, re-exported from the package root beside every
 // other module's exports, so a schema-valid key can still break the build: a reserved word (`class`), a name
 // chains.mts itself declares (`getChain`), or one another root module exports (`tokens`) (Neon substitute
@@ -367,9 +391,7 @@ function bindingProblems(model) {
   const rootModules = ['types.mts', 'chains.mts', 'tokens.mts', 'contracts.mts', 'vinuswap.mts'];
   const declared = new Map([['abis', ['index.mts']]]);
   for (const file of rootModules) {
-    for (const m of files[file].matchAll(/^export\s+(?:declare\s+)?(?:const|let|function|type|interface|class|enum)\s+([A-Za-z_$][\w$]*)/gm)) {
-      declared.set(m[1], [...(declared.get(m[1]) || []), file]);
-    }
+    for (const name of exportedNames(files[file], file)) declared.set(name, [...(declared.get(name) || []), file]);
   }
   const problems = [];
   for (const chain of model.chains) {

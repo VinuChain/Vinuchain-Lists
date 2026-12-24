@@ -128,13 +128,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   both ways; any value whose largest value is known, four bytes, 1 for a true/false comparison
   result or a range or length test, or a mask's value for a masked unknown or a selector masked
   below four bytes, compared with a larger constant is decided, so a branch no input takes is
-  not followed; a SUB result, or an ADD of the selector and any constant, is the exact
-  difference, in its direction (sel - c or c - sel), so one equal to k is the selector equal to
-  c + k (or c - k), and one plus or less a constant is another difference; a true/false result
-  compared with 0 or 1, less 0 or 1, taken from 1, below 1 or above 0, or masked with an odd or
-  even constant, is folded; nothing is below 0; the word shifted by constants that add up to
-  224 bits is the selector; and arithmetic that leaves the selector as it is, such as
-  `shr(0, sel)`, keeps it); or arithmetic, other than the dispatcher's
+  not followed; a SUB or ADD of the selector and any constant, four bytes or wider, is the
+  exact difference, in its direction (`sub(sel, c)` or `sub(c, sel)`), so one equal to k is the
+  selector equal to c + k (or c - k), one plus or less a constant is another difference, one
+  compared with a constant outside the values it can take is decided, and one changed on every
+  pass of a loop widens at the loop's head like a constant; for a true/false result t (an EQ or
+  ISZERO of the selector, or a range or length test), `eq(t, 0)` and `sub(1, t)` and `lt(t, 1)`
+  are its negation, `eq(t, 1)`, `sub(t, 0)`, `gt(t, 0)` and `and(t, 1)` are t, `and(t, 2)` is 0,
+  and `sub(t, 1)` (the optimizer's `add(t, not(0))`) is 0 or all ones, non-zero exactly when t
+  is 0; `lt(x, 0)` is false and `and(x, 0)` is 0; the word shifted by constants that add up to
+  224 bits, a zero shift included, is the selector; arithmetic that leaves the selector as it
+  is, such as `shr(0, sel)`, keeps it; and a value computed only from the held selector and
+  constants in a way the check does not model (`mul(sel, 3)`, a bit test such as
+  `eq(and(sel, 1), 0)`) makes a jump on it lost, so the cases behind it are hidden and the result
+  incomplete, never present or missing); or arithmetic, other than the dispatcher's
   own operations, on a lost value that reaches the selector, a case or a range, while
   arithmetic that does not continues (of the dispatcher's operations, `EQ`, `SUB` and `AND`
   of the selector and a lost number are lost, `DIV` and `SHR` only on the selector's word,
