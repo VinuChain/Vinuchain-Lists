@@ -94,9 +94,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from main in the `npm` environment (restrict its deployment branches to main). It publishes with
   npm trusted publishing (OIDC, npm 11.5.1 or later, no secret) or, until that is set up, a
   granular access token in that environment's `NPM_TOKEN` secret.
+- The legacy-2024-06 VinuSwap Controller `0x4bC45A5d…4E76` (owner of the 2024-06 and
+  2024-09 factories) as artifact `ControllerLegacy202406`, with its source, its older ABI
+  (`controllerLegacy202406Abi`) and its code hash. The source is VinuSwap-Backend's
+  `contracts/periphery/Controller.sol` as of 2023-08-23; compiled with solc 0.7.6
+  (optimizer, 200 runs, Yul optimizer off), with VinuSwap-Backend's own source files in CRLF line
+  endings and the npm dependencies (OpenZeppelin 3.4.2, v3-core 1.0.1) as published (the
+  metadata hash depends on them), it reproduces the deployed runtime code byte for byte.
+  `vinuswapDeployments['legacy-2024-06'].controller` is now set.
 
 ### Changed
 
+- VinuSwap roles (`contractRoles`) resolve by contract name in each generation rather than by
+  artifact, so a row with its own artifact still fills its role.
+- `docs/consumers.md` describes the package's exports by kind of data instead of mapping one
+  app's files.
 - The EIP-1967 implementation slot is read strictly by `validate:onchain`,
   `validate:package:live` and `npm run capture:codehashes` (`parseEip1967Slot`): only an all-zero
   slot means "not a proxy", and any other answer must be 32 bytes with the upper 12 zero. A short,

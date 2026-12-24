@@ -32,9 +32,12 @@ ships that state.
 Generations: `current` is what new activity uses. `legacy-2024-09` and
 `legacy-2024-06` are superseded VinuSwap deployments that still hold pools and
 positions, so they need their own router, position manager and quoter. A legacy
-generation lists only the roles it deployed: neither has a `controller` entry (the
-2024-06 Controller uses an older ABI that this repo does not have), and
-`legacy-2024-09` has no position descriptor.
+generation lists only the roles it deployed: `legacy-2024-09` has no `controller` of
+its own (its factory is owned by the 2024-06 Controller) and no position descriptor.
+The 2024-06 Controller has an older ABI than the current one (no default tick
+spacing, default fee manager, `createStandardPool` or factory ownership transfer), so
+its row uses its own artifact: `controllerLegacy202406Abi` from
+`@vinu/registry/abis/vinuswap`, address `vinuswapDeployments['legacy-2024-06'].controller`.
 
 ## Installing
 
@@ -53,85 +56,76 @@ then warns that `@vinu/registry`'s `prepare` script is not approved; `lib/` is s
 built, because npm runs `prepare` when it packs the git dependency. npm 11 needs no
 setting. After the first publish, use a semver range instead. The package
 is ESM only (`.mjs` with `.d.mts`), `sideEffects: false`, and works with
-`moduleResolution: "bundler"`, `"node16"` or `"nodenext"`. VinuSwap-Frontend uses
-`bundler`.
+`moduleResolution: "bundler"`, `"node16"` or `"nodenext"`.
 
-## VinuSwap-Frontend migration
+## Migrating an app
 
-The tables below list every file and constant in VinuSwap-Frontend that duplicates a
-fact the package now owns. In this PR nothing in the frontend is edited. In
-`src/config.ts`, replace the definitions and keep the existing exports, so the
-files that import from `@/config` do not change in the same PR.
+Replace each hand-kept copy with the export in the table above, and keep the app's
+own exports while it switches, so its callers do not change in the same PR. Notes
+by kind of data:
 
-### `src/config.ts`
-
-| Constant | Replace with | Notes |
-|---|---|---|
-| `feeOptions` | `feeTiers.map(t => ({ value: t.fee, label: t.label }))` | Same four tiers and labels. |
-| `WVC_ADDRESS`, `VINU_ADDRESS`, `USDT_ADDRESS` | `tokensBySymbol[207].WVC.address.toLowerCase()` (and `VINU`, `USDT`) | The frontend keeps these lowercased. |
-| `humanReadableCoins` | `Object.fromEntries(Object.entries(tokensBySymbol[207]).map(([s, t]) => [s.toLowerCase(), t.address.toLowerCase()]))` | Keeps the lowercase-symbol → lowercase-address shape; covers wvc, vinu, usdt, eth, btc (plus the other registry tokens). |
-| `definedCoins` `address`/`decimals`/`symbol`/`coinGeckoId` | `tokens` (`coingeckoId`) | Keep frontend-only fields local: `icon`, `fallbackPriceUsd`, the native `VC` pseudo-token, and display names that differ from the registry (`'USD Tether'` vs `'USDT@VinuChain'`, `'Ethereum'`, `'Bitcoin'`, `'VINU'`). |
-| `tokenBlacklist`, `tokenBlacklistSet` | `blacklistedTokens.map(t => t.address.toLowerCase())` (callers in `coinInfo.ts`, `dynamicPools.ts` and `tokenList.tsx` expect lowercase strings), or `isBlacklistedToken(207, address)` | The frontend's three addresses, now with symbol, name and reason, plus the VIR look-alike `0x6BC30Ebb0A095A590D6d351C4065A922e0214d00` that the blacklisted pool pairs with WVC (the frontend's list does not hide it, so migrating hides one more token). |
-| `oldContractOverrides` | `vinuswapDeployments['legacy-2024-06']` | Its `controller` (`0x4bC4…4E76`) has no registry entry. `PoolInfo` does not read it anyway. |
-| `poolOverrides[1]` inline `factory`/`router`/`positionManager`/`quoter` | `vinuswapDeployments['legacy-2024-09']` | The pool addresses and `minLiquidity` stay in the frontend: pools are not registry facts yet. |
-| `poolBlacklist` | `poolBlacklist.map(p => p.address.toLowerCase())` or `isBlacklistedPool` | |
-| `earnPoolAddresses` | `getContracts('vinuearn', { chainId: 207 }).map(c => c.address)` | Same four VinuEarn staking pools, same order. These were listed as VinuFinance `BasePool` rows before this package; the bytecode carries every `VinuEarnInitializable` selector and no `BasePool` selector, so they now live in `contracts/vinuearn`. |
-| `EXPLORER_BASE`, `explorerTxBase` | `vinuchain.blockExplorers.default.url` (+ `/tx/`) | |
-| `contractAddresses` (re-exported from `src/common/registry.ts`) | `vinuswapAddresses` | Same keys: `controller`, `factory`, `router`, `positionDescriptor`, `positionManager`, `quoter`. |
-
-### Other source files
-
-| File | Constant | Replace with |
-|---|---|---|
-| `src/common/registry.ts` | `CONTRACT_NAME_BY_KEY`, `resolveContractAddresses`, `contractAddresses` | `vinuswapContractRoles`, `vinuswapAddresses`. Delete the file. |
-| `src/common/registryContracts.json` | vendored copy of `contracts/vinuswap/info.json` | Delete, but only after `scripts/sync-pool-snapshot.mjs` stops reading it (below). |
-| `scripts/sync-pool-snapshot.mjs` (`pools:sync`) | reads `registryContracts.json` and `src/abi/controller.json` from disk (`REGISTRY_PATH`, `ABI_PATH`) | `vinuswapAddresses.controller` from `@vinu/registry/vinuswap` and `controllerAbi` from `@vinu/registry/abis/vinuswap`. Migrate it before deleting either file. |
-| `src/common/tokenList.tsx` | `TOKENS_RELEASE_URL`, `TOKENS_RAW_BASE` and the runtime GitHub fetch, TTL and backoff cache behind `/api/tokens` | `tokens` (static import). Logos: `logoURI`, or copy `logoPath` files from the package into `public/` at build time. Trade-off: a newly listed token then reaches the app through a package bump rather than within 5 minutes. |
-| `src/common/createPairFees.ts` | `CREATE_PAIR_FEE_VALUES = [500, 3000, 10000]` | `getFeeTiers().map(t => t.fee)` |
-| `src/pages/createpair.tsx` | live `defaultTickSpacing` and fee-manager checks | Keep them. `getFeeTiers()` is only the default list: the live checks track Controller changes the package sees at its next release. |
-| `src/common/liquidityAmounts.ts` | `pool.tickSpacing()` reads and the `TICK_SPACINGS` override | Keep both. Existing pools must keep reading `tickSpacing()` on chain: legacy factories set it per pool (the 2024-06 0.25% pools use 200, except `0x3AefC7Ff49ad0CB62A71BFF3DA8444BA1eA7b9EA` at 60), so the registry has no legacy default to offer. |
-| `src/common/wanbridge.ts` | `VINUCHAIN_EVM_CHAIN` `chainId`/`name`/`currency`/`explorerUrl`/`rpcUrl` | `vinuchain.id`, `.name`, `.nativeCurrency.symbol`, `.blockExplorers.default.url`, `.rpcUrls.default.http[0]` |
-| `src/features/lend/constants.ts` | `LEND_CHAIN_INFO[207]` `CONTROLLER`, `MULTICLAIM`, `EMERGENCY_WITHDRAWAL` | `requireContract('vinufinance', 'Controller').address`, `requireContract('vinufinance', 'MultiClaim').address`, `requireContract('vinufinance', 'EmergencyWithdrawal').address`. Use `requireContract` rather than `getContract(...)!` under `strict`: it throws at import time if a row is ever missing. |
-| `src/features/lend/constants.ts` | `WVC`, `MULTICALL3` | `tokensBySymbol[207].WVC.address`, `vinuchain.contracts.multicall3.address`. `DEPLOYMENT_BLOCK` stays. |
-| `src/features/lend/services/backendInfo.ts` | `COINGECKO_IDS_BY_TOKEN` | `getToken(207, address)?.coingeckoId` |
-| `src/components/earnInfo/earnInfo.tsx` | `https://vinuexplorer.org/address/` | `` `${vinuchain.blockExplorers.default.url}/address/` `` (the URL has no trailing slash) |
-| `src/features/lend` pool discovery (`getPools`) | whitelisted pools from Controller `getProposal` | Keep the on-chain discovery. `getContracts('vinufinance').filter(c => c.name === 'BasePool')` lists the 10 pools whitelisted at the time of this release; governance can whitelist more at any time. All 10 run code hash `0xac6c…7601`, which `src/features/lend/services/poolSafety.ts` flags as `LEGACY_UNSAFE_POOL_CODEHASH` (exit-only in the UI). That safety call stays in the frontend: the registry records what is deployed, not whether to fund it. |
+- **Tokens.** `tokens` and `tokensBySymbol` replace hard-coded token addresses,
+  symbol maps and CoinGecko id maps (`coingeckoId`). Keep app-only fields local
+  (icons, fallback prices, a native pseudo-token, display names that differ from the
+  registry). Logos: `logoURI`, or copy the `logoPath` files from the package at build
+  time. A static import replaces a runtime fetch of the token list; the trade-off is
+  that a newly listed token reaches the app through a package bump.
+- **Token and pool blacklists.** `blacklistedTokens` and `poolBlacklist` are
+  checksummed; lowercase them if the app keys by lowercase address, or call
+  `isBlacklistedToken` and `isBlacklistedPool`.
+- **VinuSwap addresses.** `vinuswapAddresses` has the keys `controller`, `factory`,
+  `router`, `positionDescriptor`, `positionManager` and `quoter`. Use
+  `vinuswapDeployments[generation]` for the legacy routers, position managers and
+  quoters that existing pools and positions still need.
+- **Fee tiers and tick spacing.** `getFeeTiers()` is the default list for a new pool.
+  An app that reads `defaultTickSpacing` and the default fee manager live should keep
+  doing so: those track Controller changes before the next package release. Existing
+  pools must keep reading `tickSpacing()` on chain: the legacy factories set it per
+  pool (the 2024-06 0.25% pools use 200, except
+  `0x3AefC7Ff49ad0CB62A71BFF3DA8444BA1eA7b9EA` at 60), so there is no legacy default.
+- **Chain metadata and explorer links.** `vinuchain` has the id, name, native
+  currency, RPC URL, explorer URL (no trailing slash) and multicall3 address. An
+  explorer API host such as `mainnet.vinuexplorer.org/api/v2` is not the chain's
+  `blockExplorers` entry and stays in the app.
+- **VinuFinance.** `requireContract('vinufinance', 'Controller' | 'MultiClaim' |
+  'EmergencyWithdrawal')` throws at import time if a row is ever missing, so it needs
+  no non-null assertion under `strict`. `getContracts('vinufinance').filter(c => c.name
+  === 'BasePool')` lists the pools whitelisted at the time of the release; governance
+  can whitelist more, so keep on-chain pool discovery. The registry records what is
+  deployed, not whether to fund it.
+- **VinuEarn.** The staking pools are in `contracts/vinuearn`
+  (`getContracts('vinuearn', { chainId: 207 })`), with `vinuEarnInitializableAbi`.
 
 ### ABIs
 
-| Frontend file | Replace with | Status |
-|---|---|---|
-| `src/abi/controller.json` | `controllerAbi` from `@vinu/registry/abis/vinuswap` | Ready. All 4 frontend entries are in the registry ABI. |
-| `src/abi/vinuswap.json` | `vinuSwapPoolAbi` from `@vinu/registry/abis/vinuswap` | Ready. All 8 entries are in the registry ABI. |
-| `src/features/lend/abis.json` `IMultiClaimAbi`, `IEmergencyWithdrawalAbi` | `multiClaimAbi`, `emergencyWithdrawalAbi` from `@vinu/registry/abis/vinufinance` | Ready. Same function and event set. |
-| `src/features/lend/abis.json` `IControllerAbi` | `controllerAbi` from `@vinu/registry/abis/vinufinance` | Ready. The registry ABI matches all 40 selectors of the deployed Controller `0x17bA…216f`. The frontend's extra `requestTokenDistributionExact` is not deployed (selector `0xcf532244` absent) and nothing in `src` calls it. Its `requestTokenDistribution` returning `uint256` differs from the deployed source (no output), but only pools call that function. |
-| `src/features/lend/abis.json` `IPoolAbi` | `basePoolAbi` from `@vinu/registry/abis/vinufinance`, plus a local extension | **Extend, don't replace.** The registry ABI matches all 22 selectors of the 10 deployed pools. The frontend adds six functions from the next BasePool in VinuFinance-Backend (`claimedLpShares`, `flushPendingRevenue`, `getCurrentLpShares`, `pendingRevenue`, `pendingRewardDebt`, `retryPendingReward`). None is in any deployed pool's bytecode, and the frontend only calls `claimedLpShares` when `claimGenerationForSafety` detects a `cumulative` pool. Use `[...basePoolAbi, ...cumulativePoolExtras] as const` with those six kept locally, and drop the extension once that BasePool is deployed and listed here. |
-| `src/abi/erc20.json`, lend `IErc20Abi`, `IMulticall3Abi` | Keep them for now | Not registry facts: these are standard interfaces. VinuSwap-Frontend has no `viem` dependency yet (it uses ethers 6). Once the wagmi/viem swap lands (VinuSwap-Frontend#125), use `erc20Abi` and `multicall3Abi` from `viem` and delete these files. |
-| `src/abi/earn.json` | `vinuEarnInitializableAbi` from `@vinu/registry/abis/vinuearn` | Ready. All 10 frontend functions are in the registry ABI with the same signatures. `userInfo` returns two named outputs instead of one `tuple(amount, rewardDebt)`; the encoding is identical and `result.amount` still works in ethers. |
+Each ABI matches the deployed bytecode's function selectors (`npm run
+validate:package:live` checks every contract row). Points to know when replacing a
+hand-made copy:
 
-Until the frontend migrates, `npm run registry:sync` keeps working: it reads
-`contracts/vinuswap/info.json` by name with a last-wins map and no `generation`
-filter, so the legacy rows are placed before the current ones (a test in this repo
-enforces that order). Any other reader of `info.json` that keys rows by name must
-filter on `generation`, or switch to the package.
+- `controllerAbi` from `@vinu/registry/abis/vinufinance` matches all 40 selectors of
+  the deployed VinuFinance Controller. `requestTokenDistributionExact` is not
+  deployed (selector `0xcf532244` is absent), and `requestTokenDistribution` has no
+  output.
+- `basePoolAbi` matches all 22 selectors of the deployed lending pools. Functions
+  from a newer, undeployed BasePool (`claimedLpShares`, `flushPendingRevenue`,
+  `getCurrentLpShares`, `pendingRevenue`, `pendingRewardDebt`, `retryPendingReward`)
+  are in no deployed pool's bytecode: keep them as a local extension
+  (`[...basePoolAbi, ...extras] as const`) until such a pool is deployed and listed.
+- `vinuEarnInitializableAbi`'s `userInfo` returns two named outputs rather than one
+  `tuple(amount, rewardDebt)`; the encoding is identical and `result.amount` still
+  works in ethers.
+- Standard interfaces (ERC-20, Multicall3) are not registry facts: take them from
+  `viem` (`erc20Abi`, `multicall3Abi`).
 
-### Scripts and tests the frontend can delete
+### Readers of `info.json`
 
-These exist only to keep the vendored snapshot from drifting. Once the frontend
-imports a pinned `@vinu/registry`, there is no snapshot left to drift.
+A reader that loads `contracts/vinuswap/info.json` directly and keys rows by name with
+a last-wins map, with no `generation` filter, still gets the current addresses: the
+legacy rows are placed before the current ones, and a test in this repo enforces that
+order. Any other reader that keys rows by name must filter on `generation`, or switch
+to the package.
 
-| Path | What it did | Now covered by |
-|---|---|---|
-| `scripts/sync-registry-snapshot.mjs` and the `registry:sync` npm script | Fetched `contracts/vinuswap/info.json` from GitHub raw into `registryContracts.json` | Bumping the `@vinu/registry` version |
-| `scripts/verify-registry-codehash.mjs` and the `registry:verify` npm script | Compared the snapshot's `codeHash` values with `eth_getCode` | `npm run validate:onchain` and `npm run validate:package:live` in this repo, gating every registry PR |
-| `src/common/registry.test.ts` | Pinned the snapshot's addresses and tested the chain filter | `tests/unit/package.test.js` here. A frontend test that pins `vinuswapAddresses` remains a reasonable tripwire for version bumps. |
-
-### Stays in the frontend
-
-- `poolOverrides` pool addresses and `minLiquidity`, `src/common/poolScanSnapshot.json`
-  (a log-scan cache, not a registry fact), `boostedTokens`, `web3ModalProjectId`,
-  `CANONICAL_HOST` and wallet metadata.
-- `mainnet.vinuexplorer.org/api/v2` URLs (`src/common/swapTokenStatsData.ts`,
-  `src/components/swapTabs/index.tsx`): an explorer API host, not the chain's
-  `blockExplorers` entry.
-- `src/common/seedAliases.ts` and other per-app curation.
+Once an app imports a pinned `@vinu/registry`, it has no vendored snapshot left to
+drift, so scripts that synced or checked one can go: bumping the package version
+replaces the sync, and `npm run validate:onchain` and `npm run validate:package:live`
+in this repo check every contract row's code hash on chain.

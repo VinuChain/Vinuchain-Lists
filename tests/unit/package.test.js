@@ -64,6 +64,42 @@ describe('@vinu/registry package', function () {
         'legacy-2024-06',
       ]);
       expect(model.vinuswap.deployments['legacy-2024-09']).to.not.have.property('controller');
+      // legacy-2024-06's Controller ships under its own artifact (older ABI) and is
+      // still resolved by name into the controller role.
+      expect(model.vinuswap.deployments['legacy-2024-06'].controller).to.equal(
+        '0x4bC45A5db58d4535FaF668F392035407d2a14E76'
+      );
+    });
+
+    it('gives the legacy-2024-06 Controller its own older ABI', () => {
+      const row = model.projects.vinuswap.contracts.find(
+        c => c.name === 'Controller' && c.generation === 'legacy-2024-06'
+      );
+      expect(row.artifact).to.equal('ControllerLegacy202406');
+      const fns = abi => abi.filter(e => e.type === 'function').map(e => e.name);
+      const legacy = fns(model.abis.vinuswap.ControllerLegacy202406);
+      expect(legacy).to.include('createPool');
+      expect(legacy).to.not.include('defaultTickSpacing');
+      expect(legacy).to.not.include('createStandardPool');
+      // Every legacy function is still in the current ABI: the 2024-06 contract is an older subset.
+      expect(legacy.filter(f => !fns(model.abis.vinuswap.Controller).includes(f))).to.deep.equal([]);
+    });
+
+    it('matches VinuSwap roles by contract name, so one name per generation', () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-roles-'));
+      try {
+        fs.mkdirSync(path.join(root, 'tokens'));
+        fs.cpSync(path.join(ROOT, 'registry'), path.join(root, 'registry'), { recursive: true });
+        fs.cpSync(path.join(ROOT, 'contracts', 'vinuswap'), path.join(root, 'contracts', 'vinuswap'), { recursive: true });
+        const infoPath = path.join(root, 'contracts', 'vinuswap', 'info.json');
+        const info = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
+        const legacy = info.contracts.find(c => c.name === 'Controller' && c.generation === 'legacy-2024-06');
+        info.contracts.push({ ...legacy, artifact: 'Controller', address: '0x0000000000000000000000000000000000000001' });
+        fs.writeFileSync(infoPath, JSON.stringify(info));
+        expect(() => loadRegistry(root)).to.throw('vinuswap legacy-2024-06: more than one Controller on chain 207');
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
     });
 
     it('keeps legacy VinuSwap rows ahead of current ones in info.json', () => {
