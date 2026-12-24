@@ -31,35 +31,83 @@
     },
     {
       "name": "BasePool",
-      "address": "0x00257663EB5ed175603a20694bA6086f01e4D103",
+      "address": "0xfeec5A79D8f6d0CcC9f55Ed96cf985501CC4Db37",
       "type": "lending",
       "chainId": 207,
       "description": "VinuFinance lending pool — fixed-rate fixed-tenor loans with LP liquidity provision and reward distribution. Call getPoolInfo() for loan/collateral token details.",
-      "codeHash": "0x838f8f4d0795b201d0a8c8b3fc28c86dce0f456343a94c996afeb96fae381265"
+      "codeHash": "0xac6c82a183c645c37dab4657258d3393bbff898c11d806ce13b1ff29089c7601"
     },
     {
       "name": "BasePool",
-      "address": "0xf4a51C250E49fA480EB9Cf216E8A58d4326e91bc",
+      "address": "0x2Eb1970dc38AfF84735cf965126ec5044197285C",
       "type": "lending",
       "chainId": 207,
       "description": "VinuFinance lending pool — fixed-rate fixed-tenor loans with LP liquidity provision and reward distribution. Call getPoolInfo() for loan/collateral token details.",
-      "codeHash": "0x838f8f4d0795b201d0a8c8b3fc28c86dce0f456343a94c996afeb96fae381265"
+      "codeHash": "0xac6c82a183c645c37dab4657258d3393bbff898c11d806ce13b1ff29089c7601"
     },
     {
       "name": "BasePool",
-      "address": "0x26397f13411555a90c1B7bB9a9DeF814BfE2Ba3B",
+      "address": "0x68EA6F302e1bFDEbCC6336e7309463c97c100a05",
       "type": "lending",
       "chainId": 207,
       "description": "VinuFinance lending pool — fixed-rate fixed-tenor loans with LP liquidity provision and reward distribution. Call getPoolInfo() for loan/collateral token details.",
-      "codeHash": "0x838f8f4d0795b201d0a8c8b3fc28c86dce0f456343a94c996afeb96fae381265"
+      "codeHash": "0xac6c82a183c645c37dab4657258d3393bbff898c11d806ce13b1ff29089c7601"
     },
     {
       "name": "BasePool",
-      "address": "0xF26c65dC348336c49517C54A16c9d112A4307315",
+      "address": "0xB8F54383b78FAb60D2eCedc59B5cde9a6ae655d1",
       "type": "lending",
       "chainId": 207,
       "description": "VinuFinance lending pool — fixed-rate fixed-tenor loans with LP liquidity provision and reward distribution. Call getPoolInfo() for loan/collateral token details.",
-      "codeHash": "0x838f8f4d0795b201d0a8c8b3fc28c86dce0f456343a94c996afeb96fae381265"
+      "codeHash": "0xac6c82a183c645c37dab4657258d3393bbff898c11d806ce13b1ff29089c7601"
+    },
+    {
+      "name": "BasePool",
+      "address": "0xF0e98da5EF7CA6aD88E42cD3fc47546B10618F1b",
+      "type": "lending",
+      "chainId": 207,
+      "description": "VinuFinance lending pool — fixed-rate fixed-tenor loans with LP liquidity provision and reward distribution. Call getPoolInfo() for loan/collateral token details.",
+      "codeHash": "0xac6c82a183c645c37dab4657258d3393bbff898c11d806ce13b1ff29089c7601"
+    },
+    {
+      "name": "BasePool",
+      "address": "0x81FF52B811F13548782B4dfBff604045F4786dfb",
+      "type": "lending",
+      "chainId": 207,
+      "description": "VinuFinance lending pool — fixed-rate fixed-tenor loans with LP liquidity provision and reward distribution. Call getPoolInfo() for loan/collateral token details.",
+      "codeHash": "0xac6c82a183c645c37dab4657258d3393bbff898c11d806ce13b1ff29089c7601"
+    },
+    {
+      "name": "BasePool",
+      "address": "0x02C9888b942FC237f413d759663F4415FC8A80FB",
+      "type": "lending",
+      "chainId": 207,
+      "description": "VinuFinance lending pool — fixed-rate fixed-tenor loans with LP liquidity provision and reward distribution. Call getPoolInfo() for loan/collateral token details.",
+      "codeHash": "0xac6c82a183c645c37dab4657258d3393bbff898c11d806ce13b1ff29089c7601"
+    },
+    {
+      "name": "BasePool",
+      "address": "0x2111Bcd337dcbF62F02A93b758030673f0458fe9",
+      "type": "lending",
+      "chainId": 207,
+      "description": "VinuFinance lending pool — fixed-rate fixed-tenor loans with LP liquidity provision and reward distribution. Call getPoolInfo() for loan/collateral token details.",
+      "codeHash": "0xac6c82a183c645c37dab4657258d3393bbff898c11d806ce13b1ff29089c7601"
+    },
+    {
+      "name": "BasePool",
+      "address": "0xfE3BcC21F7a48F23C149a0730DA275f42dc8b1e0",
+      "type": "lending",
+      "chainId": 207,
+      "description": "VinuFinance lending pool — fixed-rate fixed-tenor loans with LP liquidity provision and reward distribution. Call getPoolInfo() for loan/collateral token details.",
+      "codeHash": "0xac6c82a183c645c37dab4657258d3393bbff898c11d806ce13b1ff29089c7601"
+    },
+    {
+      "name": "BasePool",
+      "address": "0x0e603483590134f31a67A9D43e7d04193E80e482",
+      "type": "lending",
+      "chainId": 207,
+      "description": "VinuFinance lending pool — fixed-rate fixed-tenor loans with LP liquidity provision and reward distribution. Call getPoolInfo() for loan/collateral token details.",
+      "codeHash": "0xac6c82a183c645c37dab4657258d3393bbff898c11d806ce13b1ff29089c7601"
     }
   ],
   "social": {

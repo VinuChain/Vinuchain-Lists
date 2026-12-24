@@ -1,0 +1,195 @@
+name: Publish @vinu/registry to npm
+
+# Manual only. Nothing publishes on merge or on the automatic GitHub releases cut
+# by release.yml: a maintainer runs this from the Actions tab with the version
+# to publish. The @vinu scope must belong to the npm user or organization that
+# publishes. Two ways to authenticate (npm stopped creating classic tokens, legacy
+# and automation ones included, on November 5, 2025, and revoked the remaining
+# ones on December 9, 2025: GitHub changelog, 2025-11-05 and 2025-12-09):
+#   - Trusted publishing (preferred, no secret): on npmjs.com, in the package's
+#     settings, add a trusted publisher for GitHub Actions with owner VinuChain,
+#     repository Vinuchain-Lists, workflow publish-npm.yml and environment npm,
+#     allowing direct `npm publish`. npm then authenticates the publish job with
+#     its OIDC token and adds provenance itself. It needs npm 11.5.1 or later,
+#     installed below.
+#   - A granular access token, stored as the NPM_TOKEN secret of the npm
+#     environment (not a repository secret, so only the publish job sees it): read
+#     and write on @vinu/registry (or the @vinu scope), with "Bypass 2FA" set.
+#     Use it only when trusted publishing cannot be set up yet (for example the
+#     package's first version), and delete it afterwards: npm is targeting
+#     February 28, 2027 to end direct publishing with bypass-2FA granular tokens:
+#     it will then expire every such token with direct-publishing access, and a
+#     workflow can use a new bypass-2FA token only to stage a version for a
+#     maintainer to approve with 2FA (GitHub changelog, 2026-12-14).
+# With neither, the publish step fails.
+#
+# Only the publish job gets an OIDC token (id-token: write) or the secret, and it
+# runs only for a real publish from main, in the npm environment. In the
+# repository's settings, restrict that environment's deployment branches to main
+# (Settings, Environments, npm), so neither the token nor the secret is
+# available to a run from any other branch, whatever the workflow file there
+# says. The check job, which also does every dry run, has read access only.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version to publish (e.g. 2.0.0). Must not already exist on npm.'
+        required: true
+        type: string
+      dry_run:
+        description: 'Pack and print the tarball contents without publishing.'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Build, check and pack
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # A real publish only ships what is on main; dry runs work from any branch.
+    if: inputs.dry_run || github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        # actions/checkout@v7.0.1 — pinned by commit SHA (AUD-09).
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Node.js
+        # actions/setup-node@v7.2.0 — pinned by commit SHA (AUD-09).
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          # package.json's devEngines would turn npm caching on by default; it stays off.
+          package-manager-cache: false
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Use the publish job's npm
+        # The same exact version as the publish job, so the dry run packs what it would.
+        run: npm install -g npm@11.21.3 && npm --version
+
+      - name: Install dependencies
+        # No dependency install scripts, as in the publish job (the build needs none).
+        run: npm ci --ignore-scripts
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
+
+      - name: Validate registry and package
+        run: |
+          npm run validate
+          npm run validate:package
+          npm run test:mocha
+
+      # The public RPC answers HTTP 429 under load: pace requests and back off at the
+      # settings verified on this registry (3000 ms each; the 250 ms defaults hit 429).
+      - name: Live checks (every chain's RPCs, VinuChain mainnet)
+        run: |
+          npm run validate:onchain
+          npm run validate:package:live
+        env:
+          ONCHAIN_RPC_RETRY_BASE_MS: '3000'
+          PACKAGE_LIVE_PACE_MS: '3000'
+
+      - name: Set version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::version must be semver without a leading v, got '${VERSION}'"
+            exit 1
+          fi
+          npm version "${VERSION}" --no-git-tag-version --allow-same-version
+          # npm refuses to publish a prerelease without an explicit dist-tag. Stable
+          # versions pass no --tag, so npm's own guard stops an older version from
+          # becoming `latest`.
+          case "${VERSION}" in
+            *-*) echo "NPM_TAG_ARGS=--tag next" >> "$GITHUB_ENV" ;;
+            *)   echo "NPM_TAG_ARGS=" >> "$GITHUB_ENV" ;;
+          esac
+
+      - name: Pack (dry run)
+        run: npm publish --dry-run ${NPM_TAG_ARGS}
+
+  publish:
+    name: Publish
+    needs: check
+    runs-on: ubuntu-latest
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
+    # Deployment branches restricted to main (see the top of this file); npm's trusted
+    # publisher names this environment too.
+    environment: npm
+    permissions:
+      contents: read
+      # Trusted publishing and npm provenance (publishConfig.provenance) use the OIDC token.
+      id-token: write
+
+    steps:
+      - name: Checkout code
+        # actions/checkout@v7.0.1 — pinned by commit SHA (AUD-09).
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Node.js
+        # actions/setup-node@v7.2.0 — pinned by commit SHA (AUD-09).
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          # package.json's devEngines would turn npm caching on by default; it stays off.
+          package-manager-cache: false
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Use npm with trusted publishing
+        # Trusted publishing needs npm 11.5.1 or later; pinned to an exact version.
+        run: npm install -g npm@11.21.3 && npm --version
+
+      - name: Install dependencies
+        # No dependency install scripts run in the job that holds the OIDC token and the
+        # secret (Opus R30-3); npm publish still runs the package's own prepack build.
+        run: npm ci --ignore-scripts
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
+
+      - name: Set version
+        env:
+          VERSION: ${{ inputs.version }}
+        # The same script as the check job's.
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::version must be semver without a leading v, got '${VERSION}'"
+            exit 1
+          fi
+          npm version "${VERSION}" --no-git-tag-version --allow-same-version
+          # npm refuses to publish a prerelease without an explicit dist-tag. Stable
+          # versions pass no --tag, so npm's own guard stops an older version from
+          # becoming `latest`.
+          case "${VERSION}" in
+            *-*) echo "NPM_TAG_ARGS=--tag next" >> "$GITHUB_ENV" ;;
+            *)   echo "NPM_TAG_ARGS=" >> "$GITHUB_ENV" ;;
+          esac
+
+      # Publish only @vinu/registry: whatever manifest reaches main and whatever the credential
+      # allows, a different package name stops here (Neon substitute R8 5).
+      - name: Check package name
+        run: |
+          set -euo pipefail
+          NAME="$(node -p "require('./package.json').name")"
+          if [ "${NAME}" != "@vinu/registry" ]; then
+            echo "::error::package.json names '${NAME}'; this workflow publishes only @vinu/registry."
+            exit 1
+          fi
+
+      - name: Publish
+        env:
+          # npm tries trusted publishing (OIDC) first and falls back to this token, which is
+          # empty when the npm environment has no such secret.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish ${NPM_TAG_ARGS}

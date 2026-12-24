@@ -37,10 +37,11 @@
  * to the expected name, that is a HARD ERROR even when a codeHash matches.
  * decimals() remains a hard check throughout.
  *
- * For proxy contracts: when a contract entry carries an `implCodeHash`, the
- * validator reads the EIP-1967 implementation slot (0x360894...) via
- * eth_getStorageAt and verifies that the implementation address's bytecode
- * keccak256 matches the pinned value. This adds per-instance depth for
+ * For proxies: for every token and contract entry, the validator reads the
+ * EIP-1967 implementation slot (0x360894...) via eth_getStorageAt, whether or not
+ * the entry carries an `implCodeHash`. A non-zero slot requires the pin, and the
+ * implementation address's bytecode keccak256 must match it; a zero slot rejects
+ * a pin. This adds per-instance depth for
  * contracts that have no symbol/name but delegate to a unique implementation.
  *
  * It reuses the chain-ID-guard + RPC-health-probe pattern from
@@ -68,9 +69,10 @@ const SELECTOR_DECIMALS = '0x313ce567'; // decimals()
 const SELECTOR_SYMBOL = '0x95d89b41';   // symbol()
 const SELECTOR_NAME = '0x06fdde03';     // name()
 
-// EIP-1967 transparent/UUPS proxy implementation slot. When an entry carries
-// an `implCodeHash`, this slot is read via eth_getStorageAt to locate the
-// implementation address, then that address's bytecode is hashed and compared.
+// EIP-1967 transparent/UUPS proxy implementation slot. It is read via
+// eth_getStorageAt for every entry: a non-zero slot locates the implementation,
+// whose bytecode hash must match the entry's required `implCodeHash`; a zero slot
+// means the entry must not carry one.
 const EIP1967_IMPL_SLOT =
   '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 
@@ -469,7 +471,8 @@ async function checkToken(url, token, fetchImpl, timeoutMs) {
  *     implementation can be swapped without touching the shell hash. This cannot
  *     be bypassed by omitting implCodeHash from the JSON — the chain itself
  *     reports the non-zero slot.
- * If the slot is zero (not a proxy) → implCodeHash is not expected; no check.
+ * If the slot is zero (not a proxy) → implCodeHash must be absent; a declared
+ * implCodeHash is a HARD ERROR (implementation cleared or address substituted).
  *
  * Returns { errors: string[], warnings: string[] }.
  */
@@ -482,6 +485,9 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
     errors.push(`${label}: no contract code at address on chain ${contract.chainId}`);
     return { errors, warnings };
   }
+
+  // The bytes checked here are returned, so a caller analyses the same code (Neon substitute R4 1).
+  let implCode;
 
   // Bytecode-type pin (proxy shell or non-proxy contract).
   if (contract.codeHash) {
@@ -515,7 +521,7 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
         );
       } else {
         // implCodeHash present — verify the implementation.
-        const implCode = await getCode(url, implAddr, fetchImpl, timeoutMs);
+        implCode = await getCode(url, implAddr, fetchImpl, timeoutMs);
         if (!implCode || implCode === '0x') {
           errors.push(
             `${label}: implementation at ${implAddr} has no code`
@@ -546,7 +552,7 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
     errors.push(`${label}: EIP-1967 proxy slot check failed: ${e.message}`);
   }
 
-  return { errors, warnings };
+  return { errors, warnings, code, implCode };
 }
 
 /**
@@ -665,6 +671,8 @@ module.exports = {
   resolveCheckedRpc,
   checkToken,
   checkContractCode,
+  getCode,
+  ethCall,
   rpcUrlsForChain,
   SELECTOR_DECIMALS,
   SELECTOR_SYMBOL,

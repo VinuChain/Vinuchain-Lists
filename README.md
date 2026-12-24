@@ -43,11 +43,11 @@ programmatically — an address without a chainId is half an address.
 | **Chain Name** | VinuChain | VinuChain Testnet |
 | **Chain ID** (`chainId`) | `207` | `206` |
 | **RPC Endpoint** | https://rpc.vinuchain.org | https://testnet-rpc.vinuchain.org |
-| **Block Explorer** | [VinuExplorer](https://vinuexplorer.org/) | — |
+| **Block Explorer** | [VinuExplorer](https://vinuexplorer.org/) | [VinuExplorer Testnet](https://testnet.vinuexplorer.org/) |
 | **Native Token** | VC | VC |
 
 Most listed content is mainnet-207 (the bridged tokens, VinuSwap, VinuFinance,
-Vita Inu, and the core SFC/NodeDriver contracts). Testnet-206 entries are the
+VinuEarn, Vita Inu, and the core SFC/NodeDriver contracts). Testnet-206 entries are the
 VinuChain Name Service (VNS) deployment and the legacy/active quota contracts;
 these are tagged `"chainId": 206` and the CI on-chain check verifies them
 against the testnet RPC (tolerating its periodic reboots).
@@ -82,8 +82,10 @@ hard error, regardless of whether `codeHash` matches. `decimals()` is always a h
 check too. A cleanly-decoded but mismatching `symbol()` or `name()` is also a hard
 error — that is the phishing-substitution signal this validator exists to catch.
 
-**`implCodeHash`** (contract entries only) adds depth for EIP-1967 transparent/UUPS
-proxy contracts. When present, the validator reads the implementation slot
+**`implCodeHash`** (on contract and token entries) adds depth for EIP-1967
+transparent/UUPS proxies. It is **required** when the address is an EIP-1967 proxy (its
+implementation slot is non-zero), and must be absent otherwise: `npm run validate:onchain`
+hard-errors either way. When present, the validator reads the implementation slot
 (`0x360894…`) via `eth_getStorageAt` and hard-errors if the implementation address's
 bytecode keccak256 differs from the pinned value — catching an implementation upgrade
 or replacement that leaves the proxy shell's `codeHash` unchanged.
@@ -122,8 +124,11 @@ npm test
 npm run validate           # Validate tokens and contracts (off-chain)
 npm run validate:onchain   # Cross-check every entry against the live chain it declares
 npm run capture:codehashes # Pin each entry's deployed-bytecode keccak256 as codeHash
+npm run build              # Generate the @vinu/registry package into lib/
+npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs)
+npm run validate:package:live  # ...and probe every chain's RPCs, then compare with VinuChain mainnet (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
-npm test                   # Run all 204 tests
+npm test                   # Run all tests (mocha + hardhat)
 npm run test:unit          # Run unit tests only
 npm run test:security      # Run security tests only
 npm run test:integration   # Run integration tests only
@@ -143,12 +148,12 @@ REQUIRE_QUOTA_LISTS_CURRENT=true npm run audit:vinuchain-quota
 
 ```
 vinuchain-lists/
-├── tokens/                     # Token registry (7 tokens)
+├── tokens/                     # Token registry (9 tokens)
 │   └── {address}/              # EIP-55 checksummed address
 │       ├── {address}.json      # Token metadata
 │       └── {address}.png       # Token logo (REQUIRED - .png/.jpg/.webp)
 │
-├── contracts/                  # Contract project registry (1 project)
+├── contracts/                  # Contract project registry (7 projects)
 │   └── {project-slug}/         # Project directory
 │       ├── info.json           # Project metadata
 │       ├── {Contract}.sol      # Solidity source code
@@ -173,10 +178,10 @@ vinuchain-lists/
 │       ├── solidity-validator.js# Solidity security patterns
 │       └── logo-validator.js   # Logo file validation
 │
-└── tests/                      # Comprehensive test suite (204 tests)
-    ├── unit/                   # Unit tests (126 tests)
-    ├── integration/            # Integration tests (6 tests)
-    └── security/               # Security tests (72 tests)
+└── tests/                      # Test suite (mocha + hardhat)
+    ├── unit/                   # Unit tests
+    ├── integration/            # Integration tests
+    └── security/               # Security tests
 ```
 ---
 
@@ -197,18 +202,17 @@ contracts/{project-slug}/
 
 To add a new contract to an existing project (e.g., `vinuswap`):
 
-1. **Update `info.json`** - Add new contract to the `contracts` array:
+1. **Update `info.json`** - Append the new contract to the `contracts` array, after the
+   existing entries. A new entry looks like this (`chainId` and `codeHash` are required; the
+   `codeHash` below is a placeholder that step 4 replaces):
    ```json
    {
-     "contracts": [
-       // ... existing contracts ...
-       {
-         "name": "NewContract",
-         "address": "0x...",
-         "type": "helper",
-         "description": "New contract description"
-       }
-     ]
+     "name": "NewContract",
+     "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
+     "type": "helper",
+     "chainId": 207,
+     "codeHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+     "description": "New contract description"
    }
    ```
 
@@ -216,14 +220,20 @@ To add a new contract to an existing project (e.g., `vinuswap`):
 
 3. **Add ABI:** `contracts/{project}/NewContract_abi.json`
 
-4. **Validate:** `npm run validate`
+4. **Pin the bytecode:** `npm run capture:codehashes` writes each new entry's `codeHash` (and
+   `implCodeHash` for an EIP-1967 proxy) from the live chain. Delete both placeholder hashes
+   first (`codeHash`, and `implCodeHash` if you copied it): the script leaves an existing pin as
+   it is, and the on-chain check rejects an `implCodeHash` on an address that is not a proxy.
 
-5. **Submit PR** with all three changes
+5. **Validate:** `npm run validate`
+
+6. **Submit PR** with all three changes
 
 **Requirements:**
-- Contract name must be unique within the project (duplicate detection active)
+- A name may repeat within the project only on another chain or generation (see the contract
+  name rules below)
 - Must follow PascalCase naming convention
-- Address must not duplicate any existing address in the registry
+- Address must not duplicate any existing address on the same chain
 - All validation rules apply
 
 ---
@@ -251,25 +261,34 @@ Each token submission requires **two files** in `tokens/{address}/`:
 
 ```json
 {
-  "symbol": "TOKEN",              // Uppercase, 1-20 chars
-  "name": "Token Name",           // 1-100 chars
-  "address": "0x...",             // EIP-55 checksummed
-  "decimals": 18                  // 0-77 (values >18 trigger warning)
+  "symbol": "TOKEN",
+  "name": "Token Name",
+  "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
+  "decimals": 18,
+  "chainId": 207,
+  "codeHash": "0x1111111111111111111111111111111111111111111111111111111111111111"
 }
 ```
+
+| Field | Rule |
+|---|---|
+| `symbol` | Uppercase, 1-20 characters |
+| `name` | 1-100 characters |
+| `address` | EIP-55 checksummed |
+| `decimals` | 0-77 (values above 18 give a warning) |
+| `chainId` | 207 = mainnet, 206 = testnet |
+| `codeHash` | keccak256 of the deployed bytecode (pins the type, not the instance: see above). The value shown is a placeholder: leave the field out, run `npm run capture:codehashes`, and it is filled in from the live chain |
 
 ### Optional Fields
 
 ```json
 {
-  "description": "Brief description of the token and its purpose (10-500 chars)",
-  "codeHash": "0x...",            // keccak256 of deployed bytecode (pins type, not instance — see above)
-  "project": "project-slug",      // Reference to contracts/{project-slug}/
-  "logoURI": "https://...",       // HTTPS URL to logo (200x200px PNG recommended).
-                                  // Prefer this repo's own copy of your logo file
-                                  // (see "Logo hosting" below) over a third-party host.
-  "website": "https://...",       // Official website
-  "support": "email@domain.com",  // Support email (no disposable domains)
+  "description": "Brief description of the token and its purpose",
+  "implCodeHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+  "project": "project-slug",
+  "logoURI": "https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/tokens/0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe/0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe.png",
+  "website": "https://project.io",
+  "support": "support@project.io",
   "github": "https://github.com/org/repo",
   "twitter": "https://twitter.com/handle",
   "telegram": "https://t.me/channel",
@@ -280,9 +299,9 @@ Each token submission requires **two files** in `tokens/{address}/`:
   "facebook": "https://facebook.com/pagename",
   "reddit": "https://reddit.com/r/community",
   "youtube": "https://www.youtube.com/c/channelname",
-  "coingecko": "https://www.coingecko.com/...",
-  "coinmarketcap": "https://coinmarketcap.com/...",
-  "redFlags": [                   // Security warnings (structured)
+  "coingecko": "https://www.coingecko.com/en/coins/token-name",
+  "coinmarketcap": "https://coinmarketcap.com/currencies/token-name/",
+  "redFlags": [
     {
       "severity": "high",
       "description": "Clear description of concern",
@@ -292,6 +311,13 @@ Each token submission requires **two files** in `tokens/{address}/`:
   ]
 }
 ```
+
+Notes: `description` is 10-500 characters. `implCodeHash` pins an EIP-1967 proxy token's
+implementation: required for a proxy, absent otherwise (see above; `npm run capture:codehashes`
+fills it in, and the value shown is a placeholder). `project` refers to
+`contracts/{project-slug}/`. `logoURI` is an HTTPS URL; prefer this repository's own copy of
+your logo (see "Logo hosting" below) over a third-party host. `support` must not use a
+disposable email domain. `redFlags` are structured warnings with evidence.
 
 ### Submission Process
 
@@ -304,9 +330,12 @@ Each token submission requires **two files** in `tokens/{address}/`:
 #### Option 2: Pull Request (Advanced)
 1. Fork this repository
 2. Create directory: `tokens/{address}/`
-3. Create file: `tokens/{address}/{address}.json`
-4. Run validation: `npm run validate`
-5. Create pull request with your changes
+3. Create file: `tokens/{address}/{address}.json`, and add the logo file
+4. Pin the bytecode: `npm run capture:codehashes` (remove both placeholder hashes, `codeHash`
+   and `implCodeHash`, first; the script keeps an existing pin, and fills `implCodeHash` in only
+   for an EIP-1967 proxy)
+5. Run validation: `npm run validate`
+6. Create pull request with your changes
 
 **Important:** Address must be EIP-55 checksummed. Use [EIP-55 Converter](https://ethsum.netlify.app/) if needed.
 
@@ -336,11 +365,14 @@ contracts/{project-slug}/
   "security": "security@project.io",
   "contracts": [
     {
-      "name": "Factory",                                    // PascalCase only
-      "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe", // EIP-55 checksummed
-      "type": "factory",                                    // See contract types below
-      "codeHash": "0x...",                                  // Optional bytecode-type pin (see above)
-      "implCodeHash": "0x...",                              // Optional EIP-1967 impl pin (proxy contracts only)
+      "name": "Factory",
+      "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
+      "type": "factory",
+      "chainId": 207,
+      "codeHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "implCodeHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+      "generation": "legacy-2024-05",
+      "artifact": "FactoryV2",
       "description": "Factory contract description"
     }
   ],
@@ -351,6 +383,17 @@ contracts/{project-slug}/
   }
 }
 ```
+
+| Contract field | Rule |
+|---|---|
+| `name` | PascalCase only |
+| `address` | EIP-55 checksummed |
+| `type` | One of the contract types below |
+| `chainId` | Required: 207 = mainnet, 206 = testnet |
+| `codeHash` | Required bytecode-type pin (see above); `npm run capture:codehashes` fills it in, so the value shown is a placeholder |
+| `implCodeHash` | EIP-1967 implementation pin: required when the address is an EIP-1967 proxy, absent otherwise; `npm run capture:codehashes` fills it in, so the value shown is a placeholder |
+| `generation` | Optional: omit it for the current deployment; `legacy-YYYY-MM` for a superseded one |
+| `artifact` | Optional: the name of the `.sol` and `_abi.json` files when they differ from `name` |
 
 ### Contract Types
 
@@ -388,6 +431,25 @@ LOG_FORMAT=json npm run validate
 
 ## Using the Registry
 
+### `@vinu/registry` npm package (recommended for apps)
+
+The registry is also an ESM package with TypeScript declarations, generated from
+the JSON in this repo by `npm run build` (output in `lib/`, never committed):
+
+```ts
+import { vinuchain, tokensBySymbol, getTokenStatus } from '@vinu/registry';
+import { vinuswapAddresses, vinuswapDeployments, getTickSpacing } from '@vinu/registry/vinuswap';
+import { vinuSwapPoolAbi } from '@vinu/registry/abis/vinuswap';
+```
+
+ABIs and addresses are exported `as const`, so viem and wagmi infer function names,
+argument types and address literals. The package owns chain metadata, verified
+tokens and the token blacklist (`registry/token-blacklist.json`), contract
+addresses per product and generation (`generation` in `info.json`), ABIs, and the
+VinuSwap fee tiers, tick spacings and pool blacklist (`registry/vinuswap.json`).
+[docs/consumers.md](docs/consumers.md) lists what each app should replace with
+an import. Publishing is manual (`.github/workflows/publish-npm.yml`).
+
 ### Pin a release, don't track `main` (recommended)
 
 `main` is a moving target: every merged PR is instantly live with no rollback
@@ -400,13 +462,65 @@ published with:
   `name`, `decimals`, `logoURI`) suitable for direct consumption by wallets and
   DEX frontends;
 - `vinuchain-lists-registry-<tag>.tar.gz` — the full `tokens/`, `contracts/`,
-  and `schemas/` tree;
+  `schemas/` and `registry/` tree;
 - `SHA256SUMS` — checksums for both artifacts.
 
-Releases are cut **automatically**: any push to `main` that changes `tokens/`,
-`contracts/`, or `schemas/` publishes a new patch version, gated on `npm run
-validate` and the on-chain cross-check. A release therefore never lags `main` by
-more than one CI run — which matters, because a pinned artifact that silently
+Releases are cut **automatically**: each push to `main` compares `main` with the commit of
+the latest published release, and when `tokens/`, `contracts/`, `schemas/`, `registry/`,
+`scripts/build-tokenlist.js` or `scripts/utils/safe-json.js` differ, publishes a new patch
+version, gated on `npm run validate`, the on-chain cross-check and the package live check
+(`npm run validate:package:live`). A release therefore lags `main` by one CI run when those
+checks pass. When one fails (an RPC outage, say, or rate limiting the checks' pacing and
+retries do not absorb), nothing is released, and the unreleased changes go out with the next
+push to `main` whose checks pass, a docs-only push included, since the comparison is with the
+last release rather than the previous push. When the latest release or its recorded commit
+cannot be read (no release yet, or an API error), the workflow releases without the comparison.
+A push run releases the tip of `main`: re-running an older run after `main` has moved on releases
+the tip rather than older data under a newer version, and a run that sees, just before publishing,
+that its commit is no longer the tip deletes its draft and leaves the release to the newer push's run.
+`main` can still move in the moment between that check and publication; the newer push's run, queued
+behind it, then compares the new tip with that release and publishes the next version if the registry
+changed. Re-running a run retries. Re-running a run from before this workflow (before #116) uses that
+run's own older workflow file and its rules, which build its original commit, so do not re-run those
+once `main` has moved on; it no longer shares the queue with newer push runs. For the same reason,
+the merge that brings this workflow in waits until no release run from the older workflow is active:
+one still publishing after the first run of this workflow would become the latest release with older
+data. Ask for active runs by status, which GitHub filters on its side, so an old run re-run long after
+it was created is listed too, however far back it is. The statuses are asked in the order a run
+moves through them, so a run that moves on between two queries is listed by the later one. A query
+that fails leaves its status unknown, so the check fails as a whole and the cutover waits:
+
+```bash
+(
+  for s in requested waiting action_required pending queued in_progress; do
+    gh run list --workflow release.yml --status "$s" --limit 1000 --json databaseId,status,createdAt,headSha || exit 1
+  done
+) || { echo "A status query failed: the active runs are unknown. Do not cut over; run the check again." >&2; false; }
+```
+
+A push to `main` between that check and the merge would start one more such run, so after the merge,
+repeat the same check until every query succeeds and lists nothing at all (the merge's own run
+included). A push run that fails because `main` moved on before it published is superseded by
+design (the newer push's run releases the new tip), so what must be green is the newest push run.
+Only then read the latest release's `Registry commit`. It must contain the merge, be a commit
+`main` itself pointed at, and carry the registry `main` carries now: after `git fetch origin main`,
+`git merge-base --is-ancestor <merge> <registry commit>`, `git rev-list --first-parent origin/main |
+grep -qx <registry commit>` and `git diff --quiet --no-renames <registry commit> origin/main -- :/tokens :/contracts
+:/schemas :/registry :/scripts/build-tokenlist.js :/scripts/utils/safe-json.js` all succeed (those
+paths are the ones the workflow's change check reads; `:/` makes them start at the repository root
+from any folder). A push run releases the tip of `main`, so its commit is on that first-parent line. A push
+after the merge, before its run read `main`, is released instead and already contains the merge. A
+commit on a side branch that forked after the merge passes the first test but not the second, even
+once that branch is merged into `main` (it is then an ancestor of `main`, but never its tip). If
+the first or second test fails, an older or unrelated run published last. If only the third fails,
+the published registry differs from `main`'s: either a registry change reached `main` after the active-run check, and its run has not released
+yet, or a release was published after a newer registry change was released: a manual run has its
+own queue and no check that its commit is still the tip, so a recovery started before a push can
+publish after that push's release, and its older commit passes the first two tests (Codex WH-AI R44
+2). Repeat the active-run check first: if a run is listed, wait for it and test again. Otherwise,
+and whenever the first or second test fails, run the workflow manually from `main` in the Actions tab: a manual run always releases,
+whatever changed (a re-run of a push run does not, when nothing release-relevant differs from that
+release). Then repeat the active-run check and all three tests, and run it again until they pass. All of this matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
 address) long after `main` has corrected it. Pushing a `v*` tag by hand still
 cuts that exact version, and the workflow can also be run manually from the
@@ -452,20 +566,22 @@ console.log(token.website);   // "https://vitainu.org"
 const vinuswap = require('./contracts/vinuswap/info.json');
 
 console.log(vinuswap.name);       // "VinuSwap"
-console.log(vinuswap.website);    // "https://vinuswap.io"
-console.log(vinuswap.contracts);  // Array of 6 contracts
+console.log(vinuswap.website);    // "https://vinuswap.org"
+// Every deployment, current and legacy (`generation`, default "current")
+const current = vinuswap.contracts.filter(c => (c.generation || 'current') === 'current');
 
 // Load contract ABI
-const factoryABI = require('./contracts/vinuswap/Factory_abi.json');
-const routerABI = require('./contracts/vinuswap/Router_abi.json');
+const factoryABI = require('./contracts/vinuswap/VinuSwapFactory_abi.json');
 
 // Use with ethers.js
 const { ethers } = require('ethers');
 const factory = new ethers.Contract(
-  vinuswap.contracts[0].address,
+  current.find(c => c.name === 'VinuSwapFactory').address,
   factoryABI,
   provider
 );
+// Apps: prefer `vinuswapAddresses.factory` from @vinu/registry/vinuswap and
+// `vinuSwapFactoryAbi` from @vinu/registry/abis/vinuswap.
 ```
 
 ### Iterate All Tokens
@@ -503,6 +619,11 @@ allTokens.forEach(token => {
 - `name` - Token name (1-100 characters)
 - `address` - EIP-55 checksummed Ethereum address (NOT zero address)
 - `decimals` - Integer (0-77, values > 18 show warning)
+- `chainId` - 207 (mainnet) or 206 (testnet)
+- `codeHash` - keccak256 of the deployed bytecode (`npm run capture:codehashes`)
+
+**Conditional JSON Fields:**
+- `implCodeHash` - EIP-1967 implementation pin: required for a proxy token, rejected otherwise
 
 **Optional JSON Fields:**
 - `project` - Reference to contracts/{project-slug} if token has contracts
@@ -538,11 +659,16 @@ if it points elsewhere). Consumers that read `main` pick it up automatically.
 - `{ContractName}.sol` - Solidity source for each contract
 - `{ContractName}_abi.json` - ABI for each contract
 
+Each file is named after the row's `artifact` when it has one, otherwise after its `name`
+(several rows, such as the generations of one contract, can share an artifact's files).
+
 **Contract Name Rules:**
-- Must be PascalCase (e.g., `Factory`, `TokenRouter`)
-- Alphanumeric only (no special characters)
-- Must match the declaration in .sol file
-- No duplicates within same project
+- `name` and `artifact` must be PascalCase (e.g., `Factory`, `TokenRouter`), alphanumeric only
+- The `.sol` file must declare a contract, abstract contract, interface or library named after
+  the artifact (or `name`); the declared contract may differ from the row's `name` when `artifact` names its files
+- A name may repeat within a project only on another chain or generation: superseded deployments
+  keep the current deployment's name with `generation: "legacy-YYYY-MM"`. A repeat on the same
+  chain and generation is reported as a warning
 
 ---
 
@@ -607,7 +733,7 @@ if it points elsewhere). Consumers that read `main` pick it up automatically.
 ### Review Process
 
 1. **Automated Validation** - GitHub Actions runs validation script
-2. **Security Checks** - 72 security tests verify submission safety
+2. **Security Checks** - the security test suite verifies submission safety
 3. **Manual Review** - Maintainers verify legitimacy
 4. **Approval** - Merged if all checks pass
 
@@ -845,12 +971,14 @@ deliberately not repeated here: the previous list duplicated package.json,
 fell silently behind it, and ended up naming a `chai` major the repo no longer
 used.
 
-**Dependency Status:** run `npm audit`. As of 2026-08-19 it reports three
-advisories (`diff`, `serialize-javascript`), all dev-only and all reached
-through mocha's own dependency tree at its latest release. None is reachable
-from the published artifact, which ships data and scripts with no runtime
-dependencies, and npm's suggested remediation is a mocha *downgrade* — so they
-stand until mocha ships a patched tree.
+**Dependency Status:** run `npm audit`. As of 2026-12-24 it reports 7 high-severity
+findings from one advisory, all dev-only (`npm audit --omit=dev` reports none): zod below 4.6.6,
+reached through hardhat (GHSA-mrhx-c7xc-m3w5), tracked in
+[#123](https://github.com/VinuChain/Vinuchain-Lists/issues/123). None is reachable
+from the published `@vinu/registry` package, which ships the registry data
+(`registry/`, `tokens/`, `contracts/`, `schemas/`), the generated ES modules
+and type declarations in `lib/`, and `docs/consumers.md`, with no runtime
+dependencies and no `scripts/`.
 
 ---
 

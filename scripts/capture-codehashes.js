@@ -11,7 +11,7 @@
  *      address). Note: multiple entries can share a codeHash when they use
  *      the same factory/bytecode (e.g. bridged tokens). Per-instance identity
  *      for tokens comes from symbol()/name() checks, not from codeHash alone.
- *   3. for contract entries with an existing or detectable EIP-1967 proxy
+ *   3. for token and contract entries with an existing or detectable EIP-1967 proxy
  *      shape: reads the implementation slot (0x360894...) via eth_getStorageAt,
  *      fetches the impl's code, and writes keccak256(implCode) as `implCodeHash`.
  *

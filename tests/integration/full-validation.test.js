@@ -10,7 +10,7 @@ const { execSync } = require('child_process');
 describe('Full Validation Integration Tests', () => {
   describe('Validate existing repository', () => {
     it('should validate all tokens successfully', function() {
-      this.timeout(10000);
+      this.timeout(60000); // a full validation run (see below)
 
       try {
         const output = execSync('node scripts/validate.js', {
@@ -36,7 +36,7 @@ describe('Full Validation Integration Tests', () => {
     });
 
     it('should validate all contracts successfully', function() {
-      this.timeout(10000);
+      this.timeout(60000); // a full validation run (see below)
 
       const contractsDir = path.join(__dirname, '../../contracts');
       const projectDirs = fs.readdirSync(contractsDir).filter(f =>
@@ -58,7 +58,7 @@ describe('Full Validation Integration Tests', () => {
     });
 
     it('should report zero errors', function() {
-      this.timeout(10000);
+      this.timeout(60000); // a full validation run (see below)
 
       const output = execSync('node scripts/validate.js', {
         cwd: path.join(__dirname, '../..'),
@@ -71,7 +71,8 @@ describe('Full Validation Integration Tests', () => {
 
   describe('Validate with JSON output', () => {
     it('should support JSON output format', function() {
-      this.timeout(10000);
+      // A full validation run; 10 s timed out once under parallel load (Neon substitute R8).
+      this.timeout(60000);
 
       const output = execSync('node scripts/validate.js', {
         cwd: path.join(__dirname, '../..'),

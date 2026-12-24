@@ -70,3 +70,6 @@ tests/hardhat/artifacts/
 contracts/vns/source/cache/
 contracts/vns/source/generated/
 node_modules
+
+# @vinu/registry build output (generated from the JSON sources; never committed)
+lib/

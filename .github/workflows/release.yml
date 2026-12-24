@@ -3,7 +3,7 @@ name: Release
 # Builds an immutable, versioned distribution artifact so consumers can PIN a
 # release instead of reading a moving `main` (AUD-07). Produces:
 #   - vinuchain.tokenlist.json  (Uniswap-tokenlist format, logoURIs pinned to the tag)
-#   - vinuchain-lists-registry-<tag>.tar.gz  (tokens/ + contracts/ + schemas/)
+#   - vinuchain-lists-registry-<tag>.tar.gz  (tokens/ + contracts/ + schemas/ + registry/)
 #   - SHA256SUMS  (checksums of both artifacts)
 # all attached to a GitHub Release.
 #
@@ -48,8 +48,13 @@ concurrency:
   # Main pushes supersede older pending main pushes (the newest commit contains
   # their registry changes), but a tag/manual run must never evict that pending
   # freshness release. Deliberate runs get unique groups; atomic tag reservation
-  # below serializes the version namespace across groups.
-  group: release-${{ github.event_name == 'push' && github.ref_type == 'branch' && 'main' || github.run_id }}
+  # below serializes the version namespace across groups. The main group is named
+  # `release-main-tip`, not the older workflow's `release-main`: re-running a run
+  # from before this workflow uses that run's own (older) workflow file, which
+  # would otherwise share the group and could replace the tip's pending run
+  # (Neon substitute R9 1). Such a re-run still follows its own older rules (see
+  # the README's release paragraph).
+  group: release-${{ github.event_name == 'push' && github.ref_type == 'branch' && 'main-tip' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -69,6 +74,8 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
+          # package.json's devEngines would turn npm caching on by default; it stays off.
+          package-manager-cache: false
 
       # Only registry *data* warrants a new artifact. Edits to scripts, tests or
       # docs do not change what consumers read, so they must not cut a release.
@@ -91,6 +98,23 @@ jobs:
             echo "proceed=true" >> "$GITHUB_OUTPUT"
             echo "Deliberate release (${GITHUB_EVENT_NAME}/${GITHUB_REF_TYPE}); proceeding."
             exit 0
+          fi
+
+          # A re-run keeps its original event's commit. A main push always
+          # releases the current tip of main, never an older commit: re-running
+          # an older run after main moved on would otherwise publish older
+          # registry data under a newer patch version and mark it latest, and
+          # skipping instead could leave the tip unreleased, because a re-run
+          # can replace the tip's own pending run in this concurrency group
+          # (Neon substitute R7 1, R8 1). So a stale run moves to the tip and
+          # compares that with the last release. A failed fetch fails the step,
+          # so nothing is released on a guess.
+          git fetch --no-tags --quiet origin refs/heads/main
+          MAIN_TIP="$(git rev-parse FETCH_HEAD)"
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          if [ "${MAIN_TIP}" != "${HEAD_COMMIT}" ]; then
+            git checkout --quiet --detach "${MAIN_TIP}"
+            echo "Stale run: ${HEAD_COMMIT} is no longer the tip of main; releasing the tip ${MAIN_TIP} instead."
           fi
 
           # Compare the current tree with the commit represented by the latest
@@ -134,14 +158,16 @@ jobs:
             exit 0
           fi
 
-          CHANGED="$(git diff --name-only "${RELEASE_COMMIT}^{commit}" HEAD)"
+          # --no-renames: a file moved out of a watched folder is listed as deleted
+          # there, not only by its new path (Neon substitute R17 2).
+          CHANGED="$(git diff --no-renames --name-only "${RELEASE_COMMIT}^{commit}" HEAD)"
 
           # Registry data is the obvious trigger, but the tokenlist builder and
           # the JSON reader it depends on also determine the published artifact's
           # contents — a builder-only fix must not sit unreleased until some
           # unrelated data change happens along. Extend this list if the builder
           # gains another local dependency.
-          if grep -qE '^(tokens|contracts|schemas)/|^scripts/build-tokenlist\.js$|^scripts/utils/safe-json\.js$' <<< "${CHANGED}"; then
+          if grep -qE '^(tokens|contracts|schemas|registry)/|^scripts/build-tokenlist\.js$|^scripts/utils/safe-json\.js$' <<< "${CHANGED}"; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
             echo "Release-relevant files changed; cutting a release."
           else
@@ -154,6 +180,14 @@ jobs:
           DELETED: ${{ github.event.deleted }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
+
+      # The commit this run releases: the event's own commit, or, for a stale
+      # main push, the tip the gate moved to. Every later step uses this, not
+      # github.sha.
+      - name: Record release commit
+        id: commit
+        if: steps.gate.outputs.proceed == 'true'
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Resolve release version
         id: version
@@ -259,6 +293,8 @@ jobs:
       - name: Install dependencies
         if: steps.gate.outputs.proceed == 'true'
         run: npm ci
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
 
       # Gate the release on validation passing, so a release never ships a
       # broken registry. This matters more on the auto path than the manual
@@ -267,11 +303,26 @@ jobs:
         if: steps.gate.outputs.proceed == 'true'
         run: npm run validate
 
+      # The public RPC answers HTTP 429 under load: pace requests and back off at the
+      # settings verified on this registry (3000 ms each; the 250 ms defaults hit 429).
       # The on-chain cross-check is the AUD-01 defense (substituted-but-
       # checksummed addresses); a release artifact must never ship without it.
       - name: On-chain cross-check
         if: steps.gate.outputs.proceed == 'true'
         run: npm run validate:onchain
+        env:
+          ONCHAIN_RPC_RETRY_BASE_MS: '3000'
+
+      # The tarball also ships registry/ (chains, token blacklist, VinuSwap
+      # facts), which neither check above reads. The package live check runs the
+      # off-chain package checks (schemas, checksums, duplicates, ABIs) first,
+      # then compares the exported facts and ABIs with mainnet.
+      - name: Package checks
+        if: steps.gate.outputs.proceed == 'true'
+        run: npm run validate:package:live
+        env:
+          ONCHAIN_RPC_RETRY_BASE_MS: '3000'
+          PACKAGE_LIVE_PACE_MS: '3000'
 
       - name: Build pinned tokenlist
         if: steps.gate.outputs.proceed == 'true'
@@ -297,7 +348,7 @@ jobs:
           tar --sort=name \
               --mtime="@${SOURCE_DATE_EPOCH}" \
               --owner=0 --group=0 --numeric-owner \
-              -cf - tokens contracts schemas \
+              -cf - tokens contracts schemas registry \
             | gzip -n > "dist/vinuchain-lists-registry-${TAG}.tar.gz"
 
       - name: Generate checksums
@@ -408,7 +459,7 @@ jobs:
             tar --sort=name \
                 --mtime="@${SOURCE_DATE_EPOCH}" \
                 --owner=0 --group=0 --numeric-owner \
-                -cf - tokens contracts schemas \
+                -cf - tokens contracts schemas registry \
               | gzip -n > "dist/vinuchain-lists-registry-${CANDIDATE}.tar.gz"
             (
               cd dist
@@ -420,7 +471,7 @@ jobs:
           echo "Claimed ${CANDIDATE} at ${COMMIT_SHA}."
         env:
           TAG: ${{ steps.version.outputs.tag }}
-          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha || github.sha }}
           INPUT_VERSION: ${{ inputs.version }}
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
@@ -516,7 +567,7 @@ jobs:
           echo "Created owned draft release ${RELEASE_ID} for ${TAG}."
         env:
           TAG: ${{ steps.reserve.outputs.tag || steps.version.outputs.tag }}
-          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha || github.sha }}
           RUN_MARKER: Automated registry release from ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -581,8 +632,32 @@ jobs:
           RELEASE_ID: ${{ steps.draft.outputs.release_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha || github.sha }}
         run: |
           set -euo pipefail
+
+          # An automatic release must still be the tip of main when it becomes
+          # visible: main can move while this run validates and uploads, and a
+          # tag or manual run (another concurrency group) can publish newer data
+          # meanwhile (Neon substitute R8 2). If main moved, fail here: the
+          # cleanup step deletes this run's draft and frees its tag, and the
+          # newer push's run, queued in this group, releases the new tip.
+          # main can still move between this fetch and the PATCH below (Neon
+          # substitute R9 2). Then this commit is published, and the newer
+          # push's run, queued behind this one in the same group, compares the
+          # new tip with this release and publishes the next version if the
+          # registry changed, so the latest release never stays older than main.
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE}" = "branch" ]; then
+            git fetch --no-tags --quiet origin refs/heads/main
+            MAIN_TIP="$(git rev-parse FETCH_HEAD)"
+            if [ "${MAIN_TIP}" != "${COMMIT_SHA}" ]; then
+              echo "::error::main moved to ${MAIN_TIP} while this run prepared ${COMMIT_SHA}; not publishing stale data."
+              exit 1
+            fi
+          fi
+
           RESPONSE="$(mktemp)"
           set +e
           HTTP_STATUS="$(curl -sS -o "${RESPONSE}" -w '%{http_code}' \
@@ -634,7 +709,7 @@ jobs:
         if: always() && steps.gate.outputs.proceed == 'true' && steps.publish.outcome != 'success' && (steps.draft.outcome != 'skipped' || steps.reserve.outputs.reserved == 'true')
         env:
           TAG: ${{ steps.reserve.outputs.tag || steps.version.outputs.tag }}
-          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_ID: ${{ steps.draft.outputs.release_id }}

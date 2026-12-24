@@ -1,0 +1,184 @@
+/**
+ * Loads every JSON source of the registry into one normalised model.
+ *
+ * This is the only place that knows where the facts live on disk. The
+ * @vinu/registry build (build-package.js) emits TypeScript from this model, and
+ * the package validator (validators/package-validator.js) checks it, so the JSON
+ * stays the single source and the generated TypeScript is a build artifact.
+ *
+ * Sources:
+ *   tokens/{address}/{address}.json   verified tokens
+ *   contracts/{slug}/info.json        contract addresses per product and generation
+ *   contracts/{slug}/*_abi.json       ABIs
+ *   registry/chains.json              chain metadata
+ *   registry/token-blacklist.json     tokens every app must hide
+ *   registry/vinuswap.json            VinuSwap fee tiers, tick spacings, roles, pool blacklist
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const { safeReadJSON } = require('../utils/safe-json');
+
+const ROOT = path.join(__dirname, '..', '..');
+const CURRENT = 'current';
+
+function coingeckoIdFromUrl(url) {
+  if (typeof url !== 'string') return undefined;
+  const m = /^https:\/\/(?:www\.)?coingecko\.com\/(?:[a-z]{2}\/)?coins\/([a-z0-9-]+)\/?$/.exec(url);
+  return m ? m[1] : undefined;
+}
+
+function findLogoFile(tokensDir, address) {
+  const dir = path.join(tokensDir, address);
+  const logo = fs
+    .readdirSync(dir)
+    .find(f => f.startsWith(address) && /\.(png|jpg|jpeg|webp)$/i.test(f));
+  return logo ? `tokens/${address}/${logo}` : undefined;
+}
+
+function loadTokens(root) {
+  const tokensDir = path.join(root, 'tokens');
+  return fs
+    .readdirSync(tokensDir)
+    .filter(d => d.startsWith('0x'))
+    .map(d => {
+      const t = safeReadJSON(path.join(tokensDir, d, `${d}.json`));
+      const token = {
+        chainId: t.chainId,
+        address: t.address,
+        symbol: t.symbol,
+        name: t.name,
+        decimals: t.decimals,
+        status: 'verified',
+      };
+      if (t.logoURI) token.logoURI = t.logoURI;
+      const logoPath = findLogoFile(tokensDir, d);
+      if (logoPath) token.logoPath = logoPath;
+      const coingeckoId = coingeckoIdFromUrl(t.coingecko);
+      if (coingeckoId) token.coingeckoId = coingeckoId;
+      if (t.project) token.project = t.project;
+      if (t.website) token.website = t.website;
+      token.codeHash = t.codeHash;
+      return token;
+    })
+    .sort((a, b) => a.chainId - b.chainId || a.symbol.localeCompare(b.symbol));
+}
+
+function loadProjects(root) {
+  const contractsDir = path.join(root, 'contracts');
+  const projects = {};
+  const abis = {};
+  for (const slug of fs.readdirSync(contractsDir).sort()) {
+    const projectDir = path.join(contractsDir, slug);
+    const infoPath = path.join(projectDir, 'info.json');
+    if (!fs.existsSync(infoPath)) continue;
+    const info = safeReadJSON(infoPath);
+    projects[slug] = {
+      name: info.name,
+      website: info.website,
+      contracts: info.contracts.map(c => {
+        const contract = {
+          name: c.name,
+          artifact: c.artifact || c.name,
+          chainId: c.chainId,
+          generation: c.generation || CURRENT,
+          address: c.address,
+          type: c.type,
+          codeHash: c.codeHash,
+        };
+        if (c.implCodeHash) contract.implCodeHash = c.implCodeHash;
+        return contract;
+      }),
+    };
+    abis[slug] = {};
+    for (const file of fs.readdirSync(projectDir).sort()) {
+      const m = /^([A-Z][A-Za-z0-9]*)_abi\.json$/.exec(file);
+      if (m) abis[slug][m[1]] = safeReadJSON(path.join(projectDir, file));
+    }
+  }
+  return { projects, abis };
+}
+
+function loadChains(root) {
+  const { chains } = safeReadJSON(path.join(root, 'registry', 'chains.json'));
+  return chains.map(c => ({
+    id: c.id,
+    key: c.key,
+    name: c.name,
+    testnet: c.testnet,
+    nativeCurrency: c.nativeCurrency,
+    rpcUrls: c.rpcUrls,
+    blockExplorers: c.blockExplorers,
+    contracts: c.contracts,
+  }));
+}
+
+function loadBlacklist(root) {
+  const { tokens } = safeReadJSON(path.join(root, 'registry', 'token-blacklist.json'));
+  return tokens.map(t => ({ ...t, status: 'blacklisted' }));
+}
+
+// 500 -> 0.05%, 10000 -> 1.00%, 50 -> 0.005%: two decimals minimum, four maximum.
+function feeLabel(fee) {
+  return `${(fee / 10000).toFixed(4).replace(/0{1,2}$/, '')}%`;
+}
+
+// Resolves the role map (factory, router, ...) against contracts/vinuswap for
+// every generation, so apps import `vinuswapDeployments.current.factory`
+// instead of hardcoding addresses. A legacy generation only lists the roles it
+// actually deployed.
+function buildVinuswap(root, projects) {
+  const src = safeReadJSON(path.join(root, 'registry', 'vinuswap.json'));
+  const rows = (projects.vinuswap ? projects.vinuswap.contracts : []).filter(
+    c => c.chainId === src.chainId
+  );
+  const generations = [...new Set(rows.map(c => c.generation))].sort((a, b) =>
+    a === CURRENT ? -1 : b === CURRENT ? 1 : b.localeCompare(a)
+  );
+  const deployments = {};
+  for (const generation of generations) {
+    const deployment = {};
+    for (const [role, artifact] of Object.entries(src.contractRoles)) {
+      const match = rows.filter(c => c.generation === generation && c.artifact === artifact);
+      if (match.length > 1) {
+        throw new Error(`vinuswap ${generation}: more than one ${artifact} on chain ${src.chainId}`);
+      }
+      if (match.length === 1) deployment[role] = match[0].address;
+    }
+    deployments[generation] = deployment;
+  }
+  return {
+    chainId: src.chainId,
+    contractRoles: src.contractRoles,
+    poolInitCodeHash: src.poolInitCodeHash,
+    deployments,
+    feeTiers: src.feeTiers.map(t => ({
+      fee: t.fee,
+      label: feeLabel(t.fee),
+      tickSpacing: t.tickSpacing,
+    })),
+    poolBlacklist: src.poolBlacklist.map(p => ({ chainId: src.chainId, ...p })),
+  };
+}
+
+function loadRegistry(root = ROOT) {
+  const { projects, abis } = loadProjects(root);
+  return {
+    chains: loadChains(root),
+    tokens: loadTokens(root),
+    blacklistedTokens: loadBlacklist(root),
+    projects,
+    abis,
+    vinuswap: buildVinuswap(root, projects),
+  };
+}
+
+/** The `legacy-YYYY-MM` generation for a contract deployed at a block timestamp (seconds, UTC). */
+function legacyGeneration(timestampSeconds) {
+  const t = Number(timestampSeconds);
+  if (!Number.isFinite(t) || t <= 0) throw new Error(`invalid block timestamp ${timestampSeconds}`);
+  return `legacy-${new Date(t * 1000).toISOString().slice(0, 7)}`;
+}
+
+module.exports = { loadRegistry, coingeckoIdFromUrl, feeLabel, legacyGeneration, ROOT, CURRENT };

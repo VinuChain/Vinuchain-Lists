@@ -1,0 +1,39 @@
+{
+  "$schema": "../schemas/vinuswap.schema.json",
+  "chainId": 207,
+  "contractRoles": {
+    "controller": "Controller",
+    "factory": "VinuSwapFactory",
+    "router": "SwapRouter",
+    "positionManager": "NonfungiblePositionManager",
+    "positionDescriptor": "NonfungibleTokenPositionDescriptor",
+    "quoter": "VinuSwapQuoter"
+  },
+  "poolInitCodeHash": "0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e",
+  "feeTiers": [
+    {
+      "fee": 500,
+      "tickSpacing": { "current": 10 }
+    },
+    {
+      "fee": 2500,
+      "tickSpacing": { "current": 0 },
+      "note": "Existing legacy pools only. The current Controller's defaultTickSpacing(factory, 2500) is 0, so createStandardPool reverts; the legacy factories set tick spacing per pool (200 and 60 both occur), so read tickSpacing() from the pool."
+    },
+    {
+      "fee": 3000,
+      "tickSpacing": { "current": 60 }
+    },
+    {
+      "fee": 10000,
+      "tickSpacing": { "current": 200 }
+    }
+  ],
+  "poolBlacklist": [
+    {
+      "address": "0x2a37AD012f5B6638f58445CA596d778cE4d1bc6F",
+      "reason": "counterfeit",
+      "note": "Pairs WVC with 0x6BC30Ebb0A095A590D6d351C4065A922e0214d00, a counterfeit VIR (symbol() VIR, name() VinuRepublic) listed in token-blacklist.json; the real VIR is 0x71B4E99547Ad8b307C1313284b4bAc64988C53BB."
+    }
+  ]
+}

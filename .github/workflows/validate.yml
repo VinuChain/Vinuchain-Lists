@@ -29,22 +29,31 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Setup Node.js
-        # actions/setup-node@v7.1.0 — pinned by commit SHA (see above).
-        # No `cache:` — the GitHub Actions cache API is intentionally unused.
+        # actions/setup-node@v7.2.0 — pinned by commit SHA (see above).
+        # No cache: the GitHub Actions cache API is intentionally unused (package-manager-cache: false below).
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
+          # package.json's devEngines would turn npm caching on by default; it stays off.
+          package-manager-cache: false
 
       - name: Install dependencies
         run: npm ci
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
 
       - name: Run validation
         run: npm run validate
 
+      # What the @vinu/registry package exports: schemas for registry/*.json,
+      # EIP-55 checksums, duplicate symbol/address pairs, strict ABI parsing.
+      - name: Validate package exports
+        run: npm run validate:package
+
       - name: Check JSON formatting
         run: |
           # Check all JSON files are properly formatted
-          find tokens contracts schemas -name "*.json" -type f -exec sh -c '
+          find tokens contracts schemas registry -name "*.json" -type f -exec sh -c '
             for file; do
               if ! jq empty "$file" 2>/dev/null; then
                 echo "❌ Invalid JSON in $file"
@@ -65,9 +74,13 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
+          # package.json's devEngines would turn npm caching on by default; it stays off.
+          package-manager-cache: false
 
       - name: Install dependencies
         run: npm ci
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
 
       # The 2,600-line mocha + hardhat suite (unit, security, integration) is
       # the registry's security boundary. It was never executed in CI before
@@ -97,21 +110,48 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
+          # package.json's devEngines would turn npm caching on by default; it stays off.
+          package-manager-cache: false
 
       - name: Install dependencies
         run: npm ci
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
 
+      # The public RPC answers HTTP 429 under load: pace requests and back off at the
+      # settings verified on this registry (3000 ms each; the 250 ms defaults hit 429).
       # Asserts every entry's address has code on the chain it declares (and that
       # token decimals/symbol match) against the live RPC. Catches a deliberately
       # substituted-but-checksummed address that all off-chain checks miss.
       - name: Run on-chain cross-check
         run: npm run validate:onchain
+        env:
+          ONCHAIN_RPC_RETRY_BASE_MS: '3000'
+
+      # Same RPC, package view: chain metadata, multicall3, blacklisted
+      # tokens/pools, the Controller's live fee-tier tick spacings, and, for
+      # mainnet (chain 207) contract rows, each ABI's function selectors against
+      # the constants the deployed code pushes (a linear scan; testnet drift is tracked in #110).
+      - name: Run package live check
+        run: npm run validate:package:live
+        env:
+          ONCHAIN_RPC_RETRY_BASE_MS: '3000'
+          PACKAGE_LIVE_PACE_MS: '3000'
 
   comment:
     name: Comment on PR
     runs-on: ubuntu-latest
     needs: [validate, test, onchain]
-    if: github.event_name == 'pull_request'
+    # Run after a failed check too, so the failure comment can be posted (a plain
+    # `needs` skips this job when any dependency fails). A cancelled run (a newer
+    # push superseded it) posts nothing (Codex WH-AI R37b 8). A fork's
+    # pull_request token is read-only and cannot comment, so fork PRs skip it, and so
+    # do Dependabot's, whose token is read-only too (Neon substitute R8 4).
+    if: >-
+      always()
+      && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
     permissions:
       contents: read
       issues: write
@@ -119,7 +159,7 @@ jobs:
 
     steps:
       - name: Comment success
-        if: success()
+        if: needs.validate.result == 'success' && needs.test.result == 'success' && needs.onchain.result == 'success'
         # actions/github-script@v9.0.0 — pinned by commit SHA (AUD-09).
         # 3a2844b IS the v9.0.0 release commit: refs/tags/v9.0.0 is an annotated
         # tag, and both it and the floating `v9` peel to this commit. Resolve
@@ -133,11 +173,14 @@ jobs:
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: '✅ All validations and tests passed! This submission looks good.'
+              // Name the commit, so a comment from an older run is not read as the
+              // current head's (Codex WH-AI R37b 8), and the merge commit the checks
+              // ran on, which changes with the base (Neon substitute R9 4).
+              body: `✅ All validations and tests passed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha})! This submission looks good.`
             })
 
       - name: Comment failure
-        if: failure()
+        if: contains(needs.*.result, 'failure')
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
@@ -145,5 +188,5 @@ jobs:
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: '❌ Validation or tests failed. Please check the errors above and update your submission.'
+              body: `❌ Validation or tests failed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha}). Please check the errors above and update your submission.`
             })

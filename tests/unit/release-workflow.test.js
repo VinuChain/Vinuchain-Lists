@@ -25,7 +25,12 @@ describe('release workflow safety', () => {
       'capture("(?m)^Registry commit: (?<sha>[0-9a-fA-F]{40})$")',
     );
     expect(workflow).to.include('.target_commitish // empty');
+    // --no-renames: a file moved out of a watched folder must count as a
+    // change there (Neon substitute R17 2).
     expect(workflow).to.include(
+      'git diff --no-renames --name-only "${RELEASE_COMMIT}^{commit}" HEAD',
+    );
+    expect(workflow).to.not.include(
       'git diff --name-only "${RELEASE_COMMIT}^{commit}" HEAD',
     );
     expect(workflow).to.not.include(
@@ -78,7 +83,8 @@ describe('release workflow safety', () => {
   });
 
   it('keeps a replacement reservation when stale cleanup loses its lease', function () {
-    this.timeout(10000);
+    // About 20 git processes against local repositories: seconds on a loaded Windows machine.
+    this.timeout(60000);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'release-tag-race-'));
     const origin = path.join(root, 'origin.git');
     const first = path.join(root, 'first');

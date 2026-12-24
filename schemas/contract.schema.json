@@ -70,6 +70,11 @@
             "minLength": 1,
             "maxLength": 100
           },
+          "generation": {
+            "type": "string",
+            "description": "Deployment generation. Omitted means \"current\". Superseded deployments that still hold live state (pools, positions) are tagged legacy-YYYY-MM by deployment month, so apps can keep reading them without mistaking them for the current contracts.",
+            "pattern": "^(current|legacy-[0-9]{4}-(0[1-9]|1[0-2]))$"
+          },
           "artifact": {
             "type": "string",
             "description": "Source and ABI artifact name when a deployed address uses files named after a different contract",
@@ -84,7 +89,7 @@
           },
           "codeHash": {
             "type": "string",
-            "description": "Optional bytecode-type pin: keccak256 of the deployed runtime bytecode (eth_getCode) for this address on its declared chainId. Pins the contract TYPE \u2014 proves the expected bytecode is deployed here. A mismatch hard-errors. Note: codeHash pins type, not a unique instance; multiple contracts can share identical bytecode. When absent, the validator emits a warning. Capture/refresh with `npm run capture:codehashes`.",
+            "description": "Required bytecode-type pin: keccak256 of the deployed runtime bytecode (eth_getCode) for this address on its declared chainId. Pins the contract TYPE \u2014 proves the expected bytecode is deployed here. A mismatch hard-errors. Note: codeHash pins type, not a unique instance; multiple contracts can share identical bytecode. Capture/refresh with `npm run capture:codehashes`.",
             "pattern": "^0x[a-fA-F0-9]{64}$"
           },
           "implCodeHash": {

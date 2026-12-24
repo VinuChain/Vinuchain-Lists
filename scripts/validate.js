@@ -482,13 +482,16 @@ function validateContracts(contractsDir) {
     // Validate each contract
     let projectValid = true;
 
-    // Check for duplicate contract names within project (addresses LOW-03)
+    // Check for duplicate contract names within project (addresses LOW-03).
+    // Scoped per chain and generation: a legacy-YYYY-MM row deliberately
+    // shares its name with the current deployment it was superseded by.
     const contractNames = new Set();
     for (const contract of projectData.contracts) {
-      if (contractNames.has(contract.name)) {
+      const nameKey = `${contract.chainId}:${contract.generation || 'current'}:${contract.name}`;
+      if (contractNames.has(nameKey)) {
         logger.warn(`  Duplicate contract name in ${projectSlug}: ${contract.name} (multiple deployments)`);
       }
-      contractNames.add(contract.name);
+      contractNames.add(nameKey);
     }
     for (const contract of projectData.contracts) {
       const contractValid = validateContractFiles(contract, projectSlug, projectPath);

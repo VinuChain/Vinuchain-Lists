@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/VinuChain/vinuchain-lists/schemas/vinuswap.schema.json",
+  "title": "VinuSwap protocol constants",
+  "description": "VinuSwap fee tiers, tick spacings per contract generation, the role map from app keys to contracts/vinuswap/info.json names, and the pool blacklist (registry/vinuswap.json).",
+  "type": "object",
+  "required": ["chainId", "contractRoles", "poolInitCodeHash", "feeTiers", "poolBlacklist"],
+  "additionalProperties": false,
+  "definitions": {
+    "generation": { "type": "string", "pattern": "^(current|legacy-[0-9]{4}-(0[1-9]|1[0-2]))$" }
+  },
+  "properties": {
+    "$schema": { "type": "string" },
+    "chainId": { "type": "integer", "enum": [206, 207] },
+    "contractRoles": {
+      "type": "object",
+      "description": "App-facing key -> contract name (or artifact) in contracts/vinuswap/info.json.",
+      "required": ["controller", "factory", "router", "positionManager", "positionDescriptor", "quoter"],
+      "additionalProperties": { "type": "string", "pattern": "^[A-Z][a-zA-Z0-9]*$" }
+    },
+    "poolInitCodeHash": {
+      "type": "string",
+      "description": "keccak256 of the pool creation code the CURRENT factory deploys; used to derive pool addresses with CREATE2. Legacy factories use different pool bytecode.",
+      "pattern": "^0x[a-fA-F0-9]{64}$"
+    },
+    "feeTiers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["fee", "tickSpacing"],
+        "additionalProperties": false,
+        "properties": {
+          "fee": { "type": "integer", "minimum": 1, "maximum": 999999, "description": "Pool fee in hundredths of a basis point (500 = 0.05%)." },
+          "tickSpacing": {
+            "type": "object",
+            "description": "Default tick spacing the generation's Controller assigns to NEW pools at this fee (defaultTickSpacing). 0 records that the Controller has no default for the fee (defaultTickSpacing returns 0, so createStandardPool reverts). An absent generation means the registry records nothing about creating pools at this fee there; it is unknown, not disabled. Every tier must record 'current'. Existing pools carry their own tickSpacing().",
+            "propertyNames": { "$ref": "#/definitions/generation" },
+            "required": ["current"],
+            "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 16383 }
+          },
+          "note": { "type": "string", "minLength": 1, "maxLength": 300 }
+        }
+      }
+    },
+    "poolBlacklist": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["address", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
+          "reason": { "type": "string", "enum": ["test", "counterfeit", "scam", "deprecated", "other"] },
+          "note": { "type": "string", "minLength": 1, "maxLength": 300 }
+        }
+      }
+    }
+  }
+}

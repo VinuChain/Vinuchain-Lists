@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/VinuChain/vinuchain-lists/schemas/token-blacklist.schema.json",
+  "title": "Token blacklist",
+  "description": "Tokens every VinuChain app must hide (registry/token-blacklist.json). symbol and name record what the contract itself reports, so a UI can explain why a token is hidden.",
+  "type": "object",
+  "required": ["tokens"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "tokens": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["chainId", "address", "symbol", "name", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "chainId": { "type": "integer", "enum": [206, 207] },
+          "address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
+          "symbol": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "reason": { "type": "string", "enum": ["test", "counterfeit", "scam", "deprecated", "other"] },
+          "impersonates": {
+            "type": "string",
+            "description": "Address of the registry token this one imitates, when reason is counterfeit.",
+            "pattern": "^0x[a-fA-F0-9]{40}$"
+          },
+          "note": { "type": "string", "minLength": 1, "maxLength": 300 }
+        }
+      }
+    }
+  }
+}
