@@ -93,7 +93,8 @@ function getStorageAt(url, address, slot, fetchImpl, timeoutMs) {
  * Read the EIP-1967 implementation slot for a potential proxy. Returns the
  * implementation address (lowercase `0x`-prefixed, 42 chars) or null if the
  * slot is zero. A malformed slot value throws (the same `parseEip1967Slot` as the
- * live checks), and the caller leaves that entry unpinned.
+ * live checks); the caller then skips capturing implCodeHash for that entry and reports it
+ * (codeHash is still captured, and an existing implCodeHash is left as it is).
  */
 async function readImplAddr(url, address, fetchImpl, timeoutMs) {
   return parseEip1967Slot(await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs));

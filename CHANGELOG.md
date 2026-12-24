@@ -100,8 +100,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The EIP-1967 implementation slot is read strictly by `validate:onchain`,
   `validate:package:live` and `npm run capture:codehashes` (`parseEip1967Slot`): only an all-zero
   slot means "not a proxy", and any other answer must be 32 bytes with the upper 12 zero. A short,
-  non-hex or dirty value used to be read from its low 20 bytes; it is now an error on that row (an
-  entry left unpinned for the capture script).
+  non-hex or dirty value used to be read from its low 20 bytes, and an empty (`0x`) or missing
+  answer used to mean "not a proxy"; each is now an error on that row. The
+  capture script skips capturing that entry's `implCodeHash` and reports it; the entry's
+  `codeHash` is still captured, and an existing `implCodeHash` is left as it is.
 - `contracts/vinuchain/QuotaContract`: the source and ABI are now the implementation deployed at
   testnet `0x0c8735bD…ce82` (34 functions): the source verified for it on the testnet explorer,
   which solc 0.8.19 compiles to its runtime code byte for byte. They

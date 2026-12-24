@@ -451,10 +451,18 @@ describe('@vinu/registry package', function () {
       // I's code is malformed; with slot, P's slot answer is that value. Either adds row B (wrong
       // codeHash), checked after P.
       const B = '0x6666666666666666666666666666666666666666';
+      // Row A2 also has a wrong codeHash and is checked after A, so a run that keeps only the first
+      // error fails these tests (Neon substitute R7 1).
+      const A2 = '0x2222222222222222222222222222222222222222';
+      const expectEarlier = list => {
+        expect(list).to.have.length(2);
+        expect(list[0]).to.include(A).and.include('pinned codeHash');
+        expect(list[1]).to.include(A2).and.include('pinned codeHash');
+      };
       const TOKEN = '0x8888888888888888888888888888888888888888';
       const CONTROLLER = '0x9999999999999999999999999999999999999999';
       function runFailing({ failMethod = 'none', failAt = P, badAbi = false, extras = false, badImpl = false, slot } = {}) {
-        const codes = { [A]: codeWith(['a', 'b', 'c', 'd']), [P]: '0x6000', [I]: badImpl ? '0x0' : implCode, [TOKEN]: '0x6000', [B]: codeWith(['a', 'b', 'c', 'd']) };
+        const codes = { [A]: codeWith(['a', 'b', 'c', 'd']), [A2]: codeWith(['a', 'b', 'c', 'd']), [P]: '0x6000', [I]: badImpl ? '0x0' : implCode, [TOKEN]: '0x6000', [B]: codeWith(['a', 'b', 'c', 'd']) };
         const fetchImpl = async (url, init) => {
           const { method, params } = JSON.parse(init.body);
           const target = method === 'eth_call' ? params[0].to : params[0];
@@ -472,6 +480,7 @@ describe('@vinu/registry package', function () {
           chains: [{ id: 207, rpcUrls: [], contracts: {} }],
           projects: { t: { contracts: [
             row(A, codeWith(['a'])),
+            row(A2, codeWith(['a'])),
             { ...row(P, '0x6000', { implCodeHash: keccak256(implCode) }), artifact: badAbi ? 'Bad' : 'X' },
             ...(badImpl || slot !== undefined ? [row(B, codeWith(['a']))] : []),
           ] } },
@@ -505,8 +514,7 @@ describe('@vinu/registry package', function () {
         it(`reports the errors found so far and what it was checking when reading ${kind} fails`, async () => {
           const thrown = await thrownBy({ failMethod, failAt, extras: true });
           expect(thrown.message).to.include('ECONNRESET');
-          expect(thrown.collectedErrors).to.have.length(1);
-          expect(thrown.collectedErrors[0]).to.include(A).and.include('pinned codeHash');
+          expectEarlier(thrown.collectedErrors);
           expect(thrown.checking).to.equal(checking);
         });
       }
@@ -521,18 +529,17 @@ describe('@vinu/registry package', function () {
         const thrown = await thrownBy({ badAbi: true });
         expect(thrown.rpcFailure).to.not.equal(true);
         expect(thrown.checking).to.equal(`t/X ${P}`);
-        expect(thrown.collectedErrors).to.have.length(1);
-        expect(thrown.collectedErrors[0]).to.include(A).and.include('pinned codeHash');
+        expectEarlier(thrown.collectedErrors);
       });
 
       // Malformed data inside a row's EIP-1967 proxy check is not a failure to read: it is an error
       // on that row, the later rows are still checked, and the run returns its errors (exit 1).
       it('records malformed implementation code as an error on the proxy row and checks the later rows', async () => {
         const { errors } = await runFailing({ badImpl: true });
-        expect(errors).to.have.length(3);
-        expect(errors[0]).to.include(A).and.include('pinned codeHash');
-        expect(errors[1]).to.include(`t/X (${P})`).and.include('EIP-1967 proxy slot check failed').and.include('invalid BytesLike');
-        expect(errors[2]).to.include(B).and.include('pinned codeHash');
+        expect(errors).to.have.length(4);
+        expectEarlier(errors.slice(0, 2));
+        expect(errors[2]).to.include(`t/X (${P})`).and.include('EIP-1967 proxy slot check failed').and.include('invalid BytesLike');
+        expect(errors[3]).to.include(B).and.include('pinned codeHash');
       });
 
       // A malformed slot answer is the same kind of failure (Neon substitute R6): only an all-zero
@@ -545,10 +552,10 @@ describe('@vinu/registry package', function () {
       ]) {
         it(`records a slot answer with ${kind} as an error on the proxy row and checks the later rows`, async () => {
           const { errors } = await runFailing({ slot });
-          expect(errors).to.have.length(3);
-          expect(errors[0]).to.include(A).and.include('pinned codeHash');
-          expect(errors[1]).to.include(`t/X (${P})`).and.include('malformed EIP-1967 implementation slot value');
-          expect(errors[2]).to.include(B).and.include('pinned codeHash');
+          expect(errors).to.have.length(4);
+          expectEarlier(errors.slice(0, 2));
+          expect(errors[2]).to.include(`t/X (${P})`).and.include('malformed EIP-1967 implementation slot value');
+          expect(errors[3]).to.include(B).and.include('pinned codeHash');
         });
       }
 
@@ -570,14 +577,18 @@ if (process.env.VINU_FAKE_RPC_INSTALL === '1') globalThis.fetch = fakeFetch;
 module.exports = fakeFetch;
 `);
         try {
-          // The errors the live run collects before the fee-tier failure, in order, from the same fake RPC.
-          let expected;
-          try {
-            await pv.checkRegistryLive(loadRegistry(ROOT), { fetchImpl: require(preload), paceMs: 0, warn() {} });
-          } catch (e) {
-            expected = e.collectedErrors;
-          }
-          expect(expected, 'the in-process run must end with the fee-tier failure').to.be.an('array').that.is.not.empty;
+          // The expected lines come from a run that does not fail, not from collectedErrors (Neon
+          // substitute R7 1): the same fake RPC, except that every fee-tier read answers 0, so the run
+          // returns all its errors. Those found before the first fee-tier error are the ones the CLI
+          // must print, in order, before the failure.
+          const fakeFetch = require(preload);
+          const answersZero = async (url, init) => (JSON.parse(init.body).method === 'eth_call'
+            ? { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x' + '0'.repeat(64) }) }
+            : fakeFetch(url, init));
+          const all = await pv.checkRegistryLive(loadRegistry(ROOT), { fetchImpl: answersZero, paceMs: 0, warn() {} });
+          const firstFee = all.findIndex(e => e.startsWith('vinuswap fee '));
+          expect(firstFee, 'the fee-tier check must run after other errors').to.be.greaterThan(1);
+          const expected = all.slice(0, firstFee);
           const env = { ...process.env, VINU_FAKE_RPC_INSTALL: '1', PACKAGE_LIVE_PACE_MS: '0', ONCHAIN_RPC_MAX_RETRIES: '0', ONCHAIN_RPC_RETRY_BASE_MS: '1' };
           delete env.VINUCHAIN_MAINNET_RPC_URL;
           delete env.VINUCHAIN_TESTNET_RPC_URL;

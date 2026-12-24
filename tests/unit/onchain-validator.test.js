@@ -13,6 +13,7 @@ const {
   SELECTOR_SYMBOL,
   SELECTOR_NAME,
   EIP1967_IMPL_SLOT,
+  parseEip1967Slot,
 } = require('../../scripts/validators/onchain-validator');
 const { RPC_URLS_BY_CHAIN_ID } = require('../../scripts/utils/constants');
 
@@ -675,4 +676,33 @@ describe('on-chain validator', () => {
       expect(storageCalls).to.equal(4);
     });
   });
+});
+
+// The one EIP-1967 slot parser (Neon substitute R6, Opus R7 1 on #131): only an all-zero 32-byte
+// slot is "not a proxy"; anything that is not 32 bytes with the upper 12 zero and a hex address
+// in the low 20 throws, including an empty or missing answer.
+describe('parseEip1967Slot', () => {
+  const IMPL = 'aBcDeF0123456789aBcDeF0123456789aBcDeF01';
+  it('reads the address from a well-formed slot, lowercased', () => {
+    expect(parseEip1967Slot('0x' + IMPL.padStart(64, '0'))).to.equal('0x' + IMPL.toLowerCase());
+  });
+  it('returns null only for an all-zero slot', () => {
+    expect(parseEip1967Slot('0x' + '0'.repeat(64))).to.equal(null);
+  });
+  for (const [kind, raw] of [
+    ['an empty answer (0x)', '0x'],
+    ['null', null],
+    ['undefined', undefined],
+    ['a number', 5],
+    ['non-hex low bytes', '0x' + '0'.repeat(24) + 'zz' + IMPL.slice(2)],
+    ['non-hex high bytes', '0x' + 'zz' + '0'.repeat(22) + IMPL],
+    ['non-zero high bytes', '0x' + '1'.padStart(24, '0') + IMPL],
+    ['a short value', '0x' + IMPL],
+    ['33 bytes', '0x' + '00' + IMPL.padStart(64, '0')],
+    ['no 0x prefix', IMPL.padStart(64, '0')],
+  ]) {
+    it(`throws for ${kind}`, () => {
+      expect(() => parseEip1967Slot(raw)).to.throw('malformed EIP-1967 implementation slot value');
+    });
+  }
 });

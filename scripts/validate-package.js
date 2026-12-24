@@ -15,8 +15,8 @@
  *                                             error). A testnet outage, at the start or partway,
  *                                             skips the rows not yet checked with a warning (an
  *                                             error with ONCHAIN_STRICT_TESTNET=1).
- *                                             RPC methods: eth_chainId, eth_getCode, eth_getStorageAt,
- *                                             eth_call
+ *                                             RPC methods: eth_chainId, eth_blockNumber, eth_getCode,
+ *                                             eth_getStorageAt, eth_call
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
