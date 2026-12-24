@@ -56,6 +56,9 @@ async function main() {
 }
 
 main().catch(e => {
-  console.error(`FATAL: ${e.message}`);
+  // Errors found before the failure, and the row it stopped at, are printed too, so a real
+  // mismatch is not hidden behind it (Opus review of #131, R3 1).
+  (e.collectedErrors || []).forEach(line => console.error(`FAIL ${line}`));
+  console.error(`FATAL${e.rowLabel ? ` at ${e.rowLabel}` : ''}: ${e.message}`);
   process.exit(EXIT_CODES.FATAL_ERROR);
 });

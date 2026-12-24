@@ -486,11 +486,11 @@ async function checkToken(url, token, fetchImpl, timeoutMs) {
  * implCodeHash is a HARD ERROR (implementation cleared or address substituted).
  *
  * Returns { errors: string[], warnings: string[] }.
- */
-/**
+ *
  * With `rethrowRpcFailures`, an RPC failure while reading the EIP-1967 slot or the
  * implementation's code is thrown (tagged `rpcFailure`), as one reading the contract's own code
- * already is, instead of being reported as a registry error.
+ * already is, instead of being reported as a registry error. The errors this row found before
+ * the failure ride on the thrown error as `rowErrors`.
  */
 async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutMs, { rethrowRpcFailures = false } = {}) {
   const errors = [];
@@ -565,7 +565,11 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
       }
     }
   } catch (e) {
-    if (rethrowRpcFailures && e.rpcFailure) throw e;
+    if (rethrowRpcFailures && e.rpcFailure) {
+      // Keep what this row already proved (a wrong shell codeHash) on the error (Codex R3 1).
+      e.rowErrors = errors.slice();
+      throw e;
+    }
     errors.push(`${label}: EIP-1967 proxy slot check failed: ${e.message}`);
   }
 

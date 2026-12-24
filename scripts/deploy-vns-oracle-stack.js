@@ -390,11 +390,11 @@ async function assertOwned(contract, expectedOwner, label) {
 }
 
 /**
- * The info.json rows a run writes, with no I/O: archived rows keep the artifact of the row that
- * described their address before the run (Opus review of #131, R1 1), and new rows get the
- * deployed addresses and code hashes. `deployed` maps VinuUsdOracle,
- * ExponentialPremiumPriceOracle, VNSRegistrarController and VNSBulkRenewal to
- * { address, codeHash }. Mutates and returns `info`.
+ * The info.json rows a run writes, with no I/O; it updates `info` in place and returns it.
+ * Archived rows keep the artifact of the row that described their address before the run (Opus
+ * review of #131, R1 1), and new rows get the deployed addresses and code hashes. `deployed`
+ * maps VinuUsdOracle, ExponentialPremiumPriceOracle, VNSRegistrarController and VNSBulkRenewal
+ * to { address, codeHash }.
  */
 function applyInfoUpdates(info, { chainId, contracts, previousActive, archived, isOracleStackRedeploy, deployed }) {
   // Archived rows keep the artifact their contract runs, read before any row changes.

@@ -565,6 +565,20 @@ describe('on-chain validator', () => {
 
   // -------------------------------------------------------------------------
   describe('testnet outage tolerance', () => {
+    // These tests set strictness themselves; a shell's ONCHAIN_STRICT_TESTNET or RPC overrides
+    // must not change them (Opus review of #131, R3 3).
+    const ENV = ['VINUCHAIN_MAINNET_RPC_URL', 'VINUCHAIN_TESTNET_RPC_URL', 'ONCHAIN_STRICT_TESTNET'];
+    let savedEnv;
+    beforeEach(() => {
+      savedEnv = Object.fromEntries(ENV.map(k => [k, process.env[k]]));
+      ENV.forEach(k => delete process.env[k]);
+    });
+    afterEach(() => {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
     const testnetToken = {
       symbol: 'T', name: 'T', address: '0x2222222222222222222222222222222222222222',
       decimals: 18, chainId: 206,

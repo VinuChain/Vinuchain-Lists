@@ -48,8 +48,9 @@ the next oracle deploy; no deployed oracle runs it yet.
 The active `ExponentialPremiumPriceOracle` (`0xf165…`) matches a build of
 `ExponentialPremiumPriceOracle.sol` from the committed build-info apart from
 the immutables its constructor sets and the trailing metadata hash, so no
-committed build reproduces it byte for byte: the code and ABI are right, but
-the exact deployed source text is not committed (VinuChain/Vinuchain-Lists#130).
+committed build reproduces it byte for byte. The code and ABI are right, but
+the exact deployment inputs (source text, paths or settings, which the
+metadata hash covers) are unconfirmed (VinuChain/Vinuchain-Lists#130).
 
 The testnet `PublicResolver` sets its trusted controller in its constructor, so
 it still trusts only the legacy controller it was deployed with, not the active

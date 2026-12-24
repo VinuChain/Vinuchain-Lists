@@ -310,6 +310,12 @@ async function checkRegistryLive(model, options = {}) {
   const log = options.log || (() => {});
   const warn = options.warn || (line => log(`WARN ${line}`));
   const errors = [];
+  // An exception that is not an outage still carries the errors found before it, and the row it
+  // stopped at, for the caller to print (Opus review of #131, R3 1).
+  const withCollected = e => {
+    if (e && typeof e === 'object' && !e.collectedErrors) e.collectedErrors = errors.slice();
+    return e;
+  };
   const mainnet = model.chains.find(c => c.id === MAINNET);
   if (!mainnet) return [`registry/chains.json has no chain ${MAINNET}`];
   const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
@@ -344,6 +350,8 @@ async function checkRegistryLive(model, options = {}) {
       try {
         result = await onchain.checkContractCode(rpcUrl, contract, slug, fetchImpl, timeoutMs, { rethrowRpcFailures: true });
       } catch (e) {
+        // Errors this row proved before the RPC failed stand (Codex R3 1).
+        if (e.rowErrors) errors.push(...e.rowErrors);
         e.rowLabel = `${slug}/${contract.name} ${contract.address}`;
         throw e;
       }
@@ -370,7 +378,15 @@ async function checkRegistryLive(model, options = {}) {
       }
     }
   };
-  await checkRows(url, mainnet);
+  try {
+    await checkRows(url, mainnet);
+  } catch (e) {
+    // A mainnet RPC failure partway is an error, and the errors found so far are returned with
+    // it, so a real mismatch is never hidden behind the outage (Opus review of #131, R3 1).
+    if (!e.rpcFailure) throw withCollected(e);
+    errors.push(`chain ${MAINNET} check stopped at ${e.rowLabel || 'a contract row'}; it and the rows after it were not checked: ${e.message}`);
+    return errors;
+  }
 
   const mustHaveCode = [
     ...model.blacklistedTokens.filter(t => t.chainId === MAINNET).map(t => [`blacklisted token ${t.symbol}`, t.address]),
@@ -426,7 +442,7 @@ async function checkRegistryLive(model, options = {}) {
         await checkRows(testnetUrl, testnet);
       } catch (e) {
         // Only an RPC failure is an outage; anything else is a bug or bad input and must surface.
-        if (!e.rpcFailure) throw e;
+        if (!e.rpcFailure) throw withCollected(e);
         outage(`chain ${TESTNET} check stopped at ${e.rowLabel || 'a contract row'}; it and the rows after it were not checked: ${e.message}`);
       }
     }

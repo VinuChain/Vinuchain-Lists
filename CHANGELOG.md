@@ -30,7 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of each contract row's ABI against the deployed code; the testnet rows run after every mainnet
   check, and when no testnet RPC answers, or one stops answering partway (an RPC failure reading
   any row's code, proxy slot or implementation code), the rows not yet checked are skipped with a
-  warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`);
+  warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`), keeping the errors
+  that row and earlier rows already proved; on mainnet such a stop is an error, returned with the
+  errors found so far, and any other exception prints them before the run exits;
   contract rows on chain 206 with no chain 206 in `registry/chains.json` are an error; and an RPC
   override list in which an endpoint tried before the healthy one answers another chain's ID is
   an error for both live checks and for `npm run capture:codehashes`, which used to skip the
@@ -115,8 +117,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the row is written without one (the transactions are already on chain), the schema
   rejects it, and `npm run capture:codehashes` pins it from the live code. Rows
   are found by chain and name, so a same-name row on another chain is never overwritten or
-  read. The row updates are one pure function, `applyInfoUpdates`, tested on the real
-  `info.json`. Each archived row keeps the `artifact` of the row it was copied from, so a contract
+  read. The row updates are one I/O-free function, `applyInfoUpdates`, which updates
+  `info` in place and is tested on the real `info.json`. Each archived row keeps the `artifact` of the row it was copied from, so a contract
   running older code keeps the source it was deployed with. Before deploying a new controller it
   warns that the testnet `PublicResolver` trusts only the controller set in its constructor
   (#132).

@@ -440,6 +440,64 @@ describe('@vinu/registry package', function () {
       expect(reads).to.deep.equal({ [P]: 1, [I]: 1 });
     });
 
+    describe('mainnet stops (Opus review of #131, R3 1)', () => {
+      const A = '0x1111111111111111111111111111111111111111';
+      const P = '0x4444444444444444444444444444444444444444';
+      const I = '0x5555555555555555555555555555555555555555';
+      const implCode = codeWith(['a', 'b', 'c', 'd']);
+      // Row A's pinned codeHash is wrong; row P is a proxy whose slot read fails.
+      function runFailing({ failMethod = 'eth_getStorageAt', badAbi = false } = {}) {
+        const codes = { [A]: codeWith(['a', 'b', 'c', 'd']), [P]: '0x6000', [I]: implCode };
+        const fetchImpl = async (url, init) => {
+          const { method, params } = JSON.parse(init.body);
+          if (method === failMethod && params[0].toLowerCase() === P) throw new Error('ECONNRESET');
+          let result;
+          if (method === 'eth_chainId') result = '0xcf';
+          else if (method === 'eth_blockNumber') result = '0x1';
+          else if (method === 'eth_getCode') result = codes[params[0].toLowerCase()] || '0x';
+          else if (method === 'eth_getStorageAt') result = params[0].toLowerCase() === P ? '0x' + I.slice(2).padStart(64, '0') : '0x' + '0'.repeat(64);
+          else throw new Error(`unexpected ${method}`);
+          return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+        };
+        const bad = [{ type: 'function', name: 'x', inputs: [{ name: 'y', type: 'notatype' }], outputs: [], stateMutability: 'view' }];
+        const model = {
+          chains: [{ id: 207, rpcUrls: [], contracts: {} }],
+          projects: { t: { contracts: [
+            row(A, codeWith(['a'])),
+            { ...row(P, '0x6000', { implCodeHash: keccak256(implCode) }), artifact: badAbi ? 'Bad' : 'X' },
+          ] } },
+          abis: { t: { X: abi, Bad: bad } },
+          blacklistedTokens: [],
+          vinuswap: { chainId: 0, poolBlacklist: [] },
+        };
+        const warnings = [];
+        return pv.checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w) }).then(errors => ({ errors, warnings }));
+      }
+
+      for (const failMethod of ['eth_getStorageAt', 'eth_getCode']) {
+        it(`returns the errors found so far and a stop error when a mainnet read fails partway (${failMethod})`, async () => {
+          const { errors, warnings } = await runFailing({ failMethod });
+          expect(warnings).to.deep.equal([]);
+          expect(errors).to.have.length(2);
+          expect(errors[0]).to.include(A).and.include('pinned codeHash');
+          expect(errors[1]).to.match(new RegExp(`^chain 207 check stopped at t/X ${P}; it and the rows after it were not checked: .*ECONNRESET`));
+        });
+      }
+
+      it('attaches the errors found so far to an exception that is not an outage', async () => {
+        let thrown;
+        try {
+          await runFailing({ failMethod: 'none', badAbi: true });
+        } catch (e) {
+          thrown = e;
+        }
+        expect(thrown, 'expected a throw').to.be.instanceOf(Error);
+        expect(thrown.rpcFailure).to.not.equal(true);
+        expect(thrown.collectedErrors).to.have.length(1);
+        expect(thrown.collectedErrors[0]).to.include(A).and.include('pinned codeHash');
+      });
+    });
+
     describe('testnet rows (issue #110)', () => {
       const T = '0x8888888888888888888888888888888888888888';
       const U = '0x9999999999999999999999999999999999999999';
@@ -552,6 +610,32 @@ describe('@vinu/registry package', function () {
               expect(errors, what).to.have.length(2);
               expect(errors[1], what).to.match(stop);
               expect(warnings, what).to.deep.equal([]);
+            } else {
+              expect(errors, what).to.have.length(1);
+              expect(warnings, what).to.have.length(1);
+              expect(warnings[0], what).to.match(stop);
+            }
+          }
+        }
+      });
+
+      it('keeps an error the row already proved when a later read of it fails (Codex review of #131, R3 1)', async () => {
+        const P = '0x4444444444444444444444444444444444444444';
+        const I = '0x5555555555555555555555555555555555555555';
+        const implCode = codeWith(['a', 'b', 'c', 'd']);
+        const test = { [P]: '0x6000', [I]: implCode };
+        // The shell's pinned codeHash is wrong: that is proved before the proxy reads.
+        const rows = [testRow(P, '0x6001', { implCodeHash: keccak256(implCode) })];
+        const testStorage = { [P.toLowerCase()]: '0x' + I.slice(2).padStart(64, '0') };
+        for (const [failMethod, at] of [['eth_getStorageAt', P], ['eth_getCode', I]]) {
+          for (const strictTestnet of [false, true]) {
+            const what = `${failMethod} ${at} strict=${strictTestnet}`;
+            const { errors, warnings } = await runBoth(rows, { test, main: {} }, { testnetFailAt: at.toLowerCase(), failMethod, testStorage, extra: { strictTestnet } });
+            expect(errors[0], what).to.include(P).and.include('pinned codeHash');
+            const stop = new RegExp(`^chain 206 check stopped at t/X ${P}; `);
+            if (strictTestnet) {
+              expect(errors, what).to.have.length(2);
+              expect(errors[1], what).to.match(stop);
             } else {
               expect(errors, what).to.have.length(1);
               expect(warnings, what).to.have.length(1);
