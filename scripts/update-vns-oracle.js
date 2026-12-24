@@ -134,8 +134,8 @@ const ORACLE_SOURCE_MAX_BYTES = 32;
 const ORACLE_SOURCE_TAGS = Object.freeze({
   'coingecko (pool advisory: deviation exceeded cap)': 'coingecko-pool-advisory',
 });
-function readRecordedOracleMaxAgeSeconds() {
-  const deploymentPath = deploymentPathFor(EXPECTED_TARGET_CHAIN_ID);
+function readRecordedOracleMaxAgeSeconds(chainId = EXPECTED_TARGET_CHAIN_ID) {
+  const deploymentPath = deploymentPathFor(chainId);
   if (!fs.existsSync(deploymentPath)) return null;
   const deployment = JSON.parse(fs.readFileSync(deploymentPath, 'utf8'));
   const recorded =

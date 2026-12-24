@@ -80,6 +80,7 @@
     "capture:codehashes": "node scripts/capture-codehashes.js",
     "audit:vinuchain-quota": "node scripts/audit-vinuchain-quota.js",
     "finalize:vinuchain-quota": "node scripts/finalize-vinuchain-quota.js",
+    "vns:oracle:check": "node scripts/check-vns-oracle.js",
     "vns:oracle:dry-run": "node scripts/update-vns-oracle.js",
     "vns:oracle:update": "node scripts/update-vns-oracle.js --send",
     "test": "npm run test:mocha && npm run test:hardhat",

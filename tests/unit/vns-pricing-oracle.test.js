@@ -115,7 +115,7 @@ describe('VNS pricing oracle registry', () => {
     expect(deployer).to.include(
       'const ORACLE_MAX_AGE = BigInt(process.env.VNS_ORACLE_MAX_AGE_SECONDS || 12 * 60 * 60);',
     );
-    expect(updater).to.include('function readRecordedOracleMaxAgeSeconds()');
+    expect(updater).to.include('function readRecordedOracleMaxAgeSeconds(chainId = EXPECTED_TARGET_CHAIN_ID)');
     expect(updater).to.include('deployment.oracleStack?.oracleMaxAgeSeconds');
     expect(updater).to.include('return readRecordedOracleMaxAgeSeconds() || 12n * 60n * 60n;');
     expect(workflow).to.not.include('VNS_EXPECTED_ORACLE_MAX_AGE_SECONDS');
@@ -357,6 +357,250 @@ describe('computeSteppedAnswers recovery helper', () => {
     const workflow = read('.github/workflows/vns-oracle-update.yml');
     expect(workflow).to.include(
       "VNS_ORACLE_STEP_RECOVERY: ${{ github.event_name == 'workflow_dispatch' && inputs.step_recovery == true && '1' || '0' }}",
+    );
+  });
+});
+
+describe('VNS oracle health check script', () => {
+  const { Interface } = require('ethers');
+  const {
+    DEFAULT_TESTNET_ORACLE,
+    ORACLE_HEALTH_ABI,
+    describeConfirmedRevert,
+    evaluateOracleHealth,
+    resolveCheckConfig,
+    safeErrorMessage,
+  } = require('../../scripts/check-vns-oracle');
+
+  it('pins the actual VinuUsdOracle selectors and avoids AggregatorV3 getters', () => {
+    const oracleAbi = abi('contracts/vns/VinuUsdOracle_abi.json');
+    const fnNames = names(oracleAbi.filter(item => item.type === 'function'));
+
+    expect(fnNames).to.include('updatedAt');
+    expect(fnNames).to.include('maxAge');
+    expect(fnNames).to.include('latestAnswer');
+    expect(fnNames).to.include('latestStoredAnswer');
+    expect(fnNames).to.include('decimals');
+    expect(fnNames).to.include('source');
+    expect(fnNames).to.not.include('latestRoundData');
+    expect(fnNames).to.not.include('latestTimestamp');
+
+    // Every function the check calls must exist, with the same selector, in
+    // the published contract ABI; the hex values are the ones documented in
+    // contracts/vns/README.md.
+    const published = new Interface(oracleAbi);
+    const used = new Interface(ORACLE_HEALTH_ABI);
+    const usedSelectors = {};
+    used.forEachFunction((fn) => {
+      usedSelectors[fn.name] = fn.selector;
+      expect(published.getFunction(fn.name).selector, fn.name).to.equal(fn.selector);
+    });
+    expect(usedSelectors).to.deep.equal({
+      latestAnswer: '0x50d25bcd',
+      latestStoredAnswer: '0x98920d46',
+      updatedAt: '0x7519ab50',
+      maxAge: '0x687043c5',
+      decimals: '0x313ce567',
+      source: '0x67e828bf',
+    });
+    expect(used.getError('StaleAnswer').selector).to.equal(
+      published.getError('StaleAnswer').selector,
+    );
+
+    const pkg = JSON.parse(read('package.json'));
+    expect(pkg.scripts['vns:oracle:check']).to.equal('node scripts/check-vns-oracle.js');
+  });
+
+  it('passes when the oracle answer is fresh and consistent', () => {
+    const result = evaluateOracleHealth({
+      answer: 25867n,
+      storedAnswer: 25867n,
+      updatedAt: 1_797_939_812n,
+      maxAge: 86_400n,
+      decimals: 8,
+      source: 'coingecko+v3-spot',
+      nowSeconds: 1_797_953_556,
+      recordedMaxAgeSeconds: 86_400n,
+    });
+
+    expect(result.ok).to.equal(true);
+    expect(result.isFresh).to.equal(true);
+    expect(result.formattedUsd).to.equal('0.00025867');
+    expect(result.ageSeconds).to.equal(13_744);
+    expect(result.remainingSeconds).to.equal(72_656);
+    expect(result.errors).to.deep.equal([]);
+    expect(result.warnings).to.deep.equal([]);
+  });
+
+  it('fails when the answer is stale, mismatched, zero, or in the future', () => {
+    const stale = evaluateOracleHealth({
+      answer: 25867n,
+      storedAnswer: 25867n,
+      updatedAt: 1_000n,
+      maxAge: 3_600n,
+      decimals: 8,
+      source: 'coingecko',
+      nowSeconds: 5_000,
+    });
+    expect(stale.ok).to.equal(false);
+    expect(stale.isFresh).to.equal(false);
+    expect(stale.errors.join(' ')).to.match(/stale/i);
+
+    const mismatched = evaluateOracleHealth({
+      answer: 25867n,
+      storedAnswer: 25000n,
+      updatedAt: 1_000n,
+      maxAge: 3_600n,
+      decimals: 8,
+      source: 'coingecko',
+      nowSeconds: 1_500,
+    });
+    expect(mismatched.ok).to.equal(false);
+    expect(mismatched.errors.join(' ')).to.match(/latestStoredAnswer/);
+
+    const future = evaluateOracleHealth({
+      answer: 0n,
+      storedAnswer: 0n,
+      updatedAt: 2_000n,
+      maxAge: 3_600n,
+      decimals: 8,
+      source: 'coingecko',
+      nowSeconds: 1_000,
+    });
+    expect(future.ok).to.equal(false);
+    expect(future.errors.join(' ')).to.match(/must be > 0/);
+    expect(future.errors.join(' ')).to.match(/in the future/);
+  });
+
+  it('warns when on-chain maxAge diverges from recorded deployment metadata', () => {
+    const result = evaluateOracleHealth({
+      answer: 25867n,
+      storedAnswer: 25867n,
+      updatedAt: 1_000n,
+      maxAge: 43_200n,
+      decimals: 8,
+      source: 'coingecko',
+      nowSeconds: 1_500,
+      recordedMaxAgeSeconds: 86_400n,
+    });
+
+    expect(result.ok).to.equal(true);
+    expect(result.warnings).to.have.lengthOf(1);
+    expect(result.warnings[0]).to.match(/differs from recorded deployment maxAge/);
+  });
+
+  it('reports a latestAnswer() revert together with the staleness math', () => {
+    const result = evaluateOracleHealth({
+      answer: null,
+      answerError: 'StaleAnswer(1000, 3600)',
+      storedAnswer: 25867n,
+      updatedAt: 1_000n,
+      maxAge: 3_600n,
+      decimals: 8,
+      source: 'coingecko',
+      nowSeconds: 5_000,
+    });
+
+    expect(result.ok).to.equal(false);
+    expect(result.answer).to.equal(null);
+    expect(result.storedAnswer).to.equal('25867');
+    expect(result.isFresh).to.equal(false);
+    expect(result.errors).to.deep.equal([
+      'latestAnswer() reverted: StaleAnswer(1000, 3600)',
+      'oracle answer is stale: age 4000s > maxAge 3600s',
+    ]);
+  });
+
+  it('decodes the StaleAnswer revert by name through the health-check ABI', async () => {
+    const { Contract, makeError } = require('ethers');
+    const oracleAbi = abi('contracts/vns/VinuUsdOracle_abi.json');
+    const revertData = new Interface(oracleAbi).encodeErrorResult('StaleAnswer', [1n, 86_400n]);
+    // Same bytes the live testnet oracle returned for latestAnswer() with
+    // updatedAt forced to 1 via an eth_call state override.
+    expect(revertData).to.equal(
+      '0xee2191120000000000000000000000000000000000000000000000000000000000000001' +
+        '0000000000000000000000000000000000000000000000000000000000015180',
+    );
+
+    const runner = {
+      call: async () => {
+        throw makeError('execution reverted', 'CALL_EXCEPTION', { data: revertData });
+      },
+    };
+    const oracle = new Contract(DEFAULT_TESTNET_ORACLE, ORACLE_HEALTH_ABI, runner);
+    let caught;
+    try {
+      await oracle.latestAnswer();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught, 'latestAnswer() should reject').to.exist;
+    expect(caught.revert.name).to.equal('StaleAnswer');
+    expect(caught.revert.args.map(String)).to.deep.equal(['1', '86400']);
+    expect(describeConfirmedRevert(caught)).to.equal('StaleAnswer(1, 86400)');
+
+    // A failed call with no revert data (rate limit, dropped connection) is an
+    // RPC failure, not an oracle fault, so it must not be reported as a revert.
+    const noData = makeError('missing revert data', 'CALL_EXCEPTION', { data: null });
+    expect(describeConfirmedRevert(noData)).to.equal(null);
+    expect(describeConfirmedRevert(new Error('rate limited'))).to.equal(null);
+  });
+
+  it('reads the recorded maxAge for the chain being checked', () => {
+    const { readRecordedOracleMaxAgeSeconds } = require('../../scripts/update-vns-oracle');
+    const recorded = JSON.parse(read('contracts/vns/deployment-testnet.json')).oracleStack
+      .oracleMaxAgeSeconds;
+    expect(readRecordedOracleMaxAgeSeconds(206)).to.equal(BigInt(recorded));
+    // No mainnet deployment record yet, so there is nothing to compare against.
+    expect(readRecordedOracleMaxAgeSeconds(207)).to.equal(null);
+  });
+
+  it('picks the RPC per chain and requires an explicit oracle off testnet', () => {
+    expect(resolveCheckConfig({})).to.deep.equal({
+      expectedChainId: 206,
+      oracleAddress: DEFAULT_TESTNET_ORACLE,
+      rpcUrls: ['https://testnet-rpc.vinuchain.org'],
+    });
+
+    expect(() => resolveCheckConfig({ VNS_ORACLE_CHAIN_ID: '207' })).to.throw(
+      /VNS_USD_ORACLE_ADDRESS is required for chain 207/,
+    );
+    expect(
+      resolveCheckConfig({
+        VNS_ORACLE_CHAIN_ID: '207',
+        VNS_USD_ORACLE_ADDRESS: '0x0000000000000000000000000000000000000001',
+      }),
+    ).to.deep.equal({
+      expectedChainId: 207,
+      oracleAddress: '0x0000000000000000000000000000000000000001',
+      rpcUrls: ['https://rpc.vinuchain.org'],
+    });
+    expect(
+      resolveCheckConfig({
+        VNS_ORACLE_RPC_URLS: 'https://a.example/rpc,https://b.example/rpc',
+      }).rpcUrls,
+    ).to.deep.equal(['https://a.example/rpc', 'https://b.example/rpc']);
+    expect(() => resolveCheckConfig({ VNS_ORACLE_CHAIN_ID: '205' })).to.throw(
+      /not a supported oracle network/,
+    );
+  });
+
+  it('keeps RPC response bodies and request URLs out of reported errors', () => {
+    const { makeError } = require('ethers');
+    // A gateway 503 whose body echoes the keyed request path.
+    const error = makeError('server response 503 Service Unavailable', 'SERVER_ERROR', {
+      info: {
+        requestUrl: 'https://rpc.example/v1/SECRET-KEY',
+        responseBody: 'upstream failed for /v1/SECRET-KEY',
+        responseStatus: '503 Service Unavailable',
+      },
+    });
+    expect(error.message).to.include('SECRET-KEY');
+
+    const reported = safeErrorMessage(error);
+    expect(reported).to.equal('server response 503 Service Unavailable (SERVER_ERROR)');
+    expect(safeErrorMessage(new Error('no contract code at 0x01'))).to.equal(
+      'no contract code at 0x01',
     );
   });
 });
