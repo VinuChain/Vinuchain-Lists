@@ -440,17 +440,20 @@ describe('@vinu/registry package', function () {
       expect(reads).to.deep.equal({ [P]: 1, [I]: 1 });
     });
 
-    describe('mainnet stops (Opus review of #131, R3 1)', () => {
+    describe('failures that end the run (one error-reporting mechanism, #131 review)', () => {
       const A = '0x1111111111111111111111111111111111111111';
       const P = '0x4444444444444444444444444444444444444444';
       const I = '0x5555555555555555555555555555555555555555';
       const implCode = codeWith(['a', 'b', 'c', 'd']);
       // Row A's pinned codeHash is wrong; row P is a proxy whose slot read fails.
-      function runFailing({ failMethod = 'eth_getStorageAt', badAbi = false } = {}) {
-        const codes = { [A]: codeWith(['a', 'b', 'c', 'd']), [P]: '0x6000', [I]: implCode };
+      const TOKEN = '0x8888888888888888888888888888888888888888';
+      const CONTROLLER = '0x9999999999999999999999999999999999999999';
+      function runFailing({ failMethod = 'eth_getStorageAt', failAt = P, badAbi = false, extras = false } = {}) {
+        const codes = { [A]: codeWith(['a', 'b', 'c', 'd']), [P]: '0x6000', [I]: implCode, [TOKEN]: '0x6000' };
         const fetchImpl = async (url, init) => {
           const { method, params } = JSON.parse(init.body);
-          if (method === failMethod && params[0].toLowerCase() === P) throw new Error('ECONNRESET');
+          const target = method === 'eth_call' ? params[0].to : params[0];
+          if (method === failMethod && String(target).toLowerCase() === failAt) throw new Error('ECONNRESET');
           let result;
           if (method === 'eth_chainId') result = '0xcf';
           else if (method === 'eth_blockNumber') result = '0x1';
@@ -467,32 +470,44 @@ describe('@vinu/registry package', function () {
             { ...row(P, '0x6000', { implCodeHash: keccak256(implCode) }), artifact: badAbi ? 'Bad' : 'X' },
           ] } },
           abis: { t: { X: abi, Bad: bad } },
-          blacklistedTokens: [],
-          vinuswap: { chainId: 0, poolBlacklist: [] },
+          blacklistedTokens: extras ? [{ symbol: 'FAKE', address: TOKEN, chainId: 207 }] : [],
+          vinuswap: extras
+            ? { chainId: 207, poolBlacklist: [], deployments: { current: { controller: CONTROLLER, factory: A } }, feeTiers: [{ fee: 500, tickSpacing: { current: 10 } }] }
+            : { chainId: 0, poolBlacklist: [] },
         };
         const warnings = [];
         return pv.checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w) }).then(errors => ({ errors, warnings }));
       }
+      const thrownBy = async opts => {
+        try {
+          await runFailing(opts);
+        } catch (e) {
+          return e;
+        }
+        throw new Error('expected a throw');
+      };
 
-      for (const failMethod of ['eth_getStorageAt', 'eth_getCode']) {
-        it(`returns the errors found so far and a stop error when a mainnet read fails partway (${failMethod})`, async () => {
-          const { errors, warnings } = await runFailing({ failMethod });
-          expect(warnings).to.deep.equal([]);
-          expect(errors).to.have.length(2);
-          expect(errors[0]).to.include(A).and.include('pinned codeHash');
-          expect(errors[1]).to.match(new RegExp(`^chain 207 check stopped at t/X ${P}; it and the rows after it were not checked: .*ECONNRESET`));
+      // One test per kind of failure. Each run has already found row A's wrong codeHash; the failure
+      // must not hide it, and must say what was being checked.
+      for (const [kind, failMethod, failAt, checking] of [
+        ['a contract row', 'eth_getCode', P, `t/X ${P}`],
+        ['an implementation read', 'eth_getCode', I, `t/X ${P}`],
+        ['a blacklisted token', 'eth_getCode', TOKEN, `blacklisted token FAKE ${TOKEN}`],
+        ['a fee tier', 'eth_call', CONTROLLER, 'vinuswap fee 500 tick spacing'],
+      ]) {
+        it(`reports the errors found so far and what it was checking when ${kind} read fails`, async () => {
+          const thrown = await thrownBy({ failMethod, failAt, extras: true });
+          expect(thrown.message).to.include('ECONNRESET');
+          expect(thrown.collectedErrors).to.have.length(1);
+          expect(thrown.collectedErrors[0]).to.include(A).and.include('pinned codeHash');
+          expect(thrown.checking).to.equal(checking);
         });
       }
 
-      it('attaches the errors found so far to an exception that is not an outage', async () => {
-        let thrown;
-        try {
-          await runFailing({ failMethod: 'none', badAbi: true });
-        } catch (e) {
-          thrown = e;
-        }
-        expect(thrown, 'expected a throw').to.be.instanceOf(Error);
+      it('does the same for an exception that is not the RPC\'s (Codex R4 2)', async () => {
+        const thrown = await thrownBy({ failMethod: 'none', badAbi: true });
         expect(thrown.rpcFailure).to.not.equal(true);
+        expect(thrown.checking).to.equal(`t/X ${P}`);
         expect(thrown.collectedErrors).to.have.length(1);
         expect(thrown.collectedErrors[0]).to.include(A).and.include('pinned codeHash');
       });

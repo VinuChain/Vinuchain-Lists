@@ -489,11 +489,12 @@ async function checkToken(url, token, fetchImpl, timeoutMs) {
  *
  * With `rethrowRpcFailures`, an RPC failure while reading the EIP-1967 slot or the
  * implementation's code is thrown (tagged `rpcFailure`), as one reading the contract's own code
- * already is, instead of being reported as a registry error. The errors this row found before
- * the failure ride on the thrown error as `rowErrors`.
+ * already is, instead of being reported as a registry error. With `errors`, errors are pushed
+ * into that list as they are found (and it is the returned `errors`), so a caller keeps them
+ * even when a later read throws.
  */
-async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutMs, { rethrowRpcFailures = false } = {}) {
-  const errors = [];
+async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutMs, { rethrowRpcFailures = false, errors: sink } = {}) {
+  const errors = sink || [];
   const warnings = [];
   const label = `${projectSlug}/${contract.name} (${contract.address})`;
   const code = await getCode(url, contract.address, fetchImpl, timeoutMs);
@@ -565,11 +566,7 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
       }
     }
   } catch (e) {
-    if (rethrowRpcFailures && e.rpcFailure) {
-      // Keep what this row already proved (a wrong shell codeHash) on the error (Codex R3 1).
-      e.rowErrors = errors.slice();
-      throw e;
-    }
+    if (rethrowRpcFailures && e.rpcFailure) throw e;
     errors.push(`${label}: EIP-1967 proxy slot check failed: ${e.message}`);
   }
 
