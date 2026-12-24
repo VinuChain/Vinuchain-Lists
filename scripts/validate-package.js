@@ -7,16 +7,23 @@
  *   node scripts/validate-package.js --live   also checks live, read-only: probes every listed RPC of
  *                                             every chain for that chain's eth_chainId (a mainnet
  *                                             failure or a wrong chain is an error, an unreachable
- *                                             testnet RPC a warning); checks mainnet (207) code,
- *                                             pinned code hashes and EIP-1967 implementations; and
- *                                             compares each mainnet ABI's selectors with the 4-byte
- *                                             constants the deployed code pushes, a linear scan (under
- *                                             half present is an error, any missing a warning).
- *                                             RPC methods: eth_chainId, eth_getCode, eth_getStorageAt,
- *                                             eth_call
+ *                                             testnet RPC a warning); on mainnet (207), then testnet
+ *                                             (206), checks each contract row's code, pinned code
+ *                                             hashes and EIP-1967 implementations, and compares its
+ *                                             ABI's selectors with the 4-byte constants the deployed
+ *                                             code pushes, a linear scan (any missing selector is an
+ *                                             error). A testnet outage, at the start or partway,
+ *                                             skips the rows not yet checked with a warning (an
+ *                                             error with ONCHAIN_STRICT_TESTNET=1).
+ *                                             RPC methods: eth_chainId, eth_blockNumber, eth_getCode,
+ *                                             eth_getStorageAt, eth_call
  *
- * Override the RPC with VINUCHAIN_MAINNET_RPC_URL (comma-separated fallbacks), as for
- * validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
+ * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
+ * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
+ * Malformed data inside a row's EIP-1967 proxy check (its slot or its implementation's code) is a
+ * failed check (1). An exception that stops the live run (a failed mainnet read, or malformed data
+ * anywhere else) is fatal (2), printed after every error found before it. A listed RPC that fails
+ * its probe is an error or a warning, not an exception that stops the run.
  */
 
 const { EXIT_CODES } = require('./utils/constants');
@@ -39,7 +46,7 @@ async function main() {
   console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles).');
 
   if (!live) return;
-  console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207):');
+  console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207) and testnet (206):');
   const liveErrors = await checkRegistryLive(loadRegistry(ROOT), {
     log: line => console.log(line),
     warn: line => console.warn(`WARN ${line}`),
@@ -53,6 +60,12 @@ async function main() {
 }
 
 main().catch(e => {
-  console.error(`FATAL: ${e.message}`);
+  // Every error found before the failure is printed, then the failure and what was being
+  // checked, so a real mismatch is never hidden behind it (#131 review).
+  (e.collectedErrors || []).forEach(line => console.error(`FAIL ${line}`));
+  console.error(`FATAL${e.checking ? ` while checking ${e.checking}` : ''}: ${e.message}`);
+  // Say plainly that the run is incomplete: every check after this one, on either chain, was
+  // skipped (Opus review of #131, R4 4).
+  if (e.checking) console.error('Every live check after that one did not run, on either chain.');
   process.exit(EXIT_CODES.FATAL_ERROR);
 });

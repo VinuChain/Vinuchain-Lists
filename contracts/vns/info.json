@@ -142,6 +142,7 @@
     },
     {
       "name": "VinuUsdOracle",
+      "artifact": "VinuUsdOraclePreCeiling",
       "address": "0xde7931dCA452Be9647e4AF13C92edCFac1f26d52",
       "type": "oracle",
       "chainId": 206,
@@ -150,8 +151,8 @@
     },
     {
       "name": "LegacyExponentialPremiumPriceOracle",
+      "artifact": "ExponentialPremiumPriceOraclePreOwnable",
       "generation": "legacy-2026-05",
-      "artifact": "ExponentialPremiumPriceOracle",
       "address": "0x8B889e24679BfB83af796dAD6676C85237ca3b31",
       "type": "oracle",
       "chainId": 206,
@@ -180,8 +181,8 @@
     },
     {
       "name": "PreviousVinuUsdOracle",
+      "artifact": "VinuUsdOraclePreCeiling",
       "generation": "legacy-2026-05",
-      "artifact": "VinuUsdOracle",
       "address": "0x02387e01050340d51d328Bb8cC088f9488C2c5Ff",
       "type": "oracle",
       "chainId": 206,
@@ -190,8 +191,8 @@
     },
     {
       "name": "PreviousExponentialPremiumPriceOracle",
+      "artifact": "ExponentialPremiumPriceOraclePreOwnable",
       "generation": "legacy-2026-05",
-      "artifact": "ExponentialPremiumPriceOracle",
       "address": "0x46f987cb963122BdF172Af1CA81AC7dF0616d11F",
       "type": "oracle",
       "chainId": 206,

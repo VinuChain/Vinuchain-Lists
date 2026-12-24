@@ -7,19 +7,22 @@
  * fails these.
  *
  * Live (checkRegistryLive, read-only): compares what the package exports with
- * VinuChain mainnet (chain 207). Every contract, the chain's multicall3 and the
- * blacklisted tokens and pools must have code, pinned codeHashes must match
- * eth_getCode (a proxy's implementation found through its EIP-1967 slot with eth_getStorageAt), every listed RPC of every chain must answer that chain's eth_chainId
- * (an unreachable testnet RPC is a warning), and the current
- * Controller's defaultTickSpacing must agree with the current fee tiers, and each
- * mainnet contract row's ABI must match its deployed bytecode: fewer than half of
- * the ABI's function selectors appearing in the code as pushed constants is an
- * error (wrong ABI or wrong address); any missing selector is a warning. This
+ * VinuChain mainnet (chain 207) and testnet (chain 206). Every contract row on
+ * either chain, mainnet's multicall3 and the mainnet blacklisted tokens and pools
+ * must have code, pinned codeHashes must match eth_getCode (a proxy's
+ * implementation found through its EIP-1967 slot with eth_getStorageAt), every
+ * listed RPC of every chain must answer that chain's eth_chainId (an unreachable
+ * testnet RPC is a warning), the current Controller's defaultTickSpacing must agree
+ * with the current fee tiers, and each contract row's ABI must match its deployed
+ * bytecode: fewer than half of the ABI's function selectors appearing in the code
+ * as pushed constants is an error (wrong ABI or wrong address), and so is any
+ * missing selector (an ABI listing functions the code lacks; issue #110). This
  * checks for a constant that appears in the code, not a function that is
- * dispatched (see pushedSelectors): it can miss a wrong ABI that shares constants
- * with the code, and the pinned codeHash is what pins the code. Only ABIs
- * attached to a mainnet row are compared.
- * Testnet (206) entries are covered by `npm run validate:onchain` and skipped here.
+ * dispatched (see pushedSelectors): it can miss a wrong ABI whose selectors all
+ * appear as constants in the code, and the pinned codeHash is what pins the code.
+ * Only ABIs attached to a contract row are compared. The testnet rows are checked
+ * last; when no testnet RPC answers, or it stops partway, the rows left are skipped
+ * with a warning (an error with ONCHAIN_STRICT_TESTNET=1).
  */
 
 const fs = require('fs');
@@ -32,6 +35,7 @@ const { safeReadJSON } = require('../utils/safe-json');
 const { CURRENT } = require('../package/load-registry');
 
 const MAINNET = 207;
+const TESTNET = 206;
 
 const SOURCES = [
   ['registry/chains.json', 'schemas/chains.schema.json'],
@@ -229,10 +233,10 @@ function checkVinuswap(model) {
  * contract, and every selector of a child contract whose creation code it embeds (a factory
  * carries its pools' selectors). The metadata is scanned too, so a constant in it can read as
  * present; the trailer sits at the end, so it cannot shift the instructions before it. So an ABI
- * that is wrong but shares most of its selectors with the code passes, with a warning or with
- * none. The pinned codeHash ties a row's address to its exact bytecode; it says nothing about
- * which ABI is attached, so a wrong ABI on a row whose address and code are right is caught only
- * by this check or by review.
+ * that is wrong but whose every selector appears as a constant in the code passes. The pinned
+ * codeHash ties a row's address to its exact bytecode; it says nothing about which ABI is
+ * attached, so a wrong ABI on a row whose address and code are right is caught only by this
+ * check or by review.
  */
 function pushedSelectors(code) {
   const bytes = Buffer.from(String(code || '').replace(/^0x/i, ''), 'hex');
@@ -269,11 +273,15 @@ function selectorCoverage(abi, code) {
   return { present, missing, total: present.length + missing.length };
 }
 
-/** 'error': under half the ABI's selectors appear in the code (wrong ABI or address); 'warn': some are missing. */
+/**
+ * 'wrong': under half the ABI's selectors appear in the code (wrong ABI or address);
+ * 'incomplete': some are missing (an ABI that lists functions the code lacks); 'ok'. The live
+ * check reports both failures as errors (issue #110: the check gates registry PRs).
+ */
 function classifyCoverage({ present, missing, total }) {
   if (!total) return 'ok';
-  if (present.length * 2 < total) return 'error';
-  return missing.length ? 'warn' : 'ok';
+  if (present.length * 2 < total) return 'wrong';
+  return missing.length ? 'incomplete' : 'ok';
 }
 
 function checkRegistry(model, root) {
@@ -293,92 +301,160 @@ const DEFAULT_TICK_SPACING = keccakId('defaultTickSpacing(address,uint24)').slic
 async function checkRegistryLive(model, options = {}) {
   const onchain = require('./onchain-validator');
   const { fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = options;
+  const strictTestnet = options.strictTestnet === undefined
+    ? process.env.ONCHAIN_STRICT_TESTNET === '1'
+    : options.strictTestnet;
   // The public RPC rate-limits bursts (HTTP 429); pace calls so a full run stays under it.
   const paceMs = options.paceMs === undefined ? Number(process.env.PACKAGE_LIVE_PACE_MS || 250) : options.paceMs;
   const pace = () => new Promise(resolve => setTimeout(resolve, paceMs));
   const log = options.log || (() => {});
   const warn = options.warn || (line => log(`WARN ${line}`));
+
+  // Error reporting has one mechanism (#131 review): every check below pushes into `errors`, and
+  // `checking` names what is being checked. Any exception that ends the run gets both attached
+  // in the one catch at the bottom (`collectedErrors`, `checking`), so the caller prints every
+  // error found before it and what it was checking. Malformed data inside a row's EIP-1967 proxy
+  // check (its slot or its implementation's code) is an error on that row and the run goes on
+  // (exit 1). An exception that stops the run (a failed mainnet read, or malformed data anywhere
+  // else: code at a row's own address, an ABI that does not parse, an undecodable fee-tier
+  // answer) reaches that catch (the CLI exits 2). A listed RPC failing its probe is caught below
+  // and recorded, not an exception that stops the run.
   const errors = [];
-  const mainnet = model.chains.find(c => c.id === MAINNET);
-  if (!mainnet) return [`registry/chains.json has no chain ${MAINNET}`];
-  const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
-  // Every chain's exported RPCs must answer its own chain ID (Neon substitute R1 2: a testnet
-  // URL pointing at mainnet). Any failure on mainnet is an error; on another chain an
-  // endpoint answering the wrong chain is an error and an unreachable one a warning (testnet
-  // outages are not registry errors).
-  for (const chain of model.chains) {
-    for (const rpc of chain.rpcUrls || []) {
-      try {
-        await onchain.probeEndpoint(rpc, chain.id, fetchImpl, timeoutMs);
-        log(`ok   rpc ${rpc} (chain ${chain.id})`);
-      } catch (e) {
-        if (chain.id === MAINNET || e.chainMismatch) errors.push(`chain ${chain.id} rpcUrl ${rpc}: ${e.message}`);
-        else warn(`chain ${chain.id} rpcUrl ${rpc} unreachable: ${e.message}`);
+  let checking = 'the live checks';
+
+  async function run() {
+    const mainnet = model.chains.find(c => c.id === MAINNET);
+    if (!mainnet) return [`registry/chains.json has no chain ${MAINNET}`];
+    checking = `the RPC for chain ${MAINNET}`;
+    const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
+    // Every chain's exported RPCs must answer its own chain ID (Neon substitute R1 2: a testnet
+    // URL pointing at mainnet). Any failure on mainnet is an error; on another chain an
+    // endpoint answering the wrong chain is an error and an unreachable one a warning (testnet
+    // outages are not registry errors).
+    for (const chain of model.chains) {
+      for (const rpc of chain.rpcUrls || []) {
+        try {
+          await onchain.probeEndpoint(rpc, chain.id, fetchImpl, timeoutMs);
+          log(`ok   rpc ${rpc} (chain ${chain.id})`);
+        } catch (e) {
+          if (chain.id === MAINNET || e.chainMismatch) errors.push(`chain ${chain.id} rpcUrl ${rpc}: ${e.message}`);
+          else warn(`chain ${chain.id} rpcUrl ${rpc} unreachable: ${e.message}`);
+        }
       }
     }
-  }
 
-  const pinned = [];
-  for (const [key, c] of Object.entries(mainnet.contracts)) {
-    pinned.push({ slug: 'chains', contract: { name: key, chainId: MAINNET, ...c } });
-  }
-  for (const [slug, p] of Object.entries(model.projects)) {
-    for (const c of p.contracts) if (c.chainId === MAINNET) pinned.push({ slug, contract: c });
-  }
-  for (const { slug, contract } of pinned) {
-    await pace();
-    const result = await onchain.checkContractCode(url, contract, slug, fetchImpl, timeoutMs);
-    errors.push(...result.errors);
-    if (!result.errors.length) log(`ok   ${slug}/${contract.name} ${contract.address}`);
-    const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
-    if (!abi || result.errors.length) continue;
-    // A proxy row's ABI may describe the shell's own functions (admin, upgradeTo) or the
-    // implementation's, so look in both codes. These are the bytes whose hashes
-    // were just checked: fetching them again could analyse an implementation upgraded in
-    // between (Neon substitute R4 1).
-    const codes = [result.code];
-    if (result.implCode) codes.push(result.implCode);
-    const coverage = selectorCoverage(abi, codes);
-    const { present, missing, total } = coverage;
-    const verdict = classifyCoverage(coverage);
-    const label = `${slug}/${contract.name} ${contract.address}: ${contract.artifact}_abi.json`;
-    if (verdict === 'error') {
-      errors.push(`${label} matches only ${present.length}/${total} function selectors in the deployed bytecode (wrong ABI or wrong address)`);
-    } else if (verdict === 'warn') {
-      warn(`${label} has ${missing.length}/${total} functions not in the deployed bytecode: ${missing.join(', ')}`);
-    } else if (total) {
-      log(`ok   ${slug}/${contract.name} ABI ${present.length}/${total} selectors`);
-    }
-  }
+    // Each contract row's code (and codeHash pins) and its ABI's selectors, on one chain.
+    const checkRows = async (rpcUrl, chain) => {
+      const rows = [];
+      for (const [key, c] of Object.entries(chain.contracts || {})) {
+        rows.push({ slug: 'chains', contract: { name: key, chainId: chain.id, ...c } });
+      }
+      for (const [slug, p] of Object.entries(model.projects)) {
+        for (const c of p.contracts) if (c.chainId === chain.id) rows.push({ slug, contract: c });
+      }
+      for (const { slug, contract } of rows) {
+        checking = `${slug}/${contract.name} ${contract.address}`;
+        await pace();
+        const before = errors.length;
+        const result = await onchain.checkContractCode(rpcUrl, contract, slug, fetchImpl, timeoutMs, { rethrowRpcFailures: true, errors });
+        const rowFailed = errors.length > before;
+        if (!rowFailed) log(`ok   ${slug}/${contract.name} ${contract.address} (chain ${chain.id})`);
+        const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
+        if (!abi || rowFailed) continue;
+        // A proxy row's ABI may describe the shell's own functions (admin, upgradeTo) or the
+        // implementation's, so look in both codes. These are the bytes whose hashes
+        // were just checked: fetching them again could analyse an implementation upgraded in
+        // between (Neon substitute R4 1).
+        const codes = [result.code];
+        if (result.implCode) codes.push(result.implCode);
+        const coverage = selectorCoverage(abi, codes);
+        const { present, missing, total } = coverage;
+        const verdict = classifyCoverage(coverage);
+        const label = `${slug}/${contract.name} ${contract.address} (chain ${chain.id}): ${contract.artifact}_abi.json`;
+        if (verdict === 'wrong') {
+          errors.push(`${label} matches only ${present.length}/${total} function selectors in the deployed bytecode (wrong ABI or wrong address)`);
+        } else if (verdict === 'incomplete') {
+          errors.push(`${label} has ${missing.length}/${total} functions not in the deployed bytecode: ${missing.join(', ')}`);
+        } else if (total) {
+          log(`ok   ${slug}/${contract.name} ABI ${present.length}/${total} selectors (chain ${chain.id})`);
+        }
+      }
+    };
+    await checkRows(url, mainnet);
 
-  const mustHaveCode = [
-    ...model.blacklistedTokens.filter(t => t.chainId === MAINNET).map(t => [`blacklisted token ${t.symbol}`, t.address]),
-    ...model.vinuswap.poolBlacklist.filter(p => p.chainId === MAINNET).map(p => ['blacklisted pool', p.address]),
-  ];
-  for (const [label, address] of mustHaveCode) {
-    await pace();
-    const code = await onchain.getCode(url, address, fetchImpl, timeoutMs);
-    if (!code || code === '0x') errors.push(`${label} ${address}: no code on chain ${MAINNET}`);
-    else log(`ok   ${label} ${address}`);
-  }
-
-  if (model.vinuswap.chainId === MAINNET) {
-    const { controller, factory } = model.vinuswap.deployments[CURRENT];
-    const coder = AbiCoder.defaultAbiCoder();
-    for (const tier of model.vinuswap.feeTiers) {
-      const data = DEFAULT_TICK_SPACING + coder.encode(['address', 'uint24'], [factory, tier.fee]).slice(2);
+    const mustHaveCode = [
+      ...model.blacklistedTokens.filter(t => t.chainId === MAINNET).map(t => [`blacklisted token ${t.symbol}`, t.address]),
+      ...model.vinuswap.poolBlacklist.filter(p => p.chainId === MAINNET).map(p => ['blacklisted pool', p.address]),
+    ];
+    for (const [label, address] of mustHaveCode) {
+      checking = `${label} ${address}`;
       await pace();
-      const raw = await onchain.ethCall(url, controller, data, fetchImpl, timeoutMs);
-      const live = Number(coder.decode(['int24'], raw)[0]);
-      const expected = tier.tickSpacing[CURRENT];
-      if (live !== expected) {
-        errors.push(`vinuswap fee ${tier.fee}: Controller.defaultTickSpacing is ${live}, registry says ${expected}`);
-      } else {
-        log(`ok   vinuswap fee ${tier.fee} tickSpacing ${live}`);
+      const code = await onchain.getCode(url, address, fetchImpl, timeoutMs);
+      if (!code || code === '0x') errors.push(`${label} ${address}: no code on chain ${MAINNET}`);
+      else log(`ok   ${label} ${address}`);
+    }
+
+    if (model.vinuswap.chainId === MAINNET) {
+      const { controller, factory } = model.vinuswap.deployments[CURRENT];
+      const coder = AbiCoder.defaultAbiCoder();
+      for (const tier of model.vinuswap.feeTiers) {
+        checking = `vinuswap fee ${tier.fee} tick spacing`;
+        const data = DEFAULT_TICK_SPACING + coder.encode(['address', 'uint24'], [factory, tier.fee]).slice(2);
+        await pace();
+        const raw = await onchain.ethCall(url, controller, data, fetchImpl, timeoutMs);
+        const live = Number(coder.decode(['int24'], raw)[0]);
+        const expected = tier.tickSpacing[CURRENT];
+        if (live !== expected) {
+          errors.push(`vinuswap fee ${tier.fee}: Controller.defaultTickSpacing is ${live}, registry says ${expected}`);
+        } else {
+          log(`ok   vinuswap fee ${tier.fee} tickSpacing ${live}`);
+        }
       }
     }
+
+    // Testnet rows get the same checks (issue #110), after every mainnet check, so a testnet
+    // outage can never cut those short. A testnet outage is not a registry error: when no
+    // testnet RPC answers, or one stops answering partway (an RPC failure reading any row's
+    // code, proxy slot or implementation code), the rows not yet checked are skipped with a
+    // warning naming where it stopped, and errors already found stand. That is outage policy,
+    // not error reporting: any other exception is handled as on mainnet (see the top). An RPC
+    // answering another chain's ID is an error. ONCHAIN_STRICT_TESTNET=1 makes an outage an
+    // error too, as it does for validate:onchain.
+    const testnet = model.chains.find(c => c.id === TESTNET);
+    const testnetRows = Object.values(model.projects).some(p => p.contracts.some(c => c.chainId === TESTNET));
+    // As for mainnet above: rows on a chain the registry has no metadata for cannot be checked,
+    // which must not read as a pass (Codex review of #131, 6).
+    if (!testnet && testnetRows) errors.push(`registry/chains.json has no chain ${TESTNET}, but contract rows are on it`);
+    if (testnet) {
+      const outage = line => (strictTestnet ? errors.push(line) : warn(line));
+      let testnetUrl;
+      try {
+        testnetUrl = await onchain.resolveCheckedRpc(TESTNET, fetchImpl, timeoutMs);
+      } catch (e) {
+        if (e.chainMismatch) errors.push(`chain ${TESTNET}: ${e.message}`);
+        else outage(`chain ${TESTNET} contract rows not checked: ${e.message}`);
+      }
+      if (testnetUrl) {
+        try {
+          await checkRows(testnetUrl, testnet);
+        } catch (e) {
+          if (!e.rpcFailure) throw e;
+          outage(`chain ${TESTNET} check stopped at ${checking}; it and the rows after it were not checked: ${e.message}`);
+        }
+      }
+    }
+    return errors;
   }
-  return errors;
+
+  try {
+    return await run();
+  } catch (e) {
+    if (e && typeof e === 'object') {
+      e.collectedErrors = errors.slice();
+      e.checking = checking;
+    }
+    throw e;
+  }
 }
 
 module.exports = {

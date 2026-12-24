@@ -305,15 +305,30 @@ describe('@vinu/registry package', function () {
       });
     });
 
-    it('classifies coverage: under half an error, any missing a warning', () => {
-      expect(pv.classifyCoverage({ present: ['a'], missing: ['b', 'c'], total: 3 })).to.equal('error');
-      expect(pv.classifyCoverage({ present: ['a'], missing: ['b'], total: 2 })).to.equal('warn');
+    it('classifies coverage: under half wrong, any missing incomplete', () => {
+      expect(pv.classifyCoverage({ present: ['a'], missing: ['b', 'c'], total: 3 })).to.equal('wrong');
+      expect(pv.classifyCoverage({ present: ['a'], missing: ['b'], total: 2 })).to.equal('incomplete');
+      expect(pv.classifyCoverage({ present: ['a', 'b', 'c'], missing: ['d'], total: 4 })).to.equal('incomplete');
       expect(pv.classifyCoverage({ present: ['a', 'b'], missing: [], total: 2 })).to.equal('ok');
       expect(pv.classifyCoverage({ present: [], missing: [], total: 0 })).to.equal('ok');
     });
   });
 
   describe('live ABI check against a fake RPC', () => {
+    // These fakes tell chains apart by URL, so RPC overrides and a strict-testnet setting from the
+    // environment must not apply to any test here (Codex review of #131, 8 and R2 2).
+    const ENV = ['VINUCHAIN_MAINNET_RPC_URL', 'VINUCHAIN_TESTNET_RPC_URL', 'ONCHAIN_STRICT_TESTNET'];
+    let savedEnv;
+    beforeEach(() => {
+      savedEnv = Object.fromEntries(ENV.map(k => [k, process.env[k]]));
+      ENV.forEach(k => delete process.env[k]);
+    });
+    afterEach(() => {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
     const fn = name => ({ type: 'function', name, inputs: [], outputs: [], stateMutability: 'view' });
     const abi = ['a', 'b', 'c', 'd'].map(fn);
     const codeWith = names => asm(SELECTOR, cases(names), REVERT, BODY);
@@ -347,7 +362,7 @@ describe('@vinu/registry package', function () {
 
     it('probes every chain\'s RPCs against its own chain ID (Neon substitute R1 2)', async () => {
       // A testnet URL answering mainnet's chain ID is an error; an unreachable testnet URL a warning.
-      const answers = { 'https://rpc.vinuchain.org': '0xcf', 'https://main.invalid': '0xcf', 'https://test-points-at-main.invalid': '0xcf', 'https://test.invalid': '0xce' };
+      const answers = { 'https://rpc.vinuchain.org': '0xcf', 'https://testnet-rpc.vinuchain.org': '0xce', 'https://main.invalid': '0xcf', 'https://test-points-at-main.invalid': '0xcf', 'https://test.invalid': '0xce' };
       const fetchImpl = async (url, init) => {
         const { method } = JSON.parse(init.body);
         if (url === 'https://test-down.invalid') throw new Error('ECONNREFUSED');
@@ -367,18 +382,19 @@ describe('@vinu/registry package', function () {
       expect(errors[0]).to.match(/chain 206 rpcUrl https:\/\/test-points-at-main\.invalid: .*is chain 207; expected 206/);
       expect(warnings.filter((w) => /rpcUrl/.test(w))).to.have.length(1);
       expect(warnings.find((w) => /rpcUrl/.test(w))).to.match(/chain 206 rpcUrl https:\/\/test-down\.invalid unreachable/);
+      expect(warnings).to.have.length(1);
     });
 
-    it('errors below half, warns at exactly half, passes when complete', async () => {
+    it('errors when any selector is missing, naming the wrong-ABI case apart, and passes when complete', async () => {
       const A = '0x1111111111111111111111111111111111111111';
       const B = '0x2222222222222222222222222222222222222222';
       const C = '0x3333333333333333333333333333333333333333';
       const codes = { [A]: codeWith(['a']), [B]: codeWith(['a', 'b']), [C]: codeWith(['a', 'b', 'c', 'd']) };
       const { errors, warnings } = await run([row(A, codes[A]), row(B, codes[B]), row(C, codes[C])], codes);
-      expect(errors).to.have.length(1);
+      expect(errors).to.have.length(2);
       expect(errors[0]).to.include(A).and.include('matches only 1/4');
-      expect(warnings).to.have.length(1);
-      expect(warnings[0]).to.include(B).and.include('2/4 functions not in the deployed bytecode: c, d');
+      expect(errors[1]).to.include(B).and.include('2/4 functions not in the deployed bytecode: c, d');
+      expect(warnings).to.deep.equal([]);
     });
 
     it('checks a proxy against its EIP-1967 implementation code', async () => {
@@ -422,6 +438,425 @@ describe('@vinu/registry package', function () {
       expect(errors).to.deep.equal([]);
       expect(warnings).to.deep.equal([]);
       expect(reads).to.deep.equal({ [P]: 1, [I]: 1 });
+    });
+
+    describe('failures that end the run (one error-reporting mechanism, #131 review)', () => {
+      const A = '0x1111111111111111111111111111111111111111';
+      const P = '0x4444444444444444444444444444444444444444';
+      const I = '0x5555555555555555555555555555555555555555';
+      const implCode = codeWith(['a', 'b', 'c', 'd']);
+      // Row A's pinned codeHash is wrong, so once the row checks begin the first error is A's.
+      // Row P is a proxy (shell 0x6000) whose EIP-1967 slot points at implementation I. A test may
+      // inject one RPC failure with failMethod and failAt ('*' matches any target). With badImpl,
+      // I's code is malformed; with slot, P's slot answer is that value. Either adds row B (wrong
+      // codeHash), checked after P.
+      const B = '0x6666666666666666666666666666666666666666';
+      // Row A2 also has a wrong codeHash and is checked after A, so a run that keeps only the first
+      // error fails these tests (Neon substitute R7 1).
+      const A2 = '0x2222222222222222222222222222222222222222';
+      const expectEarlier = list => {
+        expect(list).to.have.length(2);
+        expect(list[0]).to.include(A).and.include('pinned codeHash');
+        expect(list[1]).to.include(A2).and.include('pinned codeHash');
+      };
+      const TOKEN = '0x8888888888888888888888888888888888888888';
+      const CONTROLLER = '0x9999999999999999999999999999999999999999';
+      function runFailing({ failMethod = 'none', failAt = P, badAbi = false, extras = false, badImpl = false, slot } = {}) {
+        const codes = { [A]: codeWith(['a', 'b', 'c', 'd']), [A2]: codeWith(['a', 'b', 'c', 'd']), [P]: '0x6000', [I]: badImpl ? '0x0' : implCode, [TOKEN]: '0x6000', [B]: codeWith(['a', 'b', 'c', 'd']) };
+        const fetchImpl = async (url, init) => {
+          const { method, params } = JSON.parse(init.body);
+          const target = method === 'eth_call' ? params[0].to : params[0];
+          if (method === failMethod && (failAt === '*' || String(target).toLowerCase() === failAt)) throw new Error('ECONNRESET');
+          let result;
+          if (method === 'eth_chainId') result = '0xcf';
+          else if (method === 'eth_blockNumber') result = '0x1';
+          else if (method === 'eth_getCode') result = codes[params[0].toLowerCase()] || '0x';
+          else if (method === 'eth_getStorageAt') result = params[0].toLowerCase() === P ? (slot ?? '0x' + I.slice(2).padStart(64, '0')) : '0x' + '0'.repeat(64);
+          else throw new Error(`unexpected ${method}`);
+          return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+        };
+        const bad = [{ type: 'function', name: 'x', inputs: [{ name: 'y', type: 'notatype' }], outputs: [], stateMutability: 'view' }];
+        const model = {
+          chains: [{ id: 207, rpcUrls: [], contracts: {} }],
+          projects: { t: { contracts: [
+            row(A, codeWith(['a'])),
+            row(A2, codeWith(['a'])),
+            { ...row(P, '0x6000', { implCodeHash: keccak256(implCode) }), artifact: badAbi ? 'Bad' : 'X' },
+            ...(badImpl || slot !== undefined ? [row(B, codeWith(['a']))] : []),
+          ] } },
+          abis: { t: { X: abi, Bad: bad } },
+          blacklistedTokens: extras ? [{ symbol: 'FAKE', address: TOKEN, chainId: 207 }] : [],
+          vinuswap: extras
+            ? { chainId: 207, poolBlacklist: [], deployments: { current: { controller: CONTROLLER, factory: A } }, feeTiers: [{ fee: 500, tickSpacing: { current: 10 } }] }
+            : { chainId: 0, poolBlacklist: [] },
+        };
+        const warnings = [];
+        return pv.checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w) }).then(errors => ({ errors, warnings }));
+      }
+      const thrownBy = async opts => {
+        try {
+          await runFailing(opts);
+        } catch (e) {
+          return e;
+        }
+        throw new Error('expected a throw');
+      };
+
+      // One test per kind of failure. Each run has already found row A's wrong codeHash; the failure
+      // must not hide it, and must say what was being checked.
+      for (const [kind, failMethod, failAt, checking] of [
+        ['a contract row', 'eth_getCode', P, `t/X ${P}`],
+        ["a proxy's EIP-1967 slot", 'eth_getStorageAt', P, `t/X ${P}`],
+        ["a proxy's implementation", 'eth_getCode', I, `t/X ${P}`],
+        ['a blacklisted token', 'eth_getCode', TOKEN, `blacklisted token FAKE ${TOKEN}`],
+        ['a fee tier', 'eth_call', CONTROLLER, 'vinuswap fee 500 tick spacing'],
+      ]) {
+        it(`reports the errors found so far and what it was checking when reading ${kind} fails`, async () => {
+          const thrown = await thrownBy({ failMethod, failAt, extras: true });
+          expect(thrown.message).to.include('ECONNRESET');
+          expectEarlier(thrown.collectedErrors);
+          expect(thrown.checking).to.equal(checking);
+        });
+      }
+
+      it('says it was checking the mainnet RPC when no mainnet RPC answers (Opus R5 2)', async () => {
+        const thrown = await thrownBy({ failMethod: 'eth_chainId', failAt: '*' });
+        expect(thrown.checking).to.equal('the RPC for chain 207');
+        expect(thrown.collectedErrors).to.deep.equal([]);
+      });
+
+      it('does the same for an exception that is not the RPC\'s (Codex R4 2)', async () => {
+        const thrown = await thrownBy({ badAbi: true });
+        expect(thrown.rpcFailure).to.not.equal(true);
+        expect(thrown.checking).to.equal(`t/X ${P}`);
+        expectEarlier(thrown.collectedErrors);
+      });
+
+      // Malformed data inside a row's EIP-1967 proxy check is not a failure to read: it is an error
+      // on that row, the later rows are still checked, and the run returns its errors (exit 1).
+      it('records malformed implementation code as an error on the proxy row and checks the later rows', async () => {
+        const { errors } = await runFailing({ badImpl: true });
+        expect(errors).to.have.length(4);
+        expectEarlier(errors.slice(0, 2));
+        expect(errors[2]).to.include(`t/X (${P})`).and.include('EIP-1967 proxy slot check failed').and.include('invalid BytesLike');
+        expect(errors[3]).to.include(B).and.include('pinned codeHash');
+      });
+
+      // A malformed slot answer is the same kind of failure (Neon substitute R6): only an all-zero
+      // slot means "not a proxy", and the address is read only from a well-formed 32-byte value.
+      for (const [kind, slot] of [
+        ['non-hex high bytes', '0x' + 'zz' + '0'.repeat(22) + I.slice(2)],
+        ['non-zero high bytes', '0x' + '1'.padStart(24, '0') + I.slice(2)],
+        ['a short value', '0x' + I.slice(2)],
+        ['the value 0x0', '0x0'],
+      ]) {
+        it(`records a slot answer with ${kind} as an error on the proxy row and checks the later rows`, async () => {
+          const { errors } = await runFailing({ slot });
+          expect(errors).to.have.length(4);
+          expectEarlier(errors.slice(0, 2));
+          expect(errors[2]).to.include(`t/X (${P})`).and.include('malformed EIP-1967 implementation slot value');
+          expect(errors[3]).to.include(B).and.include('pinned codeHash');
+        });
+      }
+
+      // The CLI half (Opus R5 1): the real registry against a fake RPC that answers every read
+      // with code no row pins, so every mainnet row fails, then fails the first fee-tier read.
+      it('validate-package --live prints the errors found, then the failure and its label, and exits 2', async function () {
+        this.timeout(60_000);
+        const os = require('os');
+        const { spawnSync } = require('child_process');
+        const preload = path.join(os.tmpdir(), `vinu-fake-rpc-${process.pid}.js`);
+        fs.writeFileSync(preload, `const fakeFetch = async (url, init) => {
+  const { method } = JSON.parse(init.body);
+  if (method === 'eth_call') throw new Error('ECONNRESET');
+  const result = method === 'eth_chainId' ? (String(url).includes('testnet') ? '0xce' : '0xcf')
+    : method === 'eth_getCode' ? '0x6000' : method === 'eth_getStorageAt' ? '0x' + '0'.repeat(64) : '0x1';
+  return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+};
+if (process.env.VINU_FAKE_RPC_INSTALL === '1') globalThis.fetch = fakeFetch;
+module.exports = fakeFetch;
+`);
+        try {
+          // The expected lines come from a run that does not fail, not from collectedErrors (Neon
+          // substitute R7 1): the same fake RPC, except that every fee-tier read answers 0, so the run
+          // returns all its errors. Those found before the first fee-tier error are the ones the CLI
+          // must print, in order, before the failure.
+          const fakeFetch = require(preload);
+          const answersZero = async (url, init) => (JSON.parse(init.body).method === 'eth_call'
+            ? { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x' + '0'.repeat(64) }) }
+            : fakeFetch(url, init));
+          const all = await pv.checkRegistryLive(loadRegistry(ROOT), { fetchImpl: answersZero, paceMs: 0, warn() {} });
+          const firstFee = all.findIndex(e => e.startsWith('vinuswap fee '));
+          expect(firstFee, 'the fee-tier check must run after other errors').to.be.greaterThan(1);
+          const expected = all.slice(0, firstFee);
+          const env = { ...process.env, VINU_FAKE_RPC_INSTALL: '1', PACKAGE_LIVE_PACE_MS: '0', ONCHAIN_RPC_MAX_RETRIES: '0', ONCHAIN_RPC_RETRY_BASE_MS: '1' };
+          delete env.VINUCHAIN_MAINNET_RPC_URL;
+          delete env.VINUCHAIN_TESTNET_RPC_URL;
+          delete env.ONCHAIN_STRICT_TESTNET;
+          const run = spawnSync(process.execPath, ['-r', preload, path.join(ROOT, 'scripts', 'validate-package.js'), '--live'], { cwd: ROOT, encoding: 'utf8', env });
+          const lines = run.stderr.split(/\r?\n/);
+          const fatal = lines.findIndex(l => l.startsWith('FATAL'));
+          expect(run.status, run.stderr).to.equal(2);
+          expect(fatal).to.be.greaterThan(0);
+          expect(lines.slice(0, fatal).filter(l => l.startsWith('FAIL '))).to.deep.equal(expected.map(e => `FAIL ${e}`));
+          expect(lines[fatal]).to.match(/^FATAL while checking vinuswap fee \d+ tick spacing: .*ECONNRESET/);
+          expect(lines[fatal + 1]).to.equal('Every live check after that one did not run, on either chain.');
+        } finally {
+          delete require.cache[require.resolve(preload)];
+          fs.rmSync(preload, { force: true });
+        }
+      });
+    });
+
+    describe('testnet rows (issue #110)', () => {
+      const T = '0x8888888888888888888888888888888888888888';
+      const U = '0x9999999999999999999999999999999999999999';
+      // Answers by URL: the testnet fallback is testnet-rpc.vinuchain.org; any other URL is mainnet.
+      function runBoth(rows, codes, { testnetChainId = '0xce', testnetDown = false, testnetFailAt, failMethod = 'eth_getCode', testStorage = {}, extra = {} } = {}) {
+        const fetchImpl = async (url, init) => {
+          const testnet = /testnet/.test(url);
+          if (testnet && testnetDown) throw new Error('ECONNREFUSED');
+          const { method, params } = JSON.parse(init.body);
+          // The testnet RPC drops partway: it answers until asked for this address's code.
+          if (testnet && method === failMethod && params[0].toLowerCase() === testnetFailAt) throw new Error('ECONNRESET');
+          let result;
+          if (method === 'eth_chainId') result = testnet ? testnetChainId : '0xcf';
+          else if (method === 'eth_blockNumber') result = '0x1';
+          else if (method === 'eth_getCode') result = (testnet ? codes.test : codes.main)[params[0].toLowerCase()] || '0x';
+          else if (method === 'eth_getStorageAt') result = (testnet && testStorage[params[0].toLowerCase()]) || '0x' + '0'.repeat(64);
+          else throw new Error(`unexpected ${method}`);
+          return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+        };
+        const model = {
+          chains: [{ id: 207, rpcUrls: [], contracts: {} }, { id: 206, rpcUrls: [], contracts: {} }],
+          projects: { t: { contracts: rows } },
+          abis: { t: { X: abi } },
+          blacklistedTokens: [],
+          vinuswap: { chainId: 0, poolBlacklist: [] },
+        };
+        const warnings = [];
+        return pv
+          .checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w), ...extra })
+          .then(errors => ({ errors, warnings }));
+      }
+      const testRow = (address, code, extra = {}) => row(address, code, { chainId: 206, ...extra });
+
+      // A malformed slot answer from a healthy testnet RPC is bad data, not an outage (Codex review
+      // of record, R6): an error on that row, no outage warning, and the next row still checked.
+      for (const [kind, slot] of [
+        ['the value 0x0', '0x0'],
+        ['non-hex high bytes', '0x' + 'zz' + '0'.repeat(22) + U.slice(2)],
+        ['non-zero high bytes', '0x' + '1'.padStart(24, '0') + U.slice(2)],
+      ]) {
+        it(`records a testnet slot answer with ${kind} as a row error, not an outage, and checks the next row`, async () => {
+          const full = codeWith(['a', 'b', 'c', 'd']);
+          const { errors, warnings } = await runBoth(
+            [testRow(T, full), testRow(U, codeWith(['a']))],
+            { main: {}, test: { [T]: full, [U]: full } },
+            { testStorage: { [T]: slot } },
+          );
+          expect(errors).to.have.length(2);
+          expect(errors[0]).to.include(T).and.include('malformed EIP-1967 implementation slot value');
+          expect(errors[1]).to.include(U).and.include('pinned codeHash');
+          expect(warnings.filter(w => /chain 206/.test(w))).to.deep.equal([]);
+        });
+      }
+
+      it('checks testnet rows against the testnet RPC, with the same verdicts as mainnet', async () => {
+        // The same address holds different code on each chain: only testnet code may be read for a 206 row.
+        const test = { [T]: codeWith(['a']), [U]: codeWith(['a', 'b', 'c']) };
+        const main = { [T]: codeWith(['a', 'b', 'c', 'd']), [U]: codeWith(['a', 'b', 'c', 'd']) };
+        const { errors, warnings } = await runBoth([testRow(T, test[T]), testRow(U, test[U])], { test, main });
+        expect(errors).to.deep.equal([
+          `t/X ${T} (chain 206): X_abi.json matches only 1/4 function selectors in the deployed bytecode (wrong ABI or wrong address)`,
+          `t/X ${U} (chain 206): X_abi.json has 1/4 functions not in the deployed bytecode: d`,
+        ]);
+        expect(warnings).to.deep.equal([]);
+      });
+
+      it('pins testnet codeHashes too', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        const { errors } = await runBoth([testRow(T, codeWith(['a']))], { test, main: {} });
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.include(T).and.include('pinned codeHash');
+      });
+
+      it('skips testnet rows with a warning when no testnet RPC answers', async () => {
+        const { errors, warnings } = await runBoth([testRow(T, codeWith(['a']))], { test: {}, main: {} }, { testnetDown: true });
+        expect(errors).to.deep.equal([]);
+        expect(warnings).to.have.length(1);
+        expect(warnings[0]).to.match(/^chain 206 contract rows not checked: all RPC endpoints for chain 206 failed/);
+      });
+
+      it('stops at a mid-run testnet outage with a warning naming the row, keeping errors already found (Opus review of #131, finding 3)', async () => {
+        const M = '0x1111111111111111111111111111111111111111';
+        const V = '0x7777777777777777777777777777777777777777';
+        const main = { [M]: codeWith(['a']) };
+        // V would be an error if it were read: the stop must leave it unchecked.
+        const test = { [T]: codeWith(['a']), [U]: codeWith(['a', 'b', 'c', 'd']), [V]: codeWith(['a']) };
+        const rows = [row(M, main[M]), testRow(T, test[T]), testRow(U, test[U]), testRow(V, test[V])];
+        const { errors, warnings } = await runBoth(rows, { test, main }, { testnetFailAt: U });
+        // The mainnet error and the testnet error found before the outage both stand.
+        expect(errors).to.have.length(2);
+        expect(errors[0]).to.include(`${M} (chain 207)`).and.include('matches only 1/4');
+        expect(errors[1]).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
+        expect(warnings).to.have.length(1);
+        expect(warnings[0]).to.match(new RegExp(`^chain 206 check stopped at t/X ${U}; it and the rows after it were not checked: `));
+      });
+
+      it('makes a testnet outage an error with strictTestnet or ONCHAIN_STRICT_TESTNET=1 (Opus review of #131, finding 11)', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        const down = await runBoth([testRow(T, test[T])], { test, main: {} }, { testnetDown: true, extra: { strictTestnet: true } });
+        expect(down.warnings).to.deep.equal([]);
+        expect(down.errors).to.have.length(1);
+        expect(down.errors[0]).to.match(/^chain 206 contract rows not checked: all RPC endpoints for chain 206 failed/);
+        process.env.ONCHAIN_STRICT_TESTNET = '1'; // restored by afterEach
+        const mid = await runBoth([testRow(T, test[T])], { test, main: {} }, { testnetFailAt: T });
+        expect(mid.warnings).to.deep.equal([]);
+        expect(mid.errors).to.have.length(1);
+        expect(mid.errors[0]).to.match(new RegExp(`^chain 206 check stopped at t/X ${T}; `));
+        delete process.env.ONCHAIN_STRICT_TESTNET;
+        // Without either, the same outage is a warning.
+        const lax = await runBoth([testRow(T, test[T])], { test, main: {} }, { testnetFailAt: T, extra: { strictTestnet: false } });
+        expect(lax.errors).to.deep.equal([]);
+        expect(lax.warnings).to.have.length(1);
+      });
+
+      it('treats an RPC failure at any read of a row (code, proxy slot, implementation code) as an outage, in default and strict modes (Codex review of #131, R2 1)', async () => {
+        const P = '0x4444444444444444444444444444444444444444';
+        const I = '0x5555555555555555555555555555555555555555';
+        const V = '0x7777777777777777777777777777777777777777';
+        const implCode = codeWith(['a', 'b', 'c', 'd']);
+        // T is checked first and is wrong; the proxy P fails at the given read; V would be an error if read.
+        const test = { [T]: codeWith(['a']), [P]: '0x6000', [I]: implCode, [V]: codeWith(['a']) };
+        const rows = [testRow(T, test[T]), testRow(P, '0x6000', { implCodeHash: keccak256(implCode) }), testRow(V, test[V])];
+        const testStorage = { [P.toLowerCase()]: '0x' + I.slice(2).padStart(64, '0') };
+        for (const [failMethod, at] of [['eth_getCode', P], ['eth_getStorageAt', P], ['eth_getCode', I]]) {
+          for (const strictTestnet of [false, true]) {
+            const what = `${failMethod} ${at} strict=${strictTestnet}`;
+            const { errors, warnings } = await runBoth(rows, { test, main: {} }, { testnetFailAt: at.toLowerCase(), failMethod, testStorage, extra: { strictTestnet } });
+            const stop = new RegExp(`^chain 206 check stopped at t/X ${P}; it and the rows after it were not checked: `);
+            expect(errors[0], what).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
+            if (strictTestnet) {
+              expect(errors, what).to.have.length(2);
+              expect(errors[1], what).to.match(stop);
+              expect(warnings, what).to.deep.equal([]);
+            } else {
+              expect(errors, what).to.have.length(1);
+              expect(warnings, what).to.have.length(1);
+              expect(warnings[0], what).to.match(stop);
+            }
+          }
+        }
+      });
+
+      it('keeps an error the row already proved when a later read of it fails (Codex review of #131, R3 1)', async () => {
+        const P = '0x4444444444444444444444444444444444444444';
+        const I = '0x5555555555555555555555555555555555555555';
+        const implCode = codeWith(['a', 'b', 'c', 'd']);
+        const test = { [P]: '0x6000', [I]: implCode };
+        // The shell's pinned codeHash is wrong: that is proved before the proxy reads.
+        const rows = [testRow(P, '0x6001', { implCodeHash: keccak256(implCode) })];
+        const testStorage = { [P.toLowerCase()]: '0x' + I.slice(2).padStart(64, '0') };
+        for (const [failMethod, at] of [['eth_getStorageAt', P], ['eth_getCode', I]]) {
+          for (const strictTestnet of [false, true]) {
+            const what = `${failMethod} ${at} strict=${strictTestnet}`;
+            const { errors, warnings } = await runBoth(rows, { test, main: {} }, { testnetFailAt: at.toLowerCase(), failMethod, testStorage, extra: { strictTestnet } });
+            expect(errors[0], what).to.include(P).and.include('pinned codeHash');
+            const stop = new RegExp(`^chain 206 check stopped at t/X ${P}; `);
+            if (strictTestnet) {
+              expect(errors, what).to.have.length(2);
+              expect(errors[1], what).to.match(stop);
+            } else {
+              expect(errors, what).to.have.length(1);
+              expect(warnings, what).to.have.length(1);
+              expect(warnings[0], what).to.match(stop);
+            }
+          }
+        }
+      });
+
+      it('lets a failure that is not the RPC\'s surface instead of reporting an outage (Codex review of #131, R2 3)', async () => {
+        const bad = [{ type: 'function', name: 'x', inputs: [{ name: 'y', type: 'notatype' }], outputs: [], stateMutability: 'view' }];
+        const fetchImpl = async (url, init) => {
+          const { method, params } = JSON.parse(init.body);
+          const result = method === 'eth_chainId' ? (/testnet/.test(url) ? '0xce' : '0xcf')
+            : method === 'eth_blockNumber' ? '0x1'
+            : method === 'eth_getCode' && params[0].toLowerCase() === T ? codeWith(['a']) : '0x' + '0'.repeat(64);
+          return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+        };
+        const model = {
+          chains: [{ id: 207, rpcUrls: [], contracts: {} }, { id: 206, rpcUrls: [], contracts: {} }],
+          projects: { t: { contracts: [testRow(T, codeWith(['a']))] } },
+          abis: { t: { X: bad } },
+          blacklistedTokens: [],
+          vinuswap: { chainId: 0, poolBlacklist: [] },
+        };
+        const warnings = [];
+        let thrown;
+        try {
+          await pv.checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w) });
+        } catch (e) {
+          thrown = e;
+        }
+        expect(thrown, 'expected a throw').to.be.instanceOf(Error);
+        expect(thrown.rpcFailure).to.not.equal(true);
+        expect(warnings).to.deep.equal([]);
+      });
+
+      it('fails the run, not with an outage warning, when a healthy testnet RPC returns malformed code (Neon substitute R2 2)', async () => {
+        const V = '0x7777777777777777777777777777777777777777';
+        // '0x0' is not bytecode: keccak256 rejects it. That is bad data from a reachable endpoint, not an outage.
+        const test = { [T]: '0x0', [V]: codeWith(['a']) };
+        let thrown;
+        const warnings = [];
+        try {
+          await runBoth([testRow(T, codeWith(['a'])), testRow(V, test[V])], { test, main: {} }, { extra: { warn: w => warnings.push(w) } });
+        } catch (e) {
+          thrown = e;
+        }
+        expect(thrown, 'expected the run to fail').to.be.instanceOf(Error);
+        expect(thrown.rpcFailure).to.not.equal(true);
+        expect(warnings).to.deep.equal([]);
+      });
+
+      it('errors when contract rows are on chain 206 but the registry has no chain 206 (Codex review of #131, 6)', async () => {
+        const fetchImpl = async (url, init) => {
+          const { method } = JSON.parse(init.body);
+          const result = method === 'eth_chainId' ? '0xcf' : method === 'eth_blockNumber' ? '0x1' : '0x';
+          return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+        };
+        const model = {
+          chains: [{ id: 207, rpcUrls: [], contracts: {} }],
+          projects: { t: { contracts: [testRow(T, codeWith(['a']))] } },
+          abis: { t: { X: abi } },
+          blacklistedTokens: [],
+          vinuswap: { chainId: 0, poolBlacklist: [] },
+        };
+        const errors = await pv.checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: () => {} });
+        expect(errors).to.deep.equal(['registry/chains.json has no chain 206, but contract rows are on it']);
+      });
+
+      it('errors when an override endpoint answers another chain, even with a healthy fallback after it (Neon substitute review of #131, 4)', async () => {
+        // runBoth answers chain 207 for any URL without "testnet" in it.
+        process.env.VINUCHAIN_TESTNET_RPC_URL = 'https://points-at-main.invalid,https://testnet-ok.invalid'; // restored by afterEach
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        const { errors, warnings } = await runBoth([testRow(T, test[T])], { test, main: {} });
+        expect(warnings).to.deep.equal([]);
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.match(/^chain 206: RPC list for chain 206 is misconfigured: https:\/\/points-at-main\.invalid: .*is chain 207; expected 206/);
+        // A healthy endpoint first still wins, as before.
+        process.env.VINUCHAIN_TESTNET_RPC_URL = 'https://testnet-ok.invalid,https://points-at-main.invalid';
+        const ok = await runBoth([testRow(T, test[T])], { test, main: {} });
+        expect(ok.errors).to.deep.equal([]);
+      });
+
+      it('errors when the testnet RPC answers another chain', async () => {
+        const { errors, warnings } = await runBoth([testRow(T, codeWith(['a']))], { test: {}, main: {} }, { testnetChainId: '0xcf' });
+        expect(warnings).to.deep.equal([]);
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.match(/^chain 206: all RPC endpoints for chain 206 failed/);
+      });
     });
 
     it("counts a proxy shell's own functions together with the implementation's", async () => {

@@ -38,6 +38,7 @@ const { safeReadJSON } = require('./utils/safe-json');
 const {
   resolveCheckedRpc,
   EIP1967_IMPL_SLOT,
+  parseEip1967Slot,
 } = require('./validators/onchain-validator');
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.ONCHAIN_RPC_TIMEOUT_MS || 10_000);
@@ -91,12 +92,12 @@ function getStorageAt(url, address, slot, fetchImpl, timeoutMs) {
 /**
  * Read the EIP-1967 implementation slot for a potential proxy. Returns the
  * implementation address (lowercase `0x`-prefixed, 42 chars) or null if the
- * slot is zero/unset.
+ * slot is zero. A malformed slot value throws (the same `parseEip1967Slot` as the
+ * live checks); the caller then skips capturing implCodeHash for that entry and reports it
+ * (codeHash is still captured, and an existing implCodeHash is left as it is).
  */
 async function readImplAddr(url, address, fetchImpl, timeoutMs) {
-  const raw = await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs);
-  if (!raw || raw === '0x' || raw === ('0x' + '0'.repeat(64))) return null;
-  return '0x' + raw.slice(-40).toLowerCase();
+  return parseEip1967Slot(await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs));
 }
 
 /**
@@ -178,6 +179,16 @@ function collectTargets(tokensDir, contractsDir) {
   return targets;
 }
 
+/**
+ * Whether a failure to resolve a chain's RPC skips that chain instead of failing the run: only a
+ * testnet outage, and not with strict testnet. A reachable endpoint answering another chain's ID
+ * (`chainMismatch`, including a misconfigured fallback list) is a misconfiguration and always
+ * fails, as in validate:onchain (Opus review of #131, R2 1).
+ */
+function rpcFailureTolerated(chainId, error, strictTestnet) {
+  return chainId === TESTNET_CHAIN_ID && !strictTestnet && !(error && error.chainMismatch);
+}
+
 async function main() {
   const tokensDir = path.join(__dirname, '../tokens');
   const contractsDir = path.join(__dirname, '../contracts');
@@ -199,8 +210,7 @@ async function main() {
     try {
       rpcByChain.set(chainId, await resolveCheckedRpc(chainId, fetchImpl, DEFAULT_TIMEOUT_MS));
     } catch (e) {
-      const tolerate = chainId === TESTNET_CHAIN_ID && !STRICT_TESTNET;
-      if (tolerate) {
+      if (rpcFailureTolerated(chainId, e, STRICT_TESTNET)) {
         skippedChains.push(chainId);
         console.warn(
           `\n⚠️  SKIPPING chain ${chainId}: RPC unavailable (${e.message}). ` +
@@ -208,7 +218,11 @@ async function main() {
         );
         continue;
       }
-      console.error(`\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`);
+      console.error(
+        e.chainMismatch
+          ? `\n❌ Chain ${chainId} RPC misconfigured (an endpoint answers another chain's ID): ${e.message}`
+          : `\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`
+      );
       process.exit(EXIT_CODES.VALIDATION_ERROR);
     }
   }
@@ -258,7 +272,7 @@ async function main() {
       try {
         implAddr = await readImplAddr(rpcUrl, target.address, fetchImpl, DEFAULT_TIMEOUT_MS);
       } catch (e) {
-        unpinned.push(`${target.label} [implCodeHash]: eth_getStorageAt failed: ${e.message}`);
+        unpinned.push(`${target.label} [implCodeHash]: implementation slot read failed: ${e.message}`);
         continue;
       }
       if (!implAddr) {
@@ -336,4 +350,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { collectTargets };
+module.exports = { collectTargets, readImplAddr, rpcFailureTolerated };

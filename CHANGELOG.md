@@ -25,9 +25,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address pairs,
   an address verified and blacklisted on the same chain, named with both files, and strict ABI
   parsing) and `npm run validate:package:live` (read-only: every chain's RPCs probed for its own
-  `eth_chainId`, then a comparison with VinuChain mainnet: `eth_getCode`/codeHash, Controller
-  `defaultTickSpacing`, and the function selectors of each mainnet contract row's ABI against
-  the deployed code; testnet rows and ABIs with no mainnet row, such as `VinuSwapPool`,
+  `eth_chainId`, then a comparison with VinuChain mainnet and testnet: `eth_getCode`/codeHash of
+  every contract row on either chain, Controller `defaultTickSpacing`, and the function selectors
+  of each contract row's ABI against the deployed code; the testnet rows run after every mainnet
+  check, and when no testnet RPC answers, or one stops answering partway (an RPC failure reading
+  any row's code, proxy slot or implementation code), the rows not yet checked are skipped with a
+  warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`), keeping the errors
+  already found; every live check adds to one error list, and malformed data inside a row's
+  EIP-1967 proxy check (the slot or the implementation's code) is an error on that row and the
+  later rows are still checked (exit 1); an RPC listed for a chain that fails its probe is an
+  error or warning like any other; an exception that stops the run (a failed mainnet read during
+  the checks, or malformed data anywhere else: code at a row's own address, an ABI that does not
+  parse, an undecodable fee-tier answer) makes the CLI print the error list, then the failure and
+  what was being checked, say the remaining checks did not run, and exit 2 (on mainnet, a failed
+  proxy-slot or implementation read used to be reported as one more error, exit 1; other failed
+  reads already exited 2, without the errors found before them);
+  contract rows on chain 206 with no chain 206 in `registry/chains.json` are an error; and an RPC
+  override list in which an endpoint tried before the healthy one answers another chain's ID is
+  an error for both live checks and for `npm run capture:codehashes`, which used to skip the
+  chain as an outage, not hidden by the healthy fallback;
+  ABIs with no contract row, such as `VinuSwapPool`,
   `TieredDiscount` and `WETH9`, are not compared). The validation, release and npm publish
   workflows run both live checks with a 3000 ms retry backoff (`ONCHAIN_RPC_RETRY_BASE_MS`), and
   the package live check also with 3000 ms between requests (`PACKAGE_LIVE_PACE_MS`), because the
@@ -35,16 +52,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   walks the whole code one instruction at a time (push data is never read as code) and collects
   every PUSH0 to PUSH4 value as a 4-byte constant (shorter pushes
   left-padded, so selectors with leading zero bytes are found). Fewer than half of an ABI's
-  selectors present is an error (wrong ABI or wrong address); any missing one is a warning. It
+  selectors present is an error (wrong ABI or wrong address), and so is any missing one (an ABI
+  listing functions the code lacks), on both chains. It
   finds a constant that appears in the code, not a function that is dispatched: a selector the
   code only uses as data reads present (one it passes to another contract, and every selector of
   a child whose creation code it embeds: a VinuSwap factory carries all 26 pool selectors), so a
-  wrong ABI that shares most of its constants with the code passes, with a warning or with none.
+  wrong ABI whose every selector appears as a constant in the code passes.
   The pinned `codeHash` ties a row's address to its exact bytecode but says nothing about the ABI
   attached to it, so a wrong ABI on a row whose address and code are right is caught only by
   this check or by review. The Solidity metadata at the end of the code is scanned too, so a
-  constant in it can read as present; it cannot shift the instructions before it. A proxy is checked against its shell and EIP-1967
-  implementation together, using the bytes whose code hashes were just checked, read once, so an
+  constant in it can read as present; it cannot shift the instructions before it. A proxy is
+  checked against its shell and EIP-1967 implementation together, using the bytes whose code hashes were just checked, read once, so an
   upgrade between two reads cannot make the two checks cover different code.
 - `getTokenStatus` returns `'blacklisted'` before `'verified'`, so a token in both lists fails
   safe.
@@ -55,6 +73,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `contracts/vns/ETHRegistrarControllerPrePause`: the registrar controller source and ABI
   from before the F3 pause change, now the artifact of the three superseded testnet
   controllers (Legacy, Previous, Retired), whose deployed dispatchers match it exactly.
+- `contracts/vns/VinuUsdOraclePreCeiling` and `contracts/vns/ExponentialPremiumPriceOraclePreOwnable`:
+  the sources and ABIs the testnet oracles were deployed with, now the artifacts of their rows.
+  `VinuUsdOracle` and `PreviousVinuUsdOracle` run the oracle from before the setter ceilings
+  (`VinuUsdOracle.sol`, with them, is the source for the next deploy); the Legacy and Previous
+  `ExponentialPremiumPriceOracle` rows run the one whose rent prices are immutable and that has no
+  owner. The original sources, compiled from the build-info committed at the time, reproduce the
+  rows' runtime code (the premium oracles apart from the immutables their constructors set). The
+  files are those sources with the contracts renamed (the premium oracle file also inlines its
+  parent `StablePriceOracle`), and compile to the same code apart from the trailing metadata hash.
 - VinuSwap fee tiers record `tickSpacing.current` for every tier: a number is the
   Controller's default for new pools, `0` means it has none (`createStandardPool` reverts).
   An absent generation means the spacing was not recorded; `getTickSpacing` returns
@@ -70,6 +97,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The EIP-1967 implementation slot is read strictly by `validate:onchain`,
+  `validate:package:live` and `npm run capture:codehashes` (`parseEip1967Slot`): only an all-zero
+  slot means "not a proxy", and any other answer must be 32 bytes with the upper 12 zero. A short,
+  non-hex or dirty value used to be read from its low 20 bytes, and an empty (`0x`) or missing
+  answer used to mean "not a proxy"; each is now an error on that row. The
+  capture script skips capturing that entry's `implCodeHash` and reports it; the entry's
+  `codeHash` is still captured, and an existing `implCodeHash` is left as it is.
+- `contracts/vinuchain/QuotaContract`: the source and ABI are now the implementation deployed at
+  testnet `0x0c8735bD…ce82` (34 functions): the source verified for it on the testnet explorer,
+  which solc 0.8.19 compiles to its runtime code byte for byte. They
+  had described a receiver upgrade that was never deployed behind the legacy proxy, with five
+  functions the deployed code lacks. `QuotaContractV2` has four of them (`stakeFor`, `unstakeFor`,
+  `getFundedStake`, `getWithdrawalRequestDelegator`); `getExternallyFundedStake` is in neither
+  deployed generation.
 - `contracts/vinufinance`: the four `BasePool` rows were VinuEarn staking pools (their
   bytecode has every `VinuEarnInitializable` selector and none of `BasePool`'s). They moved
   to `contracts/vinuearn`, and the ten pools the VinuFinance Controller has whitelisted
@@ -90,7 +131,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the row is written without one (the transactions are already on chain), the schema
   rejects it, and `npm run capture:codehashes` pins it from the live code. Rows
   are found by chain and name, so a same-name row on another chain is never overwritten or
-  read.
+  read. The row updates are one I/O-free function, `applyInfoUpdates`, which updates
+  `info` in place and is tested on the real `info.json`. Each archived row keeps the `artifact` of the row it was copied from, so a contract
+  running older code keeps the source it was deployed with. Before deploying a new controller it
+  warns that the testnet `PublicResolver` trusts only the controller set in its constructor
+  (#132).
 - Testnet `VNSRegistrarController` is the pause-enabled `0x67f98d…1695` (the F3 swap);
   `0x313b4C…Db14` is archived as `RetiredVNSRegistrarController`. The superseded testnet
   Quota proxy and `QuotaContract` are tagged `legacy-2024-04`.
@@ -101,6 +146,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI and publishing set `package-manager-cache: false` on `actions/setup-node`: the
   `devEngines.packageManager` field would otherwise turn npm caching on, including in the
   publish job. The VNS oracle workflows keep their explicit `cache: 'npm'`.
+
+### Removed
+
+- `scripts/deploy-vns-controller-with-pause.js`, the one-off testnet controller swap. The swap is
+  done, and `deployment-testnet.json` and `info.json` match the chain. As last shipped (main at
+  01c4509), it called `addController` on NameWrapper, ReverseRegistrar and
+  DefaultReverseRegistrar, which only have `setController(address, bool)` (only BaseRegistrar has
+  `addController`/`removeController`), so a rerun would revert after the first surface.
+- The strict mode of `npm run audit:vinuchain-quota` (`REQUIRE_QUOTA_LISTS_CURRENT=true`). It
+  required the legacy Quota proxy to run the receiver upgrade, which was never deployed there:
+  `QuotaContractV2` replaced it, and the proxy still points at the implementation the registry
+  now describes. The audit is a plain report, and it compares the committed ABI with the
+  explorer's whenever the explorer has one (it used to skip that unless the code had `stakeFor`).
 
 ## [1.1.0] - 2026-01-03
 

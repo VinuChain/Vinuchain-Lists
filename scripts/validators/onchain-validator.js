@@ -155,10 +155,11 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
       }
       return payload.result;
     } catch (e) {
-      if (e && e.name === 'AbortError') {
-        throw new Error(`${method} timed out after ${timeoutMs}ms`);
-      }
-      throw e;
+      // Every failure here is the RPC's, not the registry's: tag it so a caller can tell an
+      // outage from a mismatch (Codex review of #131, R2 1 and 3).
+      const err = e && e.name === 'AbortError' ? new Error(`${method} timed out after ${timeoutMs}ms`) : e;
+      if (err && typeof err === 'object') err.rpcFailure = true;
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -231,7 +232,11 @@ async function probeEndpoint(url, expectedChainId, fetchImpl, timeoutMs) {
 
 /**
  * Resolve a healthy, chain-ID-verified RPC URL for a chain, walking the
- * configured fallback list. Throws with all failure reasons if none pass.
+ * configured fallback list. Throws with all failure reasons if none pass, and
+ * also when an endpoint tried before the healthy one answered another chain's
+ * ID: a misconfigured list must not pass because a later fallback is healthy
+ * (Neon substitute review of #131, 4). Fallbacks after the healthy endpoint
+ * are not probed.
  */
 async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
   const urls = rpcUrlsForChain(chainId);
@@ -241,12 +246,18 @@ async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
   const failures = [];
   let sawChainMismatch = false;
   for (const url of urls) {
+    let healthy;
     try {
-      return await probeEndpoint(url, chainId, fetchImpl, timeoutMs);
+      healthy = await probeEndpoint(url, chainId, fetchImpl, timeoutMs);
     } catch (e) {
       if (e.chainMismatch) sawChainMismatch = true;
       failures.push(`${redactUrl(url)}: ${e.message}`);
+      continue;
     }
+    if (!sawChainMismatch) return healthy;
+    const err = new Error(`RPC list for chain ${chainId} is misconfigured: ${failures.join('; ')}`);
+    err.chainMismatch = true;
+    throw err;
   }
   const err = new Error(`all RPC endpoints for chain ${chainId} failed health checks: ${failures.join('; ')}`);
   // If any endpoint answered with the wrong chainId, this is a config error,
@@ -267,16 +278,33 @@ async function getStorageAt(url, address, slot, fetchImpl, timeoutMs) {
   return rawJsonRpc(url, 'eth_getStorageAt', [address, slot, 'latest'], fetchImpl, timeoutMs);
 }
 
+// An EIP-1967 implementation slot holds an address: 32 bytes, the upper 12 zero.
+const EIP1967_SLOT_VALUE = /^0x0{24}[0-9a-fA-F]{40}$/;
+
+/**
+ * Parse an eth_getStorageAt answer for the EIP-1967 implementation slot. Returns the
+ * implementation address (lowercase `0x`-prefixed, 42 chars), or null when the slot is all
+ * zero (not a proxy). Anything else that is not exactly 32 bytes with the upper 12 zero (short,
+ * non-hex, or dirty high bytes) throws: it is malformed data, not a reason to read only its low
+ * 20 bytes (Neon substitute review of #131, R6). The error is not an RPC failure, so the live
+ * checks record it as an error on the row.
+ */
+function parseEip1967Slot(raw) {
+  if (raw === '0x' + '0'.repeat(64)) return null;
+  if (typeof raw !== 'string' || !EIP1967_SLOT_VALUE.test(raw)) {
+    throw new Error(`malformed EIP-1967 implementation slot value ${JSON.stringify(raw)} (expected 32 bytes: 12 zero bytes, then an address)`);
+  }
+  return '0x' + raw.slice(-40).toLowerCase();
+}
+
 /**
  * Given a contract address that may be an EIP-1967 transparent/UUPS proxy,
  * read the implementation slot and return the implementation address (lowercase
- * `0x`-prefixed, 42 chars), or null if the slot is zero / unset.
+ * `0x`-prefixed, 42 chars), or null if the slot is zero. A malformed slot value throws
+ * (`parseEip1967Slot`).
  */
 async function readEip1967Impl(url, address, fetchImpl, timeoutMs) {
-  const raw = await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs);
-  // Storage value is a 32-byte hex; the address occupies the low 20 bytes.
-  if (!raw || raw === '0x' || raw === ('0x' + '0'.repeat(64))) return null;
-  return '0x' + raw.slice(-40).toLowerCase();
+  return parseEip1967Slot(await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs));
 }
 
 /**
@@ -475,9 +503,18 @@ async function checkToken(url, token, fetchImpl, timeoutMs) {
  * implCodeHash is a HARD ERROR (implementation cleared or address substituted).
  *
  * Returns { errors: string[], warnings: string[] }.
+ *
+ * With `rethrowRpcFailures`, an RPC failure while reading the EIP-1967 slot or the
+ * implementation's code is thrown (tagged `rpcFailure`), as one reading the contract's own code
+ * already is, instead of being reported as a registry error. Any other exception in the proxy
+ * check, such as malformed implementation code, is still an error on this row
+ * ("EIP-1967 proxy slot check failed"), and the function returns normally. Malformed code at the
+ * contract's own address is not caught here: keccak256 throws to the caller. With `errors`, errors are pushed
+ * into that list as they are found (and it is the returned `errors`), so a caller keeps them
+ * even when a later read throws.
  */
-async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutMs) {
-  const errors = [];
+async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutMs, { rethrowRpcFailures = false, errors: sink } = {}) {
+  const errors = sink || [];
   const warnings = [];
   const label = `${projectSlug}/${contract.name} (${contract.address})`;
   const code = await getCode(url, contract.address, fetchImpl, timeoutMs);
@@ -549,6 +586,7 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
       }
     }
   } catch (e) {
+    if (rethrowRpcFailures && e.rpcFailure) throw e;
     errors.push(`${label}: EIP-1967 proxy slot check failed: ${e.message}`);
   }
 
@@ -679,4 +717,5 @@ module.exports = {
   SELECTOR_NAME,
   EIP1967_IMPL_SLOT,
   readEip1967Impl,
+  parseEip1967Slot,
 };
