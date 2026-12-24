@@ -162,6 +162,17 @@ function describeConfirmedRevert(error) {
   return `unrecognised revert data ${error.data}`;
 }
 
+// ethers attaches the request and response to its errors: the URL, which can
+// carry an RPC API key, and the raw response body, which some gateways echo the
+// key back in. Keep only ethers' short message and code, as rawJsonRpc() does
+// for the probe; URLs are still redacted by the caller as a second guard.
+function safeErrorMessage(error) {
+  if (error && typeof error === 'object' && typeof error.shortMessage === 'string') {
+    return error.code ? `${error.shortMessage} (${error.code})` : error.shortMessage;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function checkOracleHealth() {
   const { expectedChainId, oracleAddress, rpcUrls } = resolveCheckConfig(process.env);
 
@@ -222,8 +233,7 @@ async function checkOracleHealth() {
       ...report,
     };
   } catch (error) {
-    // ethers errors embed the request URL, which can carry an RPC API key.
-    throw new Error(sanitizeRpcError(error, rpcUrls));
+    throw new Error(sanitizeRpcError(safeErrorMessage(error), rpcUrls));
   } finally {
     // Stops ethers' background network-detection retry loop, which otherwise
     // keeps the process alive after a failed read.
@@ -258,4 +268,5 @@ module.exports = {
   describeConfirmedRevert,
   evaluateOracleHealth,
   resolveCheckConfig,
+  safeErrorMessage,
 };

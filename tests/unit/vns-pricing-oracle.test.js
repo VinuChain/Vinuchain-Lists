@@ -369,6 +369,7 @@ describe('VNS oracle health check script', () => {
     describeConfirmedRevert,
     evaluateOracleHealth,
     resolveCheckConfig,
+    safeErrorMessage,
   } = require('../../scripts/check-vns-oracle');
 
   it('pins the actual VinuUsdOracle selectors and avoids AggregatorV3 getters', () => {
@@ -581,6 +582,25 @@ describe('VNS oracle health check script', () => {
     ).to.deep.equal(['https://a.example/rpc', 'https://b.example/rpc']);
     expect(() => resolveCheckConfig({ VNS_ORACLE_CHAIN_ID: '205' })).to.throw(
       /not a supported oracle network/,
+    );
+  });
+
+  it('keeps RPC response bodies and request URLs out of reported errors', () => {
+    const { makeError } = require('ethers');
+    // A gateway 503 whose body echoes the keyed request path.
+    const error = makeError('server response 503 Service Unavailable', 'SERVER_ERROR', {
+      info: {
+        requestUrl: 'https://rpc.example/v1/SECRET-KEY',
+        responseBody: 'upstream failed for /v1/SECRET-KEY',
+        responseStatus: '503 Service Unavailable',
+      },
+    });
+    expect(error.message).to.include('SECRET-KEY');
+
+    const reported = safeErrorMessage(error);
+    expect(reported).to.equal('server response 503 Service Unavailable (SERVER_ERROR)');
+    expect(safeErrorMessage(new Error('no contract code at 0x01'))).to.equal(
+      'no contract code at 0x01',
     );
   });
 });
