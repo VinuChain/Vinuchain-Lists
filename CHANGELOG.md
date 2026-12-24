@@ -25,9 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address pairs,
   an address verified and blacklisted on the same chain, named with both files, and strict ABI
   parsing) and `npm run validate:package:live` (read-only: every chain's RPCs probed for its own
-  `eth_chainId`, then a comparison with VinuChain mainnet: `eth_getCode`/codeHash, Controller
-  `defaultTickSpacing`, and the function selectors of each mainnet contract row's ABI against
-  the deployed code; testnet rows and ABIs with no mainnet row, such as `VinuSwapPool`,
+  `eth_chainId`, then a comparison with VinuChain mainnet and testnet: `eth_getCode`/codeHash of
+  every contract row on either chain, Controller `defaultTickSpacing`, and the function selectors
+  of each contract row's ABI against the deployed code; when no testnet RPC answers, the testnet
+  rows are skipped with a warning, and ABIs with no contract row, such as `VinuSwapPool`,
   `TieredDiscount` and `WETH9`, are not compared). The validation, release and npm publish
   workflows run both live checks with a 3000 ms retry backoff (`ONCHAIN_RPC_RETRY_BASE_MS`), and
   the package live check also with 3000 ms between requests (`PACKAGE_LIVE_PACE_MS`), because the
@@ -55,6 +56,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `contracts/vns/ETHRegistrarControllerPrePause`: the registrar controller source and ABI
   from before the F3 pause change, now the artifact of the three superseded testnet
   controllers (Legacy, Previous, Retired), whose deployed dispatchers match it exactly.
+- `contracts/vns/VinuUsdOraclePreCeiling` and `contracts/vns/ExponentialPremiumPriceOraclePreOwnable`:
+  the sources and ABIs the testnet oracles were deployed with, now the artifacts of their rows.
+  `VinuUsdOracle` and `PreviousVinuUsdOracle` run the oracle from before the setter ceilings
+  (`VinuUsdOracle.sol`, with them, is the source for the next deploy); the Legacy and Previous
+  `ExponentialPremiumPriceOracle` rows run the one whose rent prices are immutable and that has no
+  owner. Compiled from the build-info committed at the time, each reproduces its rows' runtime
+  code (the premium oracles apart from the immutables their constructors set).
 - VinuSwap fee tiers record `tickSpacing.current` for every tier: a number is the
   Controller's default for new pools, `0` means it has none (`createStandardPool` reverts).
   An absent generation means the spacing was not recorded; `getTickSpacing` returns
@@ -69,6 +77,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   granular access token in that environment's `NPM_TOKEN` secret.
 
 ### Changed
+
+- `contracts/vinuchain/QuotaContract`: the source and ABI are now the implementation deployed at
+  testnet `0x0c8735bD…ce82` (34 functions), taken from the hardhat-deploy solc input in
+  VinuChain/vinu-quotacontract, which solc 0.8.19 compiles to its runtime code byte for byte. They
+  had described a receiver upgrade (`stakeFor`, `unstakeFor`, `getFundedStake`,
+  `getExternallyFundedStake`) that was never deployed behind the legacy proxy; those functions are
+  in `QuotaContractV2`.
+- `scripts/deploy-vns-controller-with-pause.js` calls `setController(address, bool)` on
+  NameWrapper, ReverseRegistrar and DefaultReverseRegistrar (only BaseRegistrar has
+  `addController`/`removeController`, so the swap used to revert after the first surface), and
+  after the swap writes `deployment-testnet.json` and `info.json`, checking before the first
+  transaction that those writes can land. It warns that `StaticBulkRenewal` must be redeployed
+  against the new controller.
 
 - `contracts/vinufinance`: the four `BasePool` rows were VinuEarn staking pools (their
   bytecode has every `VinuEarnInitializable` selector and none of `BasePool`'s). They moved

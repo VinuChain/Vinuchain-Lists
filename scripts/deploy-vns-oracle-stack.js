@@ -965,4 +965,12 @@ if (require.main === module) {
   });
 }
 
-module.exports = { archivedGeneration, archivedGenerations, mergeInfoContract, upsertInfoContract, renameInfoContract };
+module.exports = {
+  archivedGeneration,
+  archivedGenerations,
+  codeHashAt,
+  deployedCodeHash,
+  mergeInfoContract,
+  upsertInfoContract,
+  renameInfoContract,
+};

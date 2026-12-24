@@ -424,6 +424,69 @@ describe('@vinu/registry package', function () {
       expect(reads).to.deep.equal({ [P]: 1, [I]: 1 });
     });
 
+    describe('testnet rows (issue #110)', () => {
+      const T = '0x8888888888888888888888888888888888888888';
+      const U = '0x9999999999999999999999999999999999999999';
+      // Answers by URL: the testnet fallback is testnet-rpc.vinuchain.org; any other URL is mainnet.
+      function runBoth(rows, codes, { testnetChainId = '0xce', testnetDown = false } = {}) {
+        const fetchImpl = async (url, init) => {
+          const testnet = /testnet/.test(url);
+          if (testnet && testnetDown) throw new Error('ECONNREFUSED');
+          const { method, params } = JSON.parse(init.body);
+          let result;
+          if (method === 'eth_chainId') result = testnet ? testnetChainId : '0xcf';
+          else if (method === 'eth_blockNumber') result = '0x1';
+          else if (method === 'eth_getCode') result = (testnet ? codes.test : codes.main)[params[0].toLowerCase()] || '0x';
+          else if (method === 'eth_getStorageAt') result = '0x' + '0'.repeat(64);
+          else throw new Error(`unexpected ${method}`);
+          return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+        };
+        const model = {
+          chains: [{ id: 207, rpcUrls: [], contracts: {} }, { id: 206, rpcUrls: [], contracts: {} }],
+          projects: { t: { contracts: rows } },
+          abis: { t: { X: abi } },
+          blacklistedTokens: [],
+          vinuswap: { chainId: 0, poolBlacklist: [] },
+        };
+        const warnings = [];
+        return pv
+          .checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w) })
+          .then(errors => ({ errors, warnings }));
+      }
+      const testRow = (address, code) => row(address, code, { chainId: 206 });
+
+      it('checks testnet rows against the testnet RPC, with the same verdicts as mainnet', async () => {
+        // The same address holds different code on each chain: only testnet code may be read for a 206 row.
+        const test = { [T]: codeWith(['a']), [U]: codeWith(['a', 'b', 'c']) };
+        const main = { [T]: codeWith(['a', 'b', 'c', 'd']), [U]: codeWith(['a', 'b', 'c', 'd']) };
+        const { errors, warnings } = await runBoth([testRow(T, test[T]), testRow(U, test[U])], { test, main });
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
+        expect(warnings).to.deep.equal([`t/X ${U} (chain 206): X_abi.json has 1/4 functions not in the deployed bytecode: d`]);
+      });
+
+      it('pins testnet codeHashes too', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        const { errors } = await runBoth([testRow(T, codeWith(['a']))], { test, main: {} });
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.include(T).and.include('pinned codeHash');
+      });
+
+      it('skips testnet rows with a warning when no testnet RPC answers', async () => {
+        const { errors, warnings } = await runBoth([testRow(T, codeWith(['a']))], { test: {}, main: {} }, { testnetDown: true });
+        expect(errors).to.deep.equal([]);
+        expect(warnings).to.have.length(1);
+        expect(warnings[0]).to.match(/^chain 206 contract rows not checked: all RPC endpoints for chain 206 failed/);
+      });
+
+      it('errors when the testnet RPC answers another chain', async () => {
+        const { errors, warnings } = await runBoth([testRow(T, codeWith(['a']))], { test: {}, main: {} }, { testnetChainId: '0xcf' });
+        expect(warnings).to.deep.equal([]);
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.match(/^chain 206: all RPC endpoints for chain 206 failed/);
+      });
+    });
+
     it("counts a proxy shell's own functions together with the implementation's", async () => {
       // Shell dispatches a and b itself (admin functions); implementation dispatches c and d.
       const P = '0x6666666666666666666666666666666666666666';

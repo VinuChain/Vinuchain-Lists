@@ -27,6 +27,18 @@ The flat `*.sol` and `*_abi.json` files in this directory are compatibility
 copies used by the existing `vinuchain-lists` validator and contract registry
 schema for the deployed VNS contracts.
 
+Where a deployed contract runs older code than the snapshot, its `info.json` row
+names an `artifact` holding the source and ABI it was deployed with, renamed
+only so the file declares that name: `ETHRegistrarControllerPrePause` (the
+controllers before the F3 pause change), `VinuUsdOraclePreCeiling` (both testnet
+VC/USD oracles, deployed before the setter ceilings) and
+`ExponentialPremiumPriceOraclePreOwnable` (the Legacy and Previous premium
+oracles, whose rent prices are immutable). The header of each file names the
+addresses it describes and how it was checked against them.
+`npm run validate:package:live` compares every row's ABI with its deployed code
+on both chains. `VinuUsdOracle.sol`, with the setter ceilings, is the source for
+the next oracle deploy; no deployed oracle runs it yet.
+
 `VinuUsdOracle.sol` is the VinuChain-specific VC/USD conversion oracle for the
 active testnet VNS pricing stack. It exposes the `latestAnswer()` interface
 expected by `StablePriceOracle`, stores VC/USD with 8 decimals, enforces

@@ -7,19 +7,20 @@
  * fails these.
  *
  * Live (checkRegistryLive, read-only): compares what the package exports with
- * VinuChain mainnet (chain 207). Every contract, the chain's multicall3 and the
- * blacklisted tokens and pools must have code, pinned codeHashes must match
- * eth_getCode (a proxy's implementation found through its EIP-1967 slot with eth_getStorageAt), every listed RPC of every chain must answer that chain's eth_chainId
- * (an unreachable testnet RPC is a warning), and the current
- * Controller's defaultTickSpacing must agree with the current fee tiers, and each
- * mainnet contract row's ABI must match its deployed bytecode: fewer than half of
- * the ABI's function selectors appearing in the code as pushed constants is an
- * error (wrong ABI or wrong address); any missing selector is a warning. This
- * checks for a constant that appears in the code, not a function that is
- * dispatched (see pushedSelectors): it can miss a wrong ABI that shares constants
- * with the code, and the pinned codeHash is what pins the code. Only ABIs
- * attached to a mainnet row are compared.
- * Testnet (206) entries are covered by `npm run validate:onchain` and skipped here.
+ * VinuChain mainnet (chain 207) and testnet (chain 206). Every contract row on
+ * either chain, mainnet's multicall3 and the mainnet blacklisted tokens and pools
+ * must have code, pinned codeHashes must match eth_getCode (a proxy's
+ * implementation found through its EIP-1967 slot with eth_getStorageAt), every
+ * listed RPC of every chain must answer that chain's eth_chainId (an unreachable
+ * testnet RPC is a warning), the current Controller's defaultTickSpacing must agree
+ * with the current fee tiers, and each contract row's ABI must match its deployed
+ * bytecode: fewer than half of the ABI's function selectors appearing in the code
+ * as pushed constants is an error (wrong ABI or wrong address); any missing
+ * selector is a warning. This checks for a constant that appears in the code, not
+ * a function that is dispatched (see pushedSelectors): it can miss a wrong ABI that
+ * shares constants with the code, and the pinned codeHash is what pins the code.
+ * Only ABIs attached to a contract row are compared. When no testnet RPC answers,
+ * the testnet rows are skipped with a warning.
  */
 
 const fs = require('fs');
@@ -32,6 +33,7 @@ const { safeReadJSON } = require('../utils/safe-json');
 const { CURRENT } = require('../package/load-registry');
 
 const MAINNET = 207;
+const TESTNET = 206;
 
 const SOURCES = [
   ['registry/chains.json', 'schemas/chains.schema.json'],
@@ -318,37 +320,56 @@ async function checkRegistryLive(model, options = {}) {
     }
   }
 
-  const pinned = [];
-  for (const [key, c] of Object.entries(mainnet.contracts)) {
-    pinned.push({ slug: 'chains', contract: { name: key, chainId: MAINNET, ...c } });
-  }
-  for (const [slug, p] of Object.entries(model.projects)) {
-    for (const c of p.contracts) if (c.chainId === MAINNET) pinned.push({ slug, contract: c });
-  }
-  for (const { slug, contract } of pinned) {
-    await pace();
-    const result = await onchain.checkContractCode(url, contract, slug, fetchImpl, timeoutMs);
-    errors.push(...result.errors);
-    if (!result.errors.length) log(`ok   ${slug}/${contract.name} ${contract.address}`);
-    const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
-    if (!abi || result.errors.length) continue;
-    // A proxy row's ABI may describe the shell's own functions (admin, upgradeTo) or the
-    // implementation's, so look in both codes. These are the bytes whose hashes
-    // were just checked: fetching them again could analyse an implementation upgraded in
-    // between (Neon substitute R4 1).
-    const codes = [result.code];
-    if (result.implCode) codes.push(result.implCode);
-    const coverage = selectorCoverage(abi, codes);
-    const { present, missing, total } = coverage;
-    const verdict = classifyCoverage(coverage);
-    const label = `${slug}/${contract.name} ${contract.address}: ${contract.artifact}_abi.json`;
-    if (verdict === 'error') {
-      errors.push(`${label} matches only ${present.length}/${total} function selectors in the deployed bytecode (wrong ABI or wrong address)`);
-    } else if (verdict === 'warn') {
-      warn(`${label} has ${missing.length}/${total} functions not in the deployed bytecode: ${missing.join(', ')}`);
-    } else if (total) {
-      log(`ok   ${slug}/${contract.name} ABI ${present.length}/${total} selectors`);
+  // Each contract row's code (and codeHash pins) and its ABI's selectors, on one chain.
+  const checkRows = async (rpcUrl, chain) => {
+    const rows = [];
+    for (const [key, c] of Object.entries(chain.contracts || {})) {
+      rows.push({ slug: 'chains', contract: { name: key, chainId: chain.id, ...c } });
     }
+    for (const [slug, p] of Object.entries(model.projects)) {
+      for (const c of p.contracts) if (c.chainId === chain.id) rows.push({ slug, contract: c });
+    }
+    for (const { slug, contract } of rows) {
+      await pace();
+      const result = await onchain.checkContractCode(rpcUrl, contract, slug, fetchImpl, timeoutMs);
+      errors.push(...result.errors);
+      if (!result.errors.length) log(`ok   ${slug}/${contract.name} ${contract.address} (chain ${chain.id})`);
+      const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
+      if (!abi || result.errors.length) continue;
+      // A proxy row's ABI may describe the shell's own functions (admin, upgradeTo) or the
+      // implementation's, so look in both codes. These are the bytes whose hashes
+      // were just checked: fetching them again could analyse an implementation upgraded in
+      // between (Neon substitute R4 1).
+      const codes = [result.code];
+      if (result.implCode) codes.push(result.implCode);
+      const coverage = selectorCoverage(abi, codes);
+      const { present, missing, total } = coverage;
+      const verdict = classifyCoverage(coverage);
+      const label = `${slug}/${contract.name} ${contract.address} (chain ${chain.id}): ${contract.artifact}_abi.json`;
+      if (verdict === 'error') {
+        errors.push(`${label} matches only ${present.length}/${total} function selectors in the deployed bytecode (wrong ABI or wrong address)`);
+      } else if (verdict === 'warn') {
+        warn(`${label} has ${missing.length}/${total} functions not in the deployed bytecode: ${missing.join(', ')}`);
+      } else if (total) {
+        log(`ok   ${slug}/${contract.name} ABI ${present.length}/${total} selectors (chain ${chain.id})`);
+      }
+    }
+  };
+  await checkRows(url, mainnet);
+
+  // Testnet rows get the same checks (issue #110). A testnet outage is not a registry error,
+  // so an unreachable testnet RPC skips them with a warning; one answering another chain's
+  // ID is an error.
+  const testnet = model.chains.find(c => c.id === TESTNET);
+  if (testnet) {
+    let testnetUrl;
+    try {
+      testnetUrl = await onchain.resolveCheckedRpc(TESTNET, fetchImpl, timeoutMs);
+    } catch (e) {
+      if (e.chainMismatch) errors.push(`chain ${TESTNET}: ${e.message}`);
+      else warn(`chain ${TESTNET} contract rows not checked: ${e.message}`);
+    }
+    if (testnetUrl) await checkRows(testnetUrl, testnet);
   }
 
   const mustHaveCode = [

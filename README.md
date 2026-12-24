@@ -126,7 +126,7 @@ npm run validate:onchain   # Cross-check every entry against the live chain it d
 npm run capture:codehashes # Pin each entry's deployed-bytecode keccak256 as codeHash
 npm run build              # Generate the @vinu/registry package into lib/
 npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs)
-npm run validate:package:live  # ...and probe every chain's RPCs, then compare with VinuChain mainnet (read-only)
+npm run validate:package:live  # ...and probe every chain's RPCs, then compare with VinuChain mainnet and testnet (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
 npm test                   # Run all tests (mocha + hardhat)
 npm run test:unit          # Run unit tests only

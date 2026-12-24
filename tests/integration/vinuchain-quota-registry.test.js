@@ -71,7 +71,12 @@ function hasGetExternallyFundedStake(abi) {
 }
 
 describe("VinuChain quota registry receiver metadata", () => {
-  it("tracks the Quota proxy and receiver-capable ABI/source", () => {
+  // The QuotaContract artifact describes the implementation actually deployed at
+  // 0x0c87…: the source in vinu-quotacontract's hardhat-deploy solc input
+  // (deployments/testnet/solcInputs/39830f8872629c9ebbe7f9ccda6a7752.json), which solc
+  // 0.8.19 compiles to its runtime code byte for byte. That implementation predates the
+  // receiver functions; they exist only in QuotaContractV2 (issue #110).
+  it("tracks the Quota proxy and the pre-receiver implementation's deployed ABI/source", () => {
     const info = readJson("contracts/vinuchain/info.json");
     const abi = readJson("contracts/vinuchain/QuotaContract_abi.json");
     const source = readText("contracts/vinuchain/QuotaContract.sol");
@@ -83,18 +88,21 @@ describe("VinuChain quota registry receiver metadata", () => {
     expect(proxy.description).to.include("Legacy testnet Quota/Payback");
     expect(quota).to.exist;
     expect(quota.address).to.equal(PRE_RECEIVER_IMPLEMENTATION);
+    expect(quota.artifact || quota.name).to.equal("QuotaContract");
     expect(quota.description).to.include("Historical verified pre-PaybackV2");
-    expect(hasPayableStakeFor(abi)).to.equal(true);
-    expect(hasUnstakeFor(abi)).to.equal(true);
-    expect(hasGetFundedStake(abi)).to.equal(true);
-    expect(hasGetExternallyFundedStake(abi)).to.equal(true);
-    expect(source).to.include("function stakeFor(address delegator)");
+    expect(abi.filter((entry) => entry.type === "function")).to.have.length(34);
+    expect(hasPayableStakeFor(abi)).to.equal(false);
+    expect(hasUnstakeFor(abi)).to.equal(false);
+    expect(hasGetFundedStake(abi)).to.equal(false);
+    expect(hasGetExternallyFundedStake(abi)).to.equal(false);
+    expect(source).to.include("pragma solidity 0.8.19;");
     expect(source).to.include(
-      "function unstakeFor(address delegator, uint256 amount)",
+      "contract QuotaContract is Initializable, OwnableUpgradeable",
     );
-    expect(source).to.include("getFundedStake[msg.sender][delegator]");
-    expect(source).to.include("getExternallyFundedStake[delegator]");
-    expect(source).to.include("require(delegator != address(0)");
+    expect(source).to.not.include("function stakeFor(");
+    expect(source).to.not.include("function unstakeFor(");
+    expect(source).to.not.include("getFundedStake");
+    expect(source).to.not.include("getExternallyFundedStake");
 
     expect(getContract(info, "QuotaContractReceiverImplementation")).to.equal(
       undefined,
