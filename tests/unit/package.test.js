@@ -1033,7 +1033,9 @@ describe('@vinu/registry package', function () {
       // jumps to the dispatcher (Opus R30-1: the order in which paths reach it must not matter; 9b92a8d
       // reported f() missing for the calldatasize and length-test rows, and Hardhat returns 42 for f()
       // with or without value on each).
-      const crowd = (n, value, use, pre = false, prefix = []) => {
+      // `firstWord`: the first stray brings the `calldataload(0)` word, not a constant; `noDisp`: no dispatcher
+      // after the joined test, so `f()` is the code behind it (Codex WH-AI R36 3).
+      const crowd = (n, value, use, pre = false, prefix = [], { firstWord = false, noDisp = false } = {}) => {
         const p = [...prefix];
         if (pre) p.push('34', { to: 'main' }, '57', { to: 'disp' }, '56', { label: 'main' });
         const sh = (v) => '61' + v.toString(16).padStart(4, '0');
@@ -1046,7 +1048,7 @@ describe('@vinu/registry package', function () {
         for (let i = 0; i < n; i += 1) {
           ne(3 + i, 's' + i);
           for (let j = 0; j < 8; j += 1) p.push(D);
-          p.push(sh(i + 100), { to: 'B' }, '56', { label: 's' + i });
+          p.push(firstWord && i === 0 ? '5f35' : sh(i + 100), { to: 'B' }, '56', { label: 's' + i });
         }
         for (let j = 0; j < 8; j += 1) p.push(D);
         p.push(value, { to: 'B' }, '56');
@@ -1061,7 +1063,7 @@ describe('@vinu/registry package', function () {
         }
         p.push({ label: 'B' }, use, { to: 'rev' }, '57');
         if (pre) p.push('50'.repeat(9), { label: 'disp' });
-        p.push(disp, tail);
+        p.push(noDisp ? '602a5f5260205ff3' : disp, tail);
         return asm(p);
       };
       const crossing = { bound: ['6004', ['80', '36', '10']], calldatasize: ['36', ['6004', '81', '10']], lengthTest: [['60043610'], ['80']] };
@@ -1088,10 +1090,23 @@ describe('@vinu/registry package', function () {
         expect(field.lost, String(n)).to.equal(false);
         expect([...field.hidden], String(n)).to.deep.equal(['26121ff0']);
       }
-      // The R35 mutation run's rows. At 17 the crowded slot is the widened `calldataload(0)` word; `msg.sig` compared
-      // with it behind the guard is calldata against calldata, so nothing is lost (`lostnum-wd`).
+      // The R35 mutation run's rows. At 17 the crowded slot held the `calldataload(0)` word on one arrival and
+      // constants on the others, so it may be either (`WM`, Codex WH-AI R36 3): `msg.sig` compared with it behind
+      // the guard may be a case on a lost constant, and the result is `lost`.
       const word = pv.dispatchedSelectors(crowd(17, ['5f35'], ['5f35', '60e0', '1c', '14', '15'], false, [GUARD]));
-      expect(word.lost).to.equal(false);
+      expect(word.lost).to.equal(true);
+      // Codex WH-AI R36 3: one stray brings the word, the others constants, the last f()'s selector, and the code
+      // behind the joined test is f() (Hardhat: f() returns 42 at 16, 17 and 18 strays, g() reverts). 4a06306
+      // widened the slot to the raw word at 17 and 18 and read f() as missing; it is exact at 16 and lost after.
+      const mixed = (n) => pv.dispatchedSelectors(crowd(n, ['6326121ff0'], ['5f35', '60e0', '1c', '14', '15'], false, [GUARD], { firstWord: true, noDisp: true }));
+      // At 16 each stray's constant is its own case on the joined test, f()'s among them.
+      const exact = mixed(16);
+      expect(exact.has('26121ff0')).to.equal(true);
+      expect(exact.lost).to.equal(false);
+      for (const n of [17, 18]) {
+        expect(mixed(n).lost, String(n)).to.equal(true);
+        expect(() => pv.selectorCoverage(fOnly, crowd(n, ['6326121ff0'], ['5f35', '60e0', '1c', '14', '15'], false, [GUARD], { firstWord: true, noDisp: true })), String(n)).to.throw(/incomplete, not a missing selector/);
+      }
       // With no guard, a slot widened by crowding alone (no loop) added to calldatasize loses a length, and `msg.sig`
       // compared with it is a comparison on a lost constant whose jump is a lost condition before any guard: the
       // guard may have been lost, so the result is `lost` (`l-lostjump`).
@@ -1404,6 +1419,47 @@ describe('@vinu/registry package', function () {
         { label: 'a' }, '00', { label: 'b' }, '00'));
       expect([...twice]).to.deep.equal(['11111111']);
       expect([...twice.hidden]).to.deep.equal(['22222222']);
+    });
+    it('keeps a full-word difference, a payload field before the guard, and a masked lost shift apart (Codex WH-AI R36 1, 2, 4, Opus R35-1)', () => {
+      const fg = [
+        { type: 'function', name: 'f', inputs: [], outputs: [], stateMutability: 'payable' },
+        { type: 'function', name: 'g', inputs: [], outputs: [], stateMutability: 'payable' },
+      ];
+      // R36 1 (Hardhat: f() returns 42, g() reverts). After a 100-step countdown, q = shr(224, calldataload(4 + i))
+      // is a payload field; (not(0) - (q - 1)) is zero for q = 0. A SUB result is a full word, so `q - 1` against a
+      // wide constant is no four-byte value: the path goes on and f() is present (4a06306: f missing).
+      const sub = '0x600436106100355760645b600190038061000a576004013560e01c600190035f1903610035575f3560e01c6326121ff014610039575b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
+      expect(pv.selectorCoverage(fg, sub)).to.deep.equal({ present: ['f'], missing: ['g'], total: 2 });
+      // R36 2 (Hardhat: f() returns 42, g() reverts). Before the guard, a payload field compared with a lost loop
+      // number (EQ) is no dispatcher state: the path reaches the exact guard and f() is present (4a06306: missing).
+      const eq = '0x346100395760645b600190038061000757806004013560e01c90600101146100395760043610610039575f3560e01c6326121ff01461003d575b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
+      expect(pv.selectorCoverage(fg, eq)).to.deep.equal({ present: ['f'], missing: ['g'], total: 2 });
+      // Opus R35-1, from solc 0.8.24 Yul with the optimizer (Hardhat: f() returns 42, g() 43): the same field filter,
+      // and a field compared with the loop counter stored with no jump on it, each before a real guard. 4a06306 read
+      // f() and g() as missing; both are present, as on 3a0edbc.
+      const filtered = '0x346052576064805b60565763112233448101906004013560e01c14605257600436106052575f3560e01c6326121ff0811460495763e2179b8e146040575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd5b5f190180600756';
+      const stored = '0x34604a576064805b604e57806004013560e01c145f5560043610604a575f3560e01c6326121ff0811460415763e2179b8e146038575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd5b5f190180600756';
+      for (const code of [filtered, stored]) expect(pv.selectorCoverage(fg, code)).to.deep.equal({ present: ['f', 'g'], missing: [], total: 2 });
+      // The R36 mutation run's `lm-iszero` row (Hardhat: f() returns 42): the EQ filter tested through ISZERO ISZERO keeps
+      // its mark, so it stays no dispatcher state and f() is present.
+      const doubleNot = '0x3461003b5760645b600190038061000757806004013560e01c9060010114151561003b576004361061003b575f3560e01c6326121ff01461003f575b5f80fd5b602a5f5260205ff3';
+      expect(pv.selectorCoverage(fg, doubleNot)).to.deep.equal({ present: ['f'], missing: ['g'], total: 2 });
+      // The SUB form puts the dispatcher on the matched side, a possible body: f() is hidden, so incomplete.
+      const subField = '0x346100355760645b600190038061000757806004013560e01c036100355760043610610035575f3560e01c6326121ff014610039575b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
+      const found = pv.dispatchedSelectors(subField);
+      expect([...found.hidden]).to.deep.equal(['26121ff0']);
+      expect(() => pv.selectorCoverage(fg, subField)).to.throw(/incomplete, not a missing selector/);
+      // R36 4 (Hardhat: f(), g() and 0x11223344 all return 7). `(w >> i) & 0xffffffff` fits in four bytes, so it never
+      // equals 0x26121ff000: that case is never taken, and f()'s code after it is unreachable (4a06306: f present).
+      const mask = '0x600436106100445760645b600190038061000a5780359060e0011c63ffffffff166426121ff000146100345760075f5260205ff35b5f3560e01c6326121ff014610048575b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
+      expect(pv.selectorCoverage(fg, mask)).to.deep.equal({ present: [], missing: ['f', 'g'], total: 2 });
+      // The R36 mutation run's `y-hides` and `y-maybe` rows (Hardhat: f() returns 42, g() reverts): with no guard,
+      // `(calldataload(0) >> (i + 224)) & 0xffffffff` after a 100-step countdown is the selector when i is 0. A case on
+      // it stays hidden, as on `S:v`, so f() is incomplete, not missing.
+      const maskedCase = '0x60645b60019003806100025760e0015f35901c63ffffffff166326121ff014610026575f80fd5b602a5f5260205ff3';
+      const masked = pv.dispatchedSelectors(maskedCase);
+      expect([...masked.hidden]).to.deep.equal(['26121ff0']);
+      expect(() => pv.selectorCoverage(fg, maskedCase)).to.throw(/incomplete, not a missing selector/);
     });
 
     it('records every case behind a lost guard, and keeps calldata compared with calldata from deciding a case (Opus R33-1 to R33-5)', () => {

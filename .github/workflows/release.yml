@@ -95,6 +95,21 @@ jobs:
             exit 0
           fi
 
+          # A re-run keeps its original event's commit. Release a main push only
+          # while that commit is still the tip of main: otherwise re-running an
+          # older run after main moved on could publish older registry data under
+          # a newer patch version and mark it latest. The newer push's own run
+          # (queued in this concurrency group) compares with the last release and
+          # carries any change the skipped run held. A failed lookup fails the
+          # step (pipefail), so nothing is released on a guess.
+          MAIN_TIP="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          if [ "${MAIN_TIP}" != "${HEAD_COMMIT}" ]; then
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            echo "Stale run: ${HEAD_COMMIT} is no longer the tip of main (${MAIN_TIP}); skipping release."
+            exit 0
+          fi
+
           # Compare the current tree with the commit represented by the latest
           # successfully published release, not merely the immediately previous
           # push. GitHub keeps only one pending run per concurrency group: a

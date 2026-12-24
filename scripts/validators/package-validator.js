@@ -295,17 +295,25 @@ function checkVinuswap(model) {
  * that word); a lost number compared with it (with no guard, on a selector extracted past
  * the entry, which could not be a counted case, only when the dispatcher guard may have been
  * lost: Opus R33-1), which may be a case on a lost constant, so its matched side is a possible
- * function body where no case counts (Codex WH-AI R35 5); a jump destination; a selector read
+ * function body where no case counts (Codex WH-AI R35 5; a value that may be the selector
+ * compared with one is no dispatcher state, so a path before the guard goes on to it: Codex
+ * WH-AI R36 2); a jump destination; a selector read
  * at a lost offset compared with a lost number where the dispatcher's cases count, a possible
  * body included (Opus R34-1); or arithmetic (below). Two calldata values compared with each
  * other (two payload fields, a field and `msg.sig`, or a raw calldata word and `msg.sig`) are
- * never a case and lose nothing (Opus R33-2, Codex WH-AI R35 6). A calldata word shifted or
+ * never a case and lose nothing (Opus R33-2, Codex WH-AI R35 6); a slot that widening joined
+ * from a calldata word and a number may be either, so it is a lost number (Codex WH-AI R36 3).
+ * A calldata word shifted or
  * divided by a lost amount (`w >> i` in a loop), at a lost offset or not, may be the selector
  * and may be wider than four bytes (Codex WH-AI R35 2): a lost number compared with it is
- * lost, a case on it is hidden, and it is otherwise a lost number (Opus R33-5). While such a
- * value, or a word read at a lost offset, waits for its comparison after the selector itself
- * was consumed (a second extraction), the path goes on, past the dispatcher's own cases: none
- * counts from there (Codex WH-AI R35 1, Opus R34-2). Hidden, only for the selectors of the
+ * lost, a case on it is hidden, and it is otherwise a lost number (Opus R33-5); masked to four
+ * bytes it stays so, but no longer equals a wider constant (Codex WH-AI R36 4). While such a
+ * value, or a selector already shifted from a word read at a lost offset (`S:w`, `S:x`), waits
+ * for its comparison after the selector itself was consumed (a second extraction), the path
+ * goes on, past the dispatcher's own cases: none counts from there (Codex WH-AI R35 1, Opus
+ * R34-2). A raw word read at a lost offset and shifted only later, or a fresh extraction after
+ * the selector was consumed, still ends the path (Opus R35-3; tracked in #126). Hidden,
+ * only for the selectors of the
  * cases set aside: a case on a word read at a lost offset where the dispatcher's cases count,
  * behind the guard or at the unguarded entry (Codex WH-AI R33b 1 to 3, Opus R32-2), and every
  * case on the matched side of a case on such a word, with a guard or without one, which may
@@ -325,7 +333,8 @@ function checkVinuswap(model) {
  * field rather than the selector, so it is otherwise a lost number the dispatcher does not
  * hold: storing, popping or range-testing it neither ends nor narrows the dispatcher, shifted
  * by exactly 224 bits it never equals a constant wider than four bytes (EQ is 0, SUB non-zero:
- * Opus R33-3, Codex WH-AI R35 3), and a case on it is followed both ways
+ * Opus R33-3, Codex WH-AI R35 3; a comparison of it may, since a SUB result is a full word:
+ * Codex WH-AI R36 1), and a case on it is followed both ways
  * (Opus R32-1, R32-3). A selector that is neither lost nor hidden
  * reads as missing when no case was found for it, even when other cases were set aside
  * (Codex WH-AI R33b 4 to 6); or arithmetic, other than the dispatcher's own operations, on a lost value that
@@ -443,6 +452,10 @@ const hasValue = (token, hex) => constValue(token) === hex;
 const WIDENED = 'W';
 const WIDENED_WORD = 'WD';
 const WIDENED_OFFSET = 'WO';
+// A slot that held a calldata word on some arrivals and a number (such as a selector constant)
+// on others: it may be either, so it is lost like `WD` when shifted, and a lost number when
+// compared (Codex WH-AI R36 3: a crowded slot mixing `calldataload(0)` and a lost constant).
+const WIDENED_MIXED = 'WM';
 // A lost number known to be non-zero: a four-byte field less a constant wider than four bytes
 // (Codex WH-AI R35 3). ISZERO of it is 0, and a jump on it is taken.
 const WIDENED_NONZERO = 'WN';
@@ -455,13 +468,24 @@ const WIDENED_NONZERO = 'WN';
 // divided by a lost amount (a fallback's `w >> i` in a loop, Opus R33-5): it may be the selector, so
 // a case on it is hidden wherever it is, and a lost number compared with it is `lost`, as for the
 // selector; otherwise it too is a lost number the dispatcher does not hold.
-const isMaybe = (token) => /^[SQ]:.*[wxv]$/.test(token);
-// A selector that a lost number compared with it may hide: the selector, or `S:v`.
-const hidesCase = (token) => isSelector(token) && (!isMaybe(token) || token.endsWith('v'));
+// `S:y` is `S:v` masked to four bytes (`AND 0xffffffff`): it may still be the selector, so it is
+// treated as `S:v`, but it is known to fit in four bytes (Codex WH-AI R36 4). `L:<polarity>:m` is
+// a value that may be the selector (not the selector itself) compared with a lost number: it is
+// waiting like the value it came from, and never dispatcher state (Codex WH-AI R36 2).
+const isMaybe = (token) => /^[SQ]:.*[wxvy]$/.test(token) || /^L:[en]:m$/.test(token);
+// Whether a maybe value's case is hidden wherever it is: shifted by a lost amount, masked or not.
+const shiftedByLost = (token) => token.endsWith('v') || token.endsWith('y');
+// A selector that a lost number compared with it may hide: the selector, or `S:v` (or `S:y`).
+const hidesCase = (token) => isSelector(token) && (!isMaybe(token) || shiftedByLost(token));
+// A maybe value whose width is known to be four bytes: a word read at a lost offset shifted by
+// exactly 224 bits (`S:w`, `S:x`), or `S:v` masked (`S:y`). A comparison of one (`Q:`) is not: a
+// SUB result is a full 256-bit difference (Codex WH-AI R36 1).
+const isNarrowMaybe = (token) => /^S:[wxy]$/.test(token);
 // A lost number: not calldata (a word read at a lost offset, raw or shifted, or the widened
 // `calldataload(0)` word), which is never a compared constant (Opus R33-2, Codex WH-AI R35 6).
+// `WM`, which may be the word or a number, is one (Codex WH-AI R36 3).
 const isLostNumber = (token) => isWidened(token) && !isMaybe(token) && token !== WIDENED_OFFSET && token !== WIDENED_WORD;
-const isWidened = (token) => token === WIDENED || token === WIDENED_NONZERO || token === WIDENED_WORD || token === WIDENED_OFFSET || isMaybe(token);
+const isWidened = (token) => token === WIDENED || token === WIDENED_NONZERO || token === WIDENED_WORD || token === WIDENED_OFFSET || token === WIDENED_MIXED || isMaybe(token);
 // A calldata word at an offset the analysis lost may be the selector's word.
 const unknownFrom = (...inputs) => (inputs.some(isWidened) ? WIDENED_OFFSET : '?');
 // Pure arithmetic and comparison (0x01 to 0x1d) on a value that is not a constant: lost when an
@@ -542,7 +566,8 @@ const negateLengthTest = (token) => {
 // on it is hidden where the dispatcher's cases count, Codex WH-AI R32b, R33b, Opus R32);
 // `v` for a calldata word shifted or divided by a lost amount, at a lost offset or not, which may
 // be the selector and may be wider than four bytes (a case on it is hidden wherever it is, Opus
-// R33-5, Codex WH-AI R35 2); `-` otherwise.
+// R33-5, Codex WH-AI R35 2); `y` for a `v` value masked to four bytes (Codex WH-AI R36 4);
+// `-` otherwise.
 const isSelector = (token) => token.startsWith('S:');
 const isSelectorConst = (token) => {
   const v = constValue(token);
@@ -713,7 +738,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
   // word read at a lost offset met with a lost number is `lost` where the dispatcher's cases count.
   // Two words read at lost offsets, or one and the selector, are calldata compared with calldata:
   // never a case (Opus R33-2). It returns whether the selector, or a value that may be it, met a
-  // lost number: a comparison that may be a case on a lost constant (`L:`, see JUMPI).
+  // lost number: a comparison that may be a case on a lost constant (`L:`, see JUMPI): 'held' for
+  // the selector itself, 'maybe' for a value that may be it, or false.
   let unguardedLost = false;
   const lostCompare = (guard, a, b) => {
     let lostCase = false;
@@ -725,7 +751,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
       }
       // In a possible body too (Opus R34-1: a lost constant after a `require` on a field).
       if (isMaybe(s) && (guard === LONG || guard === BODY || s.endsWith('x'))) lost = true;
-      if (isSelector(s)) lostCase = true;
+      if (isSelector(s)) lostCase = lostCase === 'held' || !isMaybe(s) ? 'held' : 'maybe';
     }
     return lostCase;
   };
@@ -830,12 +856,18 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
     // would split the states that widening joins).
     // A word read at a lost offset counts too: as a number, a later SHR would lose it (Codex
     // WH-AI R33b 3).
-    const isWord = (t) => t !== undefined && (t.startsWith('CD0:') || t === WIDENED_WORD || t === WIDENED_OFFSET);
+    const pureWord = (t) => t.startsWith('CD0:') || t === WIDENED_WORD || t === WIDENED_OFFSET;
+    const isWord = (t) => t !== undefined && (pureWord(t) || t === WIDENED_MIXED);
     prior.word = stack.map((t, i) => Boolean(prior.word && prior.word[i]) || isWord(t) || isWord(prior.stack[i]));
+    // Whether a slot ever held something other than a calldata word here (a constant, a number):
+    // with `word` it widens to `WM`, which may be either (Codex WH-AI R36 3).
+    const isNum = (t) => t !== undefined && !pureWord(t);
+    prior.num = stack.map((t, i) => Boolean(prior.num && prior.num[i]) || isNum(t) || isNum(prior.stack[i]));
     // The record keeps this stack from now on: the count follows its size (Neon substitute R1 4).
     store(sizeOf(stack) - sizeOf(prior.stack));
     prior.stack = stack;
     kept.word = prior.word;
+    kept.num = prior.num;
     return kept;
   };
   // A JUMPDEST with more than WIDEN_STATES distinct stacks (independent branches
@@ -895,7 +927,8 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
     return stack.map((t, i) => {
       if (kept[i]) return t;
       if (t === 'CDS' || t.startsWith('G:')) lengthLost = true;
-      return kept.word && kept.word[i] ? WIDENED_WORD : WIDENED;
+      if (!(kept.word && kept.word[i])) return WIDENED;
+      return kept.num && kept.num[i] ? WIDENED_MIXED : WIDENED_WORD;
     });
   };
   while (work.length) {
@@ -1054,7 +1087,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         // Widening took the shift, the calldata word, or both, of what may be the selector's
         // extraction. A word read at a lost offset gives a selector that may not be one
         // (`S:w`, see the cases); a widened number is never the calldata word.
-        if (value === WIDENED_WORD && (hasValue(shift, 'e0') || isWidened(shift))) lost = true;
+        if ((value === WIDENED_WORD || value === WIDENED_MIXED) && (hasValue(shift, 'e0') || isWidened(shift))) lost = true;
         // Only a shift by exactly 224 leaves four bytes (Codex WH-AI R35 2).
         if (value === WIDENED_OFFSET && hasValue(shift, 'e0')) stack.push(guard === NO_GUARD && entry ? 'S:x' : 'S:w');
         else if ((value.startsWith('CD0:') || value === WIDENED_OFFSET) && isWidened(shift)) stack.push('S:v');
@@ -1065,7 +1098,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         if (b === undefined) break;
         // The quotient already fits in 32 bits: it is the selector, with or without a mask.
         const divisor = hasValue(b, TWO_POW_224.slice(2)) || isWidened(b);
-        if (a === WIDENED_WORD && divisor) lost = true;
+        if ((a === WIDENED_WORD || a === WIDENED_MIXED) && divisor) lost = true;
         if (a === WIDENED_OFFSET && hasValue(b, TWO_POW_224.slice(2))) stack.push(guard === NO_GUARD && entry ? 'S:x' : 'S:w');
         else if ((a.startsWith('CD0:') || a === WIDENED_OFFSET) && isWidened(b)) stack.push('S:v');
         else stack.push(a.startsWith('CD0:') && hasValue(b, TWO_POW_224.slice(2)) ? extracted(a, guard === NO_GUARD && entry) : lengthFrom(guard, [a, b]));
@@ -1074,8 +1107,10 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const b = pop();
         if (b === undefined) break;
         const masked = (x, y) => isSelector(x) && hasValue(y, 'ffffffff');
+        // A mask leaves four bytes: `S:v` becomes `S:y` (Codex WH-AI R36 4).
+        const narrowed = (x) => (x === 'S:v' ? 'S:y' : x);
         lostCompare(guard, a, b);
-        stack.push(masked(a, b) ? a : masked(b, a) ? b : lengthFrom(guard, [a, b]));
+        stack.push(masked(a, b) ? narrowed(a) : masked(b, a) ? narrowed(b) : lengthFrom(guard, [a, b]));
       } else if (op === 0x14 || op === 0x03) { // EQ, SUB
         const a = pop();
         const b = pop();
@@ -1088,12 +1123,13 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         const q = (x, c) => `Q:${constValue(c).padStart(8, '0')}:${polarity}:${x.slice(2)}`;
         if (compares(a, b)) stack.push(q(a, b));
         else if (compares(b, a)) stack.push(q(b, a));
-        else if (lostCase) stack.push(`L:${polarity}`);
+        else if (lostCase) stack.push(lostCase === 'held' ? `L:${polarity}` : `L:${polarity}:m`);
         else if ([a, b].some(isMaybe) && [a, b].some(isWideConst)) {
           // A word read at a lost offset, shifted to four bytes, never equals a wider constant (Opus
-          // R33-3): EQ is 0 and SUB non-zero (Codex WH-AI R35 3); `S:v`, shifted by a lost amount, may.
+          // R33-3): EQ is 0 and SUB non-zero (Codex WH-AI R35 3); `S:v`, shifted by a lost amount, may,
+          // and so may a comparison of one, since a SUB result is a full word (Codex WH-AI R36 1).
           // Neither is the selector the dispatcher holds.
-          const narrow = !a.endsWith('v') && !b.endsWith('v');
+          const narrow = [a, b].every((x) => !isMaybe(x) || isNarrowMaybe(x));
           stack.push(!narrow ? WIDENED : op === 0x14 ? 'K:' : WIDENED_NONZERO);
         }
         else if ((isSelector(a) && isWideConst(b)) || (isWideConst(a) && isSelector(b))) {
@@ -1112,7 +1148,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
         else if (a.startsWith('Q:')) {
           const [, sel, polarity, mark] = a.split(':');
           stack.push(`Q:${sel}:${polarity === 'e' ? 'n' : 'e'}:${mark}`);
-        } else if (a.startsWith('L:')) stack.push(a === 'L:e' ? 'L:n' : 'L:e');
+        } else if (a.startsWith('L:')) stack.push(a.replace(/^L:[en]/, a[2] === 'e' ? 'L:n' : 'L:e'));
         else if (a === WIDENED_NONZERO) stack.push('K:');
         else stack.push(computedFrom(a));
       } else if (op === 0x56) { // JUMP
@@ -1207,7 +1243,7 @@ function dispatchedSelectors(code, budget = DISPATCH_STEP_BUDGET, options = {}) 
           const lostConstant = cond.startsWith('L:');
           const polarity = lostConstant ? a1 : a2;
           if (!lostConstant) {
-            if (guard === LONG || guard === BODY || cond.endsWith('x') || cond.endsWith('v')) hidden.add(a1);
+            if (guard === LONG || guard === BODY || cond.endsWith('x') || shiftedByLost(cond)) hidden.add(a1);
             else unguarded.add(a1);
           }
           entry = entry ? 'l' : false;

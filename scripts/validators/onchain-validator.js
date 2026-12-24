@@ -469,7 +469,8 @@ async function checkToken(url, token, fetchImpl, timeoutMs) {
  *     implementation can be swapped without touching the shell hash. This cannot
  *     be bypassed by omitting implCodeHash from the JSON — the chain itself
  *     reports the non-zero slot.
- * If the slot is zero (not a proxy) → implCodeHash is not expected; no check.
+ * If the slot is zero (not a proxy) → implCodeHash must be absent; a declared
+ * implCodeHash is a HARD ERROR (implementation cleared or address substituted).
  *
  * Returns { errors: string[], warnings: string[] }.
  */

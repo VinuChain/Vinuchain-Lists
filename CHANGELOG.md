@@ -97,13 +97,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number never is; a lost number compared with it, which with no guard, on a selector
   extracted past the entry, counts only when the dispatcher guard may have been lost; a jump
   destination; two calldata values compared with each other, such as two payload fields, a
-  field and `msg.sig`, or a raw calldata word and `msg.sig`, are never a case; a calldata word,
+  field and `msg.sig`, or a raw calldata word and `msg.sig`, are never a case, while a slot that
+  widening joined from a calldata word and a number may be either, so it is a lost number; a
+  calldata word,
   at a lost offset or not, shifted or divided by a lost amount, such as a fallback's `w >> i` in
   a loop, may be the selector and may be wider than four bytes, so a lost number compared with
-  it is lost, a case on it is hidden, and a path keeps going while one still waits for its
+  it is lost, a case on it is hidden (masked to four bytes, it no longer equals a wider
+  constant), and a path keeps going while one still waits for its
   comparison after the selector itself was consumed; the selector compared with a lost number
   may be a case on a lost constant, so its matched side is a possible function body where no
-  case counts; and,
+  case counts, while a value that may be the selector compared with one is no dispatcher state,
+  so a path before the guard goes on to it; and,
   for only the selectors of the cases it set aside, a case on a word read at a lost offset where
   the dispatcher's cases count (behind the guard or at the unguarded entry) and every case on
   the matched side of a case on such a word, with a guard or without one, which may be a
@@ -117,7 +121,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a jump before it, while another selector with no case still reads as missing (a word read at a
   lost offset may be a payload field, so it is otherwise a lost number: storing, popping or
   range-testing it neither ends nor narrows the dispatcher, shifted by exactly 224 bits it never
-  equals a constant wider than four bytes (EQ is 0 and SUB non-zero), and a case on it is followed
+  equals a constant wider than four bytes (EQ is 0 and SUB non-zero; a SUB of it with a
+  constant is a full word, so a comparison of that may), and a case on it is followed
   both ways); or arithmetic, other than the dispatcher's
   own operations, on a lost value that reaches the selector, a case or a range, while
   arithmetic that does not continues (of the dispatcher's operations, `EQ`, `SUB` and `AND`

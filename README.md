@@ -82,8 +82,10 @@ hard error, regardless of whether `codeHash` matches. `decimals()` is always a h
 check too. A cleanly-decoded but mismatching `symbol()` or `name()` is also a hard
 error — that is the phishing-substitution signal this validator exists to catch.
 
-**`implCodeHash`** (optional, on contract and token entries) adds depth for EIP-1967
-transparent/UUPS proxies. When present, the validator reads the implementation slot
+**`implCodeHash`** (on contract and token entries) adds depth for EIP-1967
+transparent/UUPS proxies. It is **required** when the address is an EIP-1967 proxy (its
+implementation slot is non-zero), and must be absent otherwise: `npm run validate:onchain`
+hard-errors either way. When present, the validator reads the implementation slot
 (`0x360894…`) via `eth_getStorageAt` and hard-errors if the implementation address's
 bytecode keccak256 differs from the pinned value — catching an implementation upgrade
 or replacement that leaves the proxy shell's `codeHash` unchanged.
@@ -219,8 +221,9 @@ To add a new contract to an existing project (e.g., `vinuswap`):
 3. **Add ABI:** `contracts/{project}/NewContract_abi.json`
 
 4. **Pin the bytecode:** `npm run capture:codehashes` writes each new entry's `codeHash` (and
-   `implCodeHash` for an EIP-1967 proxy) from the live chain. Delete the placeholder first: the
-   script leaves an existing pin as it is.
+   `implCodeHash` for an EIP-1967 proxy) from the live chain. Delete both placeholder hashes
+   first (`codeHash`, and `implCodeHash` if you copied it): the script leaves an existing pin as
+   it is, and the on-chain check rejects an `implCodeHash` on an address that is not a proxy.
 
 5. **Validate:** `npm run validate`
 
@@ -310,7 +313,8 @@ Each token submission requires **two files** in `tokens/{address}/`:
 ```
 
 Notes: `description` is 10-500 characters. `implCodeHash` pins an EIP-1967 proxy token's
-implementation (see above; `npm run capture:codehashes` fills it in). `project` refers to
+implementation: required for a proxy, absent otherwise (see above; `npm run capture:codehashes`
+fills it in, and the value shown is a placeholder). `project` refers to
 `contracts/{project-slug}/`. `logoURI` is an HTTPS URL; prefer this repository's own copy of
 your logo (see "Logo hosting" below) over a third-party host. `support` must not use a
 disposable email domain. `redFlags` are structured warnings with evidence.
@@ -327,7 +331,9 @@ disposable email domain. `redFlags` are structured warnings with evidence.
 1. Fork this repository
 2. Create directory: `tokens/{address}/`
 3. Create file: `tokens/{address}/{address}.json`, and add the logo file
-4. Pin the bytecode: `npm run capture:codehashes` (leave `codeHash` out first)
+4. Pin the bytecode: `npm run capture:codehashes` (remove both placeholder hashes, `codeHash`
+   and `implCodeHash`, first; the script keeps an existing pin, and fills `implCodeHash` in only
+   for an EIP-1967 proxy)
 5. Run validation: `npm run validate`
 6. Create pull request with your changes
 
@@ -385,7 +391,7 @@ contracts/{project-slug}/
 | `type` | One of the contract types below |
 | `chainId` | Required: 207 = mainnet, 206 = testnet |
 | `codeHash` | Required bytecode-type pin (see above); `npm run capture:codehashes` fills it in, so the value shown is a placeholder |
-| `implCodeHash` | Optional EIP-1967 implementation pin (proxy contracts) |
+| `implCodeHash` | EIP-1967 implementation pin: required when the address is an EIP-1967 proxy, absent otherwise; `npm run capture:codehashes` fills it in, so the value shown is a placeholder |
 | `generation` | Optional: omit it for the current deployment; `legacy-YYYY-MM` for a superseded one |
 | `artifact` | Optional: the name of the `.sol` and `_abi.json` files when they differ from `name` |
 
@@ -467,7 +473,10 @@ version, gated on `npm run validate`, the on-chain cross-check and the package l
 checks pass. When one fails (an RPC outage, say, or rate limiting the checks' pacing and
 retries do not absorb), nothing is released, and the unreleased changes go out with the next
 push to `main` whose checks pass, a docs-only push included, since the comparison is with the
-last release rather than the previous push; re-running the workflow also retries — which matters, because a pinned artifact that silently
+last release rather than the previous push. When the latest release or its recorded commit
+cannot be read (no release yet, or an API error), the workflow releases without the comparison.
+A push run only releases while its commit is still the tip of `main`, so re-running an older run after `main` has moved on skips instead of
+publishing older data under a newer version; re-running the latest run retries — which matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
 address) long after `main` has corrected it. Pushing a `v*` tag by hand still
 cuts that exact version, and the workflow can also be run manually from the
@@ -569,8 +578,10 @@ allTokens.forEach(token => {
 - `chainId` - 207 (mainnet) or 206 (testnet)
 - `codeHash` - keccak256 of the deployed bytecode (`npm run capture:codehashes`)
 
+**Conditional JSON Fields:**
+- `implCodeHash` - EIP-1967 implementation pin: required for a proxy token, rejected otherwise
+
 **Optional JSON Fields:**
-- `implCodeHash` - EIP-1967 implementation pin for a proxy token
 - `project` - Reference to contracts/{project-slug} if token has contracts
 - `logoURI` - Optional external HTTPS URL to logo (physical file is REQUIRED)
 - `website` - Official website (HTTPS only)
