@@ -140,9 +140,13 @@ function viemChain(chain) {
   return out;
 }
 
+// Registry text placed inside a generated JSDoc comment: a `*/` in a schema-valid name or URL would
+// end the comment early and break the build (Neon substitute R8 3).
+const docText = (value) => String(value).replace(/\*\//g, '*\\/');
+
 function chainsModule(model) {
   const consts = model.chains.map(
-    c => `/** ${c.name} (chain ${c.id}). Shaped like a viem \`Chain\`, so it can be passed to defineChain/createConfig. */\nexport const ${c.key} = ${lit(viemChain(c))} as const;\n`
+    c => `/** ${docText(c.name)} (chain ${c.id}). Shaped like a viem \`Chain\`, so it can be passed to defineChain/createConfig. */\nexport const ${c.key} = ${lit(viemChain(c))} as const;\n`
   );
   return `${HEADER}
 ${consts.join('\n')}
@@ -205,7 +209,7 @@ function contractsModule(model) {
   const slugs = Object.keys(model.projects);
   const consts = slugs.map(slug => {
     const p = model.projects[slug];
-    return `/** ${p.name} (${p.website}) — every deployment listed in contracts/${slug}/info.json. */\nexport const ${slugIdent(slug)}Contracts = ${lit(p.contracts)} as const satisfies readonly RegistryContract[];\n`;
+    return `/** ${docText(p.name)} (${docText(p.website)}) — every deployment listed in contracts/${slug}/info.json. */\nexport const ${slugIdent(slug)}Contracts = ${lit(p.contracts)} as const satisfies readonly RegistryContract[];\n`;
   });
   return `${HEADER}
 import type { Generation, RegistryContract } from './types.mjs';

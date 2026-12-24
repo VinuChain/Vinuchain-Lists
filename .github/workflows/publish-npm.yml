@@ -176,6 +176,17 @@ jobs:
             *)   echo "NPM_TAG_ARGS=" >> "$GITHUB_ENV" ;;
           esac
 
+      # Publish only @vinu/registry: whatever manifest reaches main and whatever the credential
+      # allows, a different package name stops here (Neon substitute R8 5).
+      - name: Check package name
+        run: |
+          set -euo pipefail
+          NAME="$(node -p "require('./package.json').name")"
+          if [ "${NAME}" != "@vinu/registry" ]; then
+            echo "::error::package.json names '${NAME}'; this workflow publishes only @vinu/registry."
+            exit 1
+          fi
+
       - name: Publish
         env:
           # npm tries trusted publishing (OIDC) first and falls back to this token, which is

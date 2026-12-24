@@ -475,8 +475,10 @@ retries do not absorb), nothing is released, and the unreleased changes go out w
 push to `main` whose checks pass, a docs-only push included, since the comparison is with the
 last release rather than the previous push. When the latest release or its recorded commit
 cannot be read (no release yet, or an API error), the workflow releases without the comparison.
-A push run only releases while its commit is still the tip of `main`, so re-running an older run after `main` has moved on skips instead of
-publishing older data under a newer version; re-running the latest run retries — which matters, because a pinned artifact that silently
+A push run always releases the current tip of `main`: re-running an older run after `main` has moved on
+releases the tip rather than older data under a newer version, and a run whose commit stops being
+the tip before it publishes deletes its draft and leaves the release to the newer push's run;
+re-running a run retries — which matters, because a pinned artifact that silently
 rots is worse than no artifact at all: it keeps serving data (a logo URL, an
 address) long after `main` has corrected it. Pushing a `v*` tag by hand still
 cuts that exact version, and the workflow can also be run manually from the

@@ -193,19 +193,23 @@ function archivePreviousActiveContract(contracts, previousKey, record) {
 
 const sameAddress = (a, b) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
 
+// Fields that describe one deployment's bytecode: they never carry over to another address.
+const DEPLOYMENT_FACTS = ['codeHash', 'implCodeHash', 'artifact'];
+
 /**
  * A row updated by `patch`. Facts about the old contract never survive onto a new
- * one: when the address changes, `codeHash` comes only from the patch (dropped if
- * the patch has none, so validate:onchain reports it missing instead of checking a
- * stale pin). When the address is unchanged, a curated `artifact` on the row (one
- * that matches what that deployment actually runs) is kept.
+ * one: when the address changes, `codeHash`, `implCodeHash` and `artifact` come only
+ * from the patch (each is dropped if the patch has none, so validate:onchain reports a
+ * missing pin instead of checking a stale one). When the address is unchanged, a
+ * curated `artifact` on the row (one that matches what that deployment actually runs)
+ * is kept.
  */
 function mergeInfoContract(row, patch) {
   const next = { ...row, ...patch };
   if (sameAddress(row.address, patch.address)) {
     if (row.artifact) next.artifact = row.artifact;
-  } else if (patch.codeHash === undefined) {
-    delete next.codeHash;
+  } else {
+    for (const key of DEPLOYMENT_FACTS) if (patch[key] === undefined) delete next[key];
   }
   for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];
   return next;

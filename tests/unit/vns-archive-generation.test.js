@@ -129,6 +129,12 @@ describe('VNS info.json row updates (Codex WH-AI R5-4)', () => {
     // No pin for the new contract: the stale one is dropped, not kept.
     expect(mergeInfoContract(row, { address: B })).to.not.have.property('codeHash');
     expect(mergeInfoContract(row, { address: B, codeHash: undefined })).to.not.have.property('codeHash');
+    // Nor the old implementation pin or artifact (Neon substitute R8 7).
+    const proxied = { ...row, implCodeHash: OLD_HASH };
+    const moved = mergeInfoContract(proxied, { address: B, codeHash: NEW_HASH });
+    expect(moved).to.not.have.property('implCodeHash');
+    expect(moved).to.not.have.property('artifact');
+    expect(mergeInfoContract(proxied, { address: B, codeHash: NEW_HASH, implCodeHash: NEW_HASH, artifact: 'X' })).to.include({ implCodeHash: NEW_HASH, artifact: 'X' });
   });
 
   it("keeps a curated artifact for the same deployment, and takes the patch's for a new one", () => {

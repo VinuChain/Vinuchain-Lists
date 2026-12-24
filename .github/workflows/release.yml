@@ -95,19 +95,21 @@ jobs:
             exit 0
           fi
 
-          # A re-run keeps its original event's commit. Release a main push only
-          # while that commit is still the tip of main: otherwise re-running an
-          # older run after main moved on could publish older registry data under
-          # a newer patch version and mark it latest. The newer push's own run
-          # (queued in this concurrency group) compares with the last release and
-          # carries any change the skipped run held. A failed lookup fails the
-          # step (pipefail), so nothing is released on a guess.
-          MAIN_TIP="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          # A re-run keeps its original event's commit. A main push always
+          # releases the current tip of main, never an older commit: re-running
+          # an older run after main moved on would otherwise publish older
+          # registry data under a newer patch version and mark it latest, and
+          # skipping instead could leave the tip unreleased, because a re-run
+          # can replace the tip's own pending run in this concurrency group
+          # (Neon substitute R7 1, R8 1). So a stale run moves to the tip and
+          # compares that with the last release. A failed fetch fails the step,
+          # so nothing is released on a guess.
+          git fetch --no-tags --quiet origin refs/heads/main
+          MAIN_TIP="$(git rev-parse FETCH_HEAD)"
           HEAD_COMMIT="$(git rev-parse HEAD)"
           if [ "${MAIN_TIP}" != "${HEAD_COMMIT}" ]; then
-            echo "proceed=false" >> "$GITHUB_OUTPUT"
-            echo "Stale run: ${HEAD_COMMIT} is no longer the tip of main (${MAIN_TIP}); skipping release."
-            exit 0
+            git checkout --quiet --detach "${MAIN_TIP}"
+            echo "Stale run: ${HEAD_COMMIT} is no longer the tip of main; releasing the tip ${MAIN_TIP} instead."
           fi
 
           # Compare the current tree with the commit represented by the latest
@@ -171,6 +173,14 @@ jobs:
           DELETED: ${{ github.event.deleted }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
+
+      # The commit this run releases: the event's own commit, or, for a stale
+      # main push, the tip the gate moved to. Every later step uses this, not
+      # github.sha.
+      - name: Record release commit
+        id: commit
+        if: steps.gate.outputs.proceed == 'true'
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Resolve release version
         id: version
@@ -454,7 +464,7 @@ jobs:
           echo "Claimed ${CANDIDATE} at ${COMMIT_SHA}."
         env:
           TAG: ${{ steps.version.outputs.tag }}
-          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha || github.sha }}
           INPUT_VERSION: ${{ inputs.version }}
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
@@ -550,7 +560,7 @@ jobs:
           echo "Created owned draft release ${RELEASE_ID} for ${TAG}."
         env:
           TAG: ${{ steps.reserve.outputs.tag || steps.version.outputs.tag }}
-          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha || github.sha }}
           RUN_MARKER: Automated registry release from ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -615,8 +625,27 @@ jobs:
           RELEASE_ID: ${{ steps.draft.outputs.release_id }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha || github.sha }}
         run: |
           set -euo pipefail
+
+          # An automatic release must still be the tip of main when it becomes
+          # visible: main can move while this run validates and uploads, and a
+          # tag or manual run (another concurrency group) can publish newer data
+          # meanwhile (Neon substitute R8 2). If main moved, fail here: the
+          # cleanup step deletes this run's draft and frees its tag, and the
+          # newer push's run, queued in this group, releases the new tip.
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE}" = "branch" ]; then
+            git fetch --no-tags --quiet origin refs/heads/main
+            MAIN_TIP="$(git rev-parse FETCH_HEAD)"
+            if [ "${MAIN_TIP}" != "${COMMIT_SHA}" ]; then
+              echo "::error::main moved to ${MAIN_TIP} while this run prepared ${COMMIT_SHA}; not publishing stale data."
+              exit 1
+            fi
+          fi
+
           RESPONSE="$(mktemp)"
           set +e
           HTTP_STATUS="$(curl -sS -o "${RESPONSE}" -w '%{http_code}' \
@@ -668,7 +697,7 @@ jobs:
         if: always() && steps.gate.outputs.proceed == 'true' && steps.publish.outcome != 'success' && (steps.draft.outcome != 'skipped' || steps.reserve.outputs.reserved == 'true')
         env:
           TAG: ${{ steps.reserve.outputs.tag || steps.version.outputs.tag }}
-          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_SHA: ${{ steps.commit.outputs.sha || github.sha }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_ID: ${{ steps.draft.outputs.release_id }}
