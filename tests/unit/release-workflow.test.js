@@ -25,7 +25,12 @@ describe('release workflow safety', () => {
       'capture("(?m)^Registry commit: (?<sha>[0-9a-fA-F]{40})$")',
     );
     expect(workflow).to.include('.target_commitish // empty');
+    // --no-renames: a file moved out of a watched folder must count as a
+    // change there (Neon substitute R17 2).
     expect(workflow).to.include(
+      'git diff --no-renames --name-only "${RELEASE_COMMIT}^{commit}" HEAD',
+    );
+    expect(workflow).to.not.include(
       'git diff --name-only "${RELEASE_COMMIT}^{commit}" HEAD',
     );
     expect(workflow).to.not.include(
