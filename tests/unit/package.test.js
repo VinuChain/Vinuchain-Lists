@@ -1109,8 +1109,9 @@ describe('@vinu/registry package', function () {
       }
       // Codex WH-AI R37b 5: the mixed slot shifted by 224 may be the selector, so a case on it is hidden, and the
       // dispatcher behind it may be that case's body: f()'s case there is hidden, not counted. 1ad3555 marked the
-      // result lost but pushed a number, so f() read as present at 17 and 18, though on Hardhat f() reverts for
-      // every input tried (the word at 4 set to 0 to 4, 20 or 103, short calldata, all ones).
+      // result lost but pushed a number, so f() read as present at 17 and 18, though on Hardhat no input reaches
+      // the 42-returning body: f() reverts with the word at 4 set to 0, 1, 3, 4, 20 or 103, with short calldata or
+      // all ones, and with the word at 4 set to 2 it returns empty from the helper's STOP (Codex WH-AI R38 8).
       const shifted = (n) => pv.dispatchedSelectors(crowd(n, ['6326121ff0'], ['60e01c63e2179b8e1415'], false, [GUARD], { firstWord: true }));
       expect(shifted(16).has('26121ff0')).to.equal(false);
       for (const n of [17, 18]) {
@@ -1446,9 +1447,13 @@ describe('@vinu/registry package', function () {
       ];
       // R36 1 (Hardhat: f() returns 42, g() reverts). After a 100-step countdown, q = shr(224, calldataload(4 + i))
       // is a payload field; (not(0) - (q - 1)) is zero for q = 0. A SUB result is a full word, so `q - 1` against a
-      // wide constant is no four-byte value: the path goes on and f() is present (4a06306: f missing).
+      // wide constant is no four-byte value (4a06306 read f() as missing). Since Codex WH-AI R38 1 and 2 the
+      // differences are exact: not(0) - (q - 1) is 0 - q, so the code is `require(q == 0)` on a payload field before
+      // the dispatcher, and the dispatcher on its matched side may be a function body, as for `subField` below: f()'s
+      // case there is hidden, so the check is incomplete rather than missing (1ad3555 and 11387bb read it as present).
       const sub = '0x600436106100355760645b600190038061000a576004013560e01c600190035f1903610035575f3560e01c6326121ff014610039575b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
-      expect(pv.selectorCoverage(fg, sub)).to.deep.equal({ present: ['f'], missing: ['g'], total: 2 });
+      expect(pv.dispatchedSelectors(sub).hidden.has('26121ff0')).to.equal(true);
+      expect(() => pv.selectorCoverage(fg, sub)).to.throw(/incomplete, not a missing selector/);
       // R36 2 (Hardhat: f() returns 42, g() reverts). Before the guard, a payload field compared with a lost loop
       // number (EQ) is no dispatcher state: the path reaches the exact guard and f() is present (4a06306: missing).
       const eq = '0x346100395760645b600190038061000757806004013560e01c90600101146100395760043610610039575f3560e01c6326121ff01461003d575b5f80fd5b602a5f5260205ff35b602b5f5260205ff3';
@@ -1560,6 +1565,49 @@ describe('@vinu/registry package', function () {
       for (const code of ['0x60806040525f80600490505b610194811015603c575f813560e01c9050818160269190607a565b83189250506004816036919060b2565b9050600b565b50805f819055005b5f819050919050565b7f4e487b71000000000000000000000000000000000000000000000000000000005f52601160045260245ffd5b5f6082826044565b9150608b836044565b92508282026097816044565b9150828204841483151760ab5760aa604d565b5b5092915050565b5f60ba826044565b915060c3836044565b925082820190508082111560d85760d7604d565b5b9291505056fea264697066735822122019a648f98c143a2f21cafa477c33626b22f74cf86b84e84d0dfd4a0dc2a5d8d264736f6c63430008180033', '0x5f6004805b6101948210601157825f55005b9091823560e01c9083820291808304851490151715604c571891818101809111603957906004565b601182634e487b7160e01b5f525260245ffd5b601183634e487b7160e01b5f525260245ffdfea26469706673582212202e302d98c66515d8351aac1c7ff37ebb75483d37bf3c68538b81bb9e05961bf964736f6c63430008180033']) {
         expect(pv.dispatchedSelectors(code).lost).to.equal(false);
         expect(pv.selectorCoverage([fg[0]], code).missing).to.deep.equal(['f']);
+      }
+    });
+
+    it('keeps a difference\'s direction, decides true/false results through SUB, LT and masks, and joins constant shifts (Codex WH-AI R38 1 to 6, Opus R37-1 to R37-3)', () => {
+      const found = (code) => [...pv.dispatchedSelectors(code)];
+      // R38 1, R37-1: `sub(c, sel) == k` is sel = c - k. Hardhat: `sub(0x26121fef, sel) == 1` returns 42 for 0x26121fee
+      // only; `sub(0x26121ff1, sel) == 1` for f() only; `sub(0x26121ff2, sel) == 2` for f(), with g() returning 43
+      // (11387bb read 0x26121fee, 0x26121ff2 and 0x26121ff4 as present instead).
+      expect(found('0x6004361060245760015f3560e01c6326121fef0314601b575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121fee']);
+      expect(found('0x6004361060245760015f3560e01c6326121ff10314601b575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121ff0']);
+      for (const code of ['0x600436106037575f3560e01c6002816326121ff20314602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x600436106037575f3560e01c6002816326121ff20314602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal(['26121ff0', 'e2179b8e']);
+      // R38 2: the ADD form with a wide constant stays the exact difference. `add(sel, not(0xffffffff)) == 0` is never
+      // true (Hardhat: every call returns 7), and equal to f - 2^32 it is f() (Hardhat: f() returns 42).
+      expect(found('0x600436106037575f3560e01c5f63ffffffff1982011460215760075f5260205ff35b6326121ff014602e575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal([]);
+      expect(found('0x600436106029575f3560e01c63ffffffff190163d9ede00f19146020575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121ff0']);
+      // R38 3 and 5: `and(eq(sel, 1), 2)`, `lt(eq(sel, 1), 0)`, `eq(gt(sel, 123), 2)` and `eq(and(sel, 0xff), 0x100)` are
+      // never true (Hardhat: every call returns 7), so f()'s case behind each is unreachable (11387bb: f() present).
+      for (const code of ['0x600436106034575f3560e01c60026001821416601e5760075f5260205ff35b6326121ff014602b575f80fd5b602a5f5260205ff35b5f80fd', '0x600436106033575f3560e01c5f6001821410601d5760075f5260205ff35b6326121ff014602a575f80fd5b602a5f5260205ff35b5f80fd', '0x600436106034575f3560e01c6002607b821114601e5760075f5260205ff35b6326121ff014602b575f80fd5b602a5f5260205ff35b5f80fd', '0x600436106035575f3560e01c61010060ff821614601f5760075f5260205ff35b6326121ff014602c575f80fd5b602a5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal([]);
+      // R38 4, R37-3: `iszero(lt(eq(sel, f), 1))` and `iszero(sub(eq(sel, f), 1))` are `eq(sel, f)` (Hardhat: f() returns
+      // 42); `iszero(eq(eq(sel, f), 0))` too (solc without the optimizer writes it as a SUB).
+      for (const code of ['0x6004361060255760016326121ff05f3560e01c141015601c575f80fd5b602a5f5260205ff35b5f80fd', '0x6004361060255760016326121ff05f3560e01c140315601c575f80fd5b602a5f5260205ff35b5f80fd', '0x600436106023575f6326121ff0813560e01c1403601a575f80fd5b602a5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal(['26121ff0']);
+      // R37-3: a revert unless `eq(sel, f) == 1`, `sub(sel, f - 1) == 1` or `lt(eq(sel, f), 1) == 0` leaves only f, so g()'s
+      // case after it is unreachable (Hardhat: g() reverts; 11387bb: g() present). f() has a case, so it is counted.
+      for (const code of ['0x600436106032575f3560e01c60016326121ff0821403602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b5f80fd5b5f80fd', '0x60043610602e575f3560e01c60016326121ff0821403602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b5f80fd', '0x600436106032575f3560e01c60016326121fef820303602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b5f80fd5b5f80fd', '0x600436106032575f3560e01c60016326121ff0821410602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b5f80fd5b5f80fd', '0x60043610602e575f3560e01c60016326121ff0821410602e5763e2179b8e146025575f80fd5b602b5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal(['26121ff0']);
+      // Mutation checks (Hardhat: f() returns 42 and g() 43 for each): `sub(iszero(eq(sel, f)), 1)` jumps on a match;
+      // `sub(1, eq(sel, f))` jumps on no match; `add(sub(sel, f + 2), 2)` and `add(sub(f - 2, sel), 2)` tested for zero
+      // are `eq(sel, f)`. g()'s case after each is reached, so both count.
+      for (const code of ['0x600436106039575f3560e01c806001906326121ff014150360305763e2179b8e146027575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x600436106041575f3560e01c806326121ff01460010360225750602a5f5260205ff35b63e2179b8e14602f575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x600436106039575f3560e01c806326121ff290036002011560305763e2179b8e146027575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd', '0x600436106038575f3560e01c806326121fee0360020115602f5763e2179b8e146026575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd']) expect(found(code)).to.deep.equal(['26121ff0', 'e2179b8e']);
+      // A length or range test equal to 0 is its negation: the guard `eq(lt(calldatasize(), 4), 0)` (Hardhat: f() returns
+      // 42), and `eq(lt(sel, 0x30000000), 0)` leading to an upper half whose case for f is unreachable (Hardhat: f()
+      // reverts, 0x11111111 returns 43).
+      expect(found('0x600436105f14600c575f80fd5b5f3560e01c6326121ff014601e575f80fd5b602a5f5260205ff3')).to.deep.equal(['26121ff0']);
+      expect(found('0x600436106044575f3560e01c80633000000090105f146025576311111111146032575f80fd5b6326121ff014603b575f80fd5b602b5f5260205ff35b602a5f5260205ff35b5f80fd')).to.deep.equal(['11111111']);
+      // R38 6: `shr(8, shr(216, calldataload(0)))` is the selector (Hardhat: f() returns 42; 11387bb: f() missing).
+      expect(found('0x600436106024576326121ff05f3560d81c60081c14601b575f80fd5b602a5f5260205ff35b5f80fd')).to.deep.equal(['26121ff0']);
+      // R38 7: `add(shr(224, calldataload(i)), 0)` after a countdown keeps the field (identity), so f()'s case is hidden.
+      expect([...pv.dispatchedSelectors('0x600436106033576064805b602a575f6326121ff0913560e01c01146021575f80fd5b602a5f5260205ff35b6001900380600a565b5f80fd').hidden]).to.deep.equal(['26121ff0']);
+      // R37-2 (Hardhat: f() returns 42): a body entered on a payload field before a lost guard (its bound counted down by
+      // a loop) may hide the dispatcher, so a field compared there with a lost number is lost: incomplete, not missing.
+      for (const code of ['0x6064805b60545734605057600481013610604c576326121ff08101813560e01c146027575f80fd5b63e2179b8e600482013560e01c9101146044575b602a5f5260205ff35b60018055603b565b5f80fd5b5f80fd5b6001900380600356', '0x6064805b604e5734604a5760048101803610604a576326121ff08201823560e01c146028575f80fd5b63e2179b8e903560e01c9101146042575b602a5f5260205ff35b600180556039565b5f80fd5b5f190180600356']) {
+        const r = pv.dispatchedSelectors(code);
+        expect([...r]).to.deep.equal([]);
+        expect(r.lost).to.equal(true);
       }
     });
 

@@ -126,11 +126,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   equals a constant wider than four bytes (EQ is 0 and SUB non-zero; a SUB of it with a
   constant is a full word, so a comparison of that may), and a case on it is followed
   both ways; any value whose largest value is known, four bytes, 1 for a true/false comparison
-  result, or a mask's value for a masked unknown, compared with a larger constant is decided, so
-  a branch no input takes is not followed; a SUB result, or the optimizer's ADD of the negated
-  constant, is the full difference, and one equal to k is the selector equal to c + k; a
-  true/false result masked with an odd constant, or tested above 0, is itself; and
-  arithmetic that leaves the selector as it is, such as `shr(0, sel)`, keeps it); or arithmetic, other than the dispatcher's
+  result or a range or length test, or a mask's value for a masked unknown or a selector masked
+  below four bytes, compared with a larger constant is decided, so a branch no input takes is
+  not followed; a SUB result, or an ADD of the selector and any constant, is the exact
+  difference, in its direction (sel - c or c - sel), so one equal to k is the selector equal to
+  c + k (or c - k), and one plus or less a constant is another difference; a true/false result
+  compared with 0 or 1, less 0 or 1, taken from 1, below 1 or above 0, or masked with an odd or
+  even constant, is folded; nothing is below 0; the word shifted by constants that add up to
+  224 bits is the selector; and arithmetic that leaves the selector as it is, such as
+  `shr(0, sel)`, keeps it); or arithmetic, other than the dispatcher's
   own operations, on a lost value that reaches the selector, a case or a range, while
   arithmetic that does not continues (of the dispatcher's operations, `EQ`, `SUB` and `AND`
   of the selector and a lost number are lost, `DIV` and `SHR` only on the selector's word,
@@ -146,8 +150,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the first was popped (a range check, then a fresh extraction, with the optimizer off), or read
   at a lost offset after a branch with no guard and compared with a lost value while the guard
   was lost too (a `callvalue()` check, then a loop counting both), or stored before the guard,
-  or compared in a case before the guard after a `callvalue()` check and a loop (all
-  hand-written, tracked in #126); a jump whose destination is unknown but not lost
+  or compared in a case before the guard after a `callvalue()` check and a loop, or computed by
+  arithmetic other than an identity or an ADD or SUB of a constant (a MUL, say) on a word read
+  at a lost offset (all hand-written, tracked in #126); a jump whose destination is unknown but not lost
   (computed from values the check does not model) ends the path, so cases behind it read as
   missing; and a function
   the optimizer compiles away (solc 0.8.28 via-IR drops a revert-only function into the
