@@ -271,6 +271,10 @@ describe('@vinu/registry package', function () {
     it('scans the metadata too, so a selector in code that looks like metadata is found', () => {
       // A real trailer after the code leaves the code's selectors as they are.
       expect(pv.selectorCoverage(abi, '0x63cc7a262e50' + REAL_METADATA).present).to.deep.equal(['stakedToken']);
+      // The trailer itself is scanned: `63 cc7a262e` in place of four bytes of a real IPFS hash reads
+      // as stakedToken (the documented limit). The removed decoder skipped it (Codex WH-AI R47 1).
+      const hashed = REAL_METADATA.replace('9d4fb54d6e', '63cc7a262e');
+      expect(pv.selectorCoverage(abi, '0x5f5ffd' + hashed).present).to.deep.equal(['stakedToken']);
       // Rounds 43 to 46: code shaped like a solc metadata trailer hid a real PUSH4 from the metadata
       // decoder this scan used to have (Codex WH-AI R43 1, R44 1, R45 1, R46 2; Neon substitute R14 1;
       // Opus R42-2, R44-2, R45-1, R45-3). With the whole code scanned, each one is found.
