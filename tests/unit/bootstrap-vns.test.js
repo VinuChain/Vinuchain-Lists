@@ -8,6 +8,7 @@
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { expect } = require('chai');
+const { Wallet, keccak256 } = require('ethers');
 
 const ROOT = path.join(__dirname, '..', '..');
 const SCRIPT = path.join(ROOT, 'scripts', 'bootstrap-vns.js');
@@ -15,7 +16,7 @@ const NO_NETWORK = path.join(ROOT, 'tests', 'helpers', 'no-network.js');
 const STUB = path.join(ROOT, 'tests', 'helpers', 'stub-chain.js');
 const MAINNET_STATE = path.join(ROOT, 'contracts', 'vns', 'deployment-mainnet.json');
 const TESTNET_STATE = path.join(ROOT, 'contracts', 'vns', 'deployment-testnet-bootstrap.json');
-const { arg, checkArgv, requireGateways, requireMetadataUri, requireInitialAnswer, ignoredFlags, gatewayMismatch, LOCAL_BATCH_GATEWAY } = require(SCRIPT);
+const { arg, checkArgv, requireGateways, requireMetadataUri, requireInitialAnswer, ignoredFlags, gatewayMismatch, State, sendOnce, LOCAL_BATCH_GATEWAY } = require(SCRIPT);
 
 function run(...args) {
   return runWith([], {}, ...args);
@@ -235,6 +236,41 @@ describe('bootstrap-vns.js --gateway-url', function () {
       expect(r.stdout).to.not.match(/\[02-/);
     });
 
+    it('exits 1 when the checks after a --send run fail, and 0 when they pass', () => {
+      const { id, namehash, AbiCoder } = require('ethers');
+      const state = JSON.parse(fs.readFileSync(TESTNET_STATE, 'utf8')).contracts;
+      const calls = Object.fromEntries([
+        ['owner(bytes32)', 'address', state.BaseRegistrarImplementation.address],
+        ['baseNode()', 'bytes32', namehash('vinu')],
+        ['paused()', 'bool', false],
+        ['rentPrice(string,uint256)', 'tuple(uint256,uint256)', [1n, 0n]],
+        ['controllers(address)', 'bool', true],
+        ['locked(bytes32)', 'bool', false],
+      ].map(([sig, type, value]) => [id(sig).slice(0, 10), AbiCoder.defaultAbiCoder().encode([type], [value])]));
+      const send = overrides => runWith(
+        [STUB],
+        { STUB_GATEWAYS: '["https://g.example/"]', STUB_CALLS: JSON.stringify({ ...calls, ...overrides }) },
+        '--network', 'testnet', '--gateway-url', 'https://g.example/', '--send'
+      );
+      const before = fs.readFileSync(TESTNET_STATE, 'utf8');
+
+      expectStatus(send({}), 0);
+      // Every check fails at once: wrong values, a zero price, and reads the node refuses.
+      const zero = `0x${'0'.repeat(64)}`;
+      const refused = { error: { code: -32005, message: 'rate limit exceeded' } };
+      const r = send(Object.fromEntries([
+        ['owner(bytes32)', zero],
+        ['baseNode()', refused],
+        ['paused()', `0x${'0'.repeat(63)}1`],
+        ['rentPrice(string,uint256)', zero + zero.slice(2)],
+        ['controllers(address)', zero],
+        ['locked(bytes32)', refused],
+      ].map(([sig, value]) => [id(sig).slice(0, 10), value])));
+      expectStatus(r, 1);
+      expect(r.stderr).to.include('verification failed: registry.owner(vinu), baseRegistrar.baseNode, controller.paused(), rentPrice(14 chars, 1y), root.controllers(admin), root.locked(vinu)\n');
+      expect(fs.readFileSync(TESTNET_STATE, 'utf8')).to.equal(before);
+    });
+
     it('refuses --initial-answer and --metadata-uri when their steps are done, before any connection or key read', () => {
       // No stub: the refusal must come before the network and the keys.
       const before = fs.readFileSync(TESTNET_STATE, 'utf8');
@@ -305,6 +341,105 @@ describe('bootstrap-vns.js --gateway-url', function () {
       const r = runWith([STUB], { STUB_CHAIN_ID: '206', STUB_HIDE_STATE: 'deployment-mainnet.json' }, '--network', 'mainnet', '--gateway-url', 'https://g.example/');
       expectStatus(r, 1);
       expect(r.stderr).to.include('RPC is chain 206, expected 207 for mainnet');
+    });
+  });
+
+  describe('State and sendOnce', () => {
+    const fs = require('fs');
+    let dir, file;
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'vns-state-'));
+      file = path.join(dir, 'state.json');
+    });
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    // The script's own sending path runs on a real EVM in tests/hardhat/bootstrap-vns.hh.test.js.
+    // This fake holds the cases a local chain cannot produce. `mined` maps a hash to its status.
+    const wallet = new Wallet(`0x${'5'.repeat(64)}`);
+    const signTx = tx => wallet.signTransaction({ nonce: 0, gasLimit: 21000n, gasPrice: 1n, chainId: 206, ...tx });
+    const fakeSigner = (mined, known = {}) => {
+      const sent = [];
+      return {
+        sent,
+        address: wallet.address,
+        populateTransaction: async tx => ({ ...tx, nonce: 9 }),
+        signTransaction: signTx,
+        provider: {
+          getTransactionReceipt: async hash => (hash in mined ? { hash, status: mined[hash] } : null),
+          getTransaction: async hash => known[hash] || null,
+          broadcastTransaction: async raw => {
+            if (known.refuse) throw new Error('nonce too low');
+            sent.push(raw);
+            return { wait: async () => ({ hash: keccak256(raw), status: 1 }) };
+          },
+        },
+      };
+    };
+    const request = { to: `0x${'11'.repeat(20)}`, data: '0x1234' };
+    const BB = `0x${'bb'.repeat(32)}`;
+    const REVERTED = `0x${'cc'.repeat(32)}`;
+
+    it('writes the chain id and constants that the lock and transfer scripts read, and refuses another chain', () => {
+      new State(file, 207).record('01-x', {});
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const testnet = require('../../contracts/vns/deployment-testnet.json');
+      expect(saved.chainId).to.equal(207);
+      expect(saved.constants).to.deep.equal(testnet.constants);
+      expect(() => new State(file, 206)).to.throw('is for chain 207, not 206');
+    });
+
+    it('sends a new transaction when the earlier one reverted', async () => {
+      const state = new State(file, 206);
+      const raw = await signTx(request);
+      state.submit('03-x', { hash: keccak256(raw), raw });
+      const signer = fakeSigner({ [keccak256(raw)]: 0 });
+      const receipt = await sendOnce(state, '03-x', signer, request);
+      expect(signer.sent).to.have.length(1);
+      expect(signer.sent[0]).to.not.equal(raw);
+      expect(state.submitted('03-x')).to.deep.equal({ hash: receipt.hash, raw: signer.sent[0] });
+    });
+
+    it('takes a replacement whose hash was put in by hand only if it does the same, mined or not', async () => {
+      const state = new State(file, 206);
+      const raw = await signTx(request);
+      state.submit('03-x', { hash: keccak256(raw), raw });
+      const stuck = await sendOnce(state, '03-x', fakeSigner({}, { refuse: true }), request).catch(e => e);
+      expect(stuck.message).to.include('(nonce too low)').and.to.include('replace "hash" with that one\'s hash');
+
+      state.submit('03-x', { hash: BB, raw });
+      for (const [mined, how] of [[{ [BB]: 1 }, 'already sent'], [{}, 'signed, and may have been sent,']]) {
+        const known = other => ({ [BB]: { ...request, from: wallet.address, wait: async () => ({ hash: BB, status: 1 }), ...other } });
+        const same = fakeSigner(mined, known());
+        expect(await sendOnce(state, '03-x', same, request)).to.deep.equal({ hash: BB, status: 1 });
+        expect(same.sent).to.have.length(0);
+        for (const other of [{ data: '0x' }, { to: null }, { from: `0x${'22'.repeat(20)}` }]) {
+          const signer = fakeSigner(mined, known(other));
+          const error = await sendOnce(state, '03-x', signer, request).catch(e => e);
+          expect(error.message).to.include(`${how} as ${BB}, with other arguments or another key`);
+          expect(signer.sent).to.have.length(0);
+        }
+      }
+    });
+
+    it('sends nothing for an unknown hash, an entry that is only a hash, or changed arguments', async () => {
+      const raw = await signTx(request);
+      const own = { hash: keccak256(raw), raw };
+      for (const [entry, wanted, message] of [
+        [{ hash: BB, raw }, request, `the RPC does not have transaction ${BB}`],
+        [BB, request, 'must be an object whose "hash"'],
+        [{ raw }, request, 'must be an object whose "hash"'],
+        [{ hash: '', raw }, { ...request, data: '0x99' }, 'must be an object whose "hash"'],
+        [{ hash: REVERTED, raw }, request, `already sent as ${REVERTED}, with other arguments`],
+        [own, { ...request, data: '0x99' }, `only if the chain does not know that hash and nonce 0 of ${wallet.address} is unused`],
+      ]) {
+        const state = new State(file, 206);
+        state.submit('03-x', entry);
+        const signer = fakeSigner({ [REVERTED]: 0 }, { [REVERTED]: { ...request, data: '0x', from: wallet.address } });
+        const error = await sendOnce(state, '03-x', signer, wanted).catch(e => e);
+        expect(error.message).to.include(message);
+        expect(signer.sent).to.have.length(0);
+        expect(JSON.parse(fs.readFileSync(file, 'utf8')).submitted['03-x']).to.deep.equal(entry);
+      }
     });
   });
 

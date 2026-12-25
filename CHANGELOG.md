@@ -289,6 +289,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comments: `PoolFactory` no longer counts as `Pool`.
 - `build:marketplace` fails on an unreadable `info.json` or missing, empty or unknown `networks`,
   instead of leaving the app out.
+- `scripts/bootstrap-vns.js` exits 1 when a check after a `--send` run fails, and also checks
+  `controller.paused()`, `root.controllers(admin)` and `gateways()`. Each transaction is saved before
+  it is sent, so a run that stops while sending or waiting never sends a second one, and a re-run
+  with other flags is refused. Its state file now holds the chain ID and constants that
+  `lock-vinu-root.js` and `transfer-vns-ownership.js` need.
+- `scripts/transfer-vns-ownership.js` requires `EXPECTED_CURRENT_OWNER`, and exits 2 when an
+  `owner()` read, estimate or transfer fails, a contract named in `--targets` is skipped, or nothing
+  was moved while some contract has another owner. It refuses unknown arguments and `--targets`, and
+  `--send` without a key, and shows the contracts before it asks for confirmation. The dry-run
+  estimate now works.
 
 ### Removed
 
