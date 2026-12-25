@@ -31,9 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   square PNG or WebP of at most 100 KB whose bytes match its type. Logos in `assets/apps/` (VinuSwap's app icon and
   the VinuNFT mark); the others use the VinuChain mark, `assets/vc.png`.
 - `labels/labels.json` (schema `schemas/labels.schema.json`): names for addresses that are not
-  tokens or contract rows, starting with the VinuRepublic project wallet on mainnet. Each must be
-  checksummed, listed once per chain and not already in the registry on that chain, with valid
-  links; `validate:package:live` checks that a mainnet account label has no code. Not in the package.
+  tokens, contract rows or VinuSwap pools, starting with the VinuRepublic project wallet on
+  mainnet. Each must be checksummed, listed once per chain and not already in the registry on that
+  chain, with valid links; `validate:package:live` checks that a mainnet account label has no code.
+  Not in the package.
 - `npm run validate` also checks `registry/*.json` and `labels/labels.json` against their schemas.
 - `docs/consumers.md` says which version line wins when the package and the token list differ.
 - `@vinu/registry` package: typed, tree-shakeable ESM (`lib/*.mjs` + `.d.mts`) generated
@@ -49,8 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for superseded deployments). The legacy-2024-09 and legacy-2024-06 VinuSwap factory,
   router, position manager and quoter are now listed, with code hashes, and the legacy-2024-06
   position descriptor (legacy-2024-09 has none).
-- `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address pairs,
-  an address verified and blacklisted on the same chain, named with both files, and strict ABI
+- `npm run validate:package` (schemas, EIP-55 checksums, duplicate symbol and address pairs, an
+  address verified and blacklisted on the same chain, named with both files, and strict ABI
   parsing) and `npm run validate:package:live` (read-only: every chain's RPCs probed for its own
   `eth_chainId`, then a comparison with VinuChain mainnet and testnet: `eth_getCode`/codeHash of
   every contract row on either chain, Controller `defaultTickSpacing`, and the function selectors
@@ -59,39 +60,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any row's code, proxy slot or implementation code), the rows not yet checked are skipped with a
   warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`), keeping the errors
   already found; every live check adds to one error list, and malformed data inside a row's
-  EIP-1967 proxy check (the slot or the implementation's code) is an error on that row and the
-  later rows are still checked (exit 1); an RPC listed for a chain that fails its probe is an
+  EIP-1967 proxy check (the slot or the implementation's code), in one read of a listed VinuSwap
+  pool, in the code of a labelled account or a blacklisted address, or in an explorer's answer is
+  an error on that item and the later ones are still checked (exit 1), as is a null answer for a
+  row's own code, which counts as no code; an RPC listed for a chain that fails its probe is an
   error or warning like any other; an exception that stops the run (a failed mainnet read during
-  the checks, or malformed data anywhere else: code at a row's own address, a chain head, an ABI
-  that does not parse, an undecodable fee-tier answer) makes the CLI print the error list, then
-  the failure and what was being checked, say the remaining checks did not run, and exit 2 (on
-  mainnet, a failed proxy-slot or implementation read used to be reported as one more error,
-  exit 1; other failed reads already exited 2, without the errors found before them); contract
-  rows on chain 206 with no chain 206 in `registry/chains.json` are an error; and an RPC
-  override list in which an endpoint tried before the healthy one answers another chain's ID, or
-  a malformed chain ID or block number, is an error for both live checks and for `npm run
-  capture:codehashes`, which used to skip the chain as an outage, not hidden by the healthy
-  fallback;
-  ABIs with no contract row, such as `VinuSwapPool`,
-  `TieredDiscount` and `WETH9`, are not compared). The validation, release and npm publish
-  workflows run both live checks with a 3000 ms retry backoff (`ONCHAIN_RPC_RETRY_BASE_MS`), and
-  the package live check also with 3000 ms between requests (`PACKAGE_LIVE_PACE_MS`), because the
-  public RPC answers HTTP 429 at the 250 ms defaults. The selector check is a linear scan: it
-  walks the whole code one instruction at a time (push data is never read as code) and collects
-  every PUSH0 to PUSH4 value as a 4-byte constant (shorter pushes
+  the checks, or malformed data anywhere else: a code answer at a row's own address that is
+  neither null nor valid, a chain head, an ABI that does not parse, an undecodable fee-tier answer,
+  an undecodable Multicall3 answer or completeness `getPool` answer) makes the CLI print the error
+  list, then the failure and what was being checked, say the remaining checks did not run, and exit
+  2 (on mainnet, a failed proxy-slot or implementation read used to be reported as one more error,
+  exit 1; other failed reads already exited 2, without the errors found before them); contract rows
+  on chain 206 with no chain 206 in `registry/chains.json` are an error; and an RPC override list in
+  which an endpoint tried before the healthy one answers another chain's ID, or a malformed chain ID
+  or block number, is an error for both live checks and for `npm run capture:codehashes`, which used
+  to skip the chain as an outage, not hidden by the healthy fallback; ABIs with no contract row,
+  such as `VinuSwapPool`, `TieredDiscount` and `WETH9`, are not compared). The validation, release
+  and npm publish workflows run both live checks with a 3000 ms retry backoff
+  (`ONCHAIN_RPC_RETRY_BASE_MS`), and the package live check also with 3000 ms between requests
+  (`PACKAGE_LIVE_PACE_MS`), because the public RPC answers HTTP 429 at the 250 ms defaults. The
+  selector check is a linear scan: it walks the whole code one instruction at a time (push data is
+  never read as code) and collects every PUSH0 to PUSH4 value as a 4-byte constant (shorter pushes
   left-padded, so selectors with leading zero bytes are found). Fewer than half of an ABI's
   selectors present is an error (wrong ABI or wrong address), and so is any missing one (an ABI
-  listing functions the code lacks), on both chains. It
-  finds a constant that appears in the code, not a function that is dispatched: a selector the
-  code only uses as data reads present (one it passes to another contract, and every selector of
-  a child whose creation code it embeds: a VinuSwap factory carries all 26 pool selectors), so a
-  wrong ABI whose every selector appears as a constant in the code passes.
-  The pinned `codeHash` ties a row's address to its exact bytecode but says nothing about the ABI
-  attached to it, so a wrong ABI on a row whose address and code are right is caught only by
-  this check or by review. The Solidity metadata at the end of the code is scanned too, so a
-  constant in it can read as present; it cannot shift the instructions before it. A proxy is
-  checked against its shell and EIP-1967 implementation together, using the bytes whose code hashes were just checked, read once, so an
-  upgrade between two reads cannot make the two checks cover different code.
+  listing functions the code lacks), on both chains. It finds a constant that appears in the code,
+  not a function that is dispatched: a selector the code only uses as data reads present (one it
+  passes to another contract, and every selector of a child whose creation code it embeds: a
+  VinuSwap factory carries all 26 pool selectors), so a wrong ABI whose every selector appears as a
+  constant in the code passes. The pinned `codeHash` ties a row's address to its exact bytecode but
+  says nothing about the ABI attached to it, so a wrong ABI on a row whose address and code are
+  right is caught only by this check or by review. The Solidity metadata at the end of the code is
+  scanned too, so a constant in it can read as present; it cannot shift the instructions before it.
+  A proxy is checked against its shell and EIP-1967 implementation together, using the bytes whose
+  code hashes were just checked, read once, so an upgrade between two reads cannot make the two
+  checks cover different code.
 - `getTokenStatus` returns `'blacklisted'` before `'verified'`, so a token in both lists fails
   safe.
 - `requireContract(project, name, filter)`: like `getContract`, but throws when the row is
@@ -118,6 +120,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`legacy-YYYY-01` to `-12`).
 - `docs/consumers.md`: which export to import for each kind of data, with notes for migrating an
   app and for readers of `info.json`.
+- `registry/vinuswap-pools.json` and its schema: the 43 VinuSwap pools whose two tokens are both
+  registry tokens (37 current, 5 legacy-2024-06, 1 legacy-2024-09), exported as `vinuswapPools` and
+  `getPool(tokenA, tokenB, fee, generation)`, typed with `VinuswapGeneration` (the generations with
+  a factory). `validate:package` derives each address with CREATE2 from its generation's factory;
+  `validate:package:live` reads each pool's factory, tokens, fee and tick spacing and the factory's
+  `getPool` (an address with no pool is an error on that row), and warns about any pool a factory
+  reports for two registry tokens at a recorded fee tier that is neither listed nor on the pool
+  blacklist. Both go through Multicall3 `aggregate3`, a few calls in all. Pools pairing a
+  blacklisted or unlisted token are not listed.
+- `poolInitCodeHashes` in `registry/vinuswap.json` and the package: the pool init code hash of each
+  generation's factory (`poolInitCodeHash` is unchanged and equals `poolInitCodeHashes.current`).
+  `validate:package` requires one for every generation with a factory, and a factory for every hash.
 - Manual `publish-npm.yml` workflow (dry run by default). A read-only check job validates, tests
   and packs; a separate publish job, the only one with an OIDC token, runs only for a real publish
   from main in the `npm` environment (restrict its deployment branches to main). It publishes with

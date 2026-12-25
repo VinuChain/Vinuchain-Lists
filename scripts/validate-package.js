@@ -5,7 +5,8 @@
  *
  *   node scripts/validate-package.js          off-chain: schemas, checksums, duplicates, ABIs,
  *                                             VinuSwap roles, explorer API bases, native logo, apps,
- *                                             labels
+ *                                             labels, VinuSwap pools (CREATE2) and pool init code
+ *                                             hashes
  *   node scripts/validate-package.js --live   also checks live, read-only: probes every listed RPC
  *                                             of every chain for that chain's eth_chainId (a
  *                                             mainnet failure, a wrong chain or a malformed answer
@@ -14,24 +15,32 @@
  *                                             contract row's code, pinned code hashes and EIP-1967
  *                                             implementations, and compares its ABI's selectors
  *                                             with the 4-byte constants the deployed code pushes, a
- *                                             linear scan (any missing selector is an error). A
- *                                             testnet outage, at the start or partway, skips the
- *                                             rows not yet checked with a warning (an error with
+ *                                             linear scan (any missing selector is an error). Reads
+ *                                             each listed VinuSwap pool and its factory's getPool
+ *                                             through Multicall3, and warns about any pool of two
+ *                                             registry tokens at a recorded fee tier that is
+ *                                             neither listed nor blacklisted. A testnet outage, at
+ *                                             the start or partway, skips the rows not yet checked
+ *                                             with a warning (an error with
  *                                             ONCHAIN_STRICT_TESTNET=1). RPC methods: eth_chainId,
  *                                             eth_blockNumber, eth_getCode, eth_getStorageAt,
- *                                             eth_call. A labelled mainnet account must have no code.
- *                                             Then fetches each chain's explorer site,
+ *                                             eth_call. A labelled mainnet account must have no
+ *                                             code. Then fetches each chain's explorer site,
  *                                             `<apiUrl>?module=stats&action=coinsupply` and
  *                                             `<restApiUrl>/stats`: each must answer 200 with no
  *                                             redirect, after retrying a 429, a 5xx or a dropped
- *                                             connection (a testnet outage, 5xx or 429 is a warning).
+ *                                             connection (a testnet outage, 5xx or 429 is a
+ *                                             warning).
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
- * Malformed data inside a row's EIP-1967 proxy check (its slot or its implementation's code) is a
- * failed check (1). An exception that stops the live run (a failed mainnet read, or malformed data
- * anywhere else) is fatal (2), printed after every error found before it. A listed RPC that fails
- * its probe is an error or a warning, not an exception that stops the run.
+ * Malformed data is a failed check (1) in a row's EIP-1967 proxy check (its slot or its
+ * implementation's code), one read of a listed VinuSwap pool, the code of a labelled account or a
+ * blacklisted address, and an explorer's answer; a null answer for a row's own code counts as no
+ * code, also a failed check. An exception that stops the live run (a failed mainnet read, or
+ * malformed data anywhere else, including an undecodable Multicall3 answer or completeness getPool
+ * answer) is fatal (2), printed after every error found before it. A listed RPC that fails its
+ * probe is an error or a warning, not an exception that stops the run.
  */
 
 const { EXIT_CODES } = require('./utils/constants');
@@ -51,7 +60,7 @@ async function main() {
     console.error(`\n${errors.length} off-chain package check(s) failed.`);
     process.exit(EXIT_CODES.VALIDATION_ERROR);
   }
-  console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles, explorer API bases, native logo, apps, labels).');
+  console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles, explorer API bases, native logo, apps, labels, VinuSwap pools and init code hashes).');
 
   if (!live) return;
   console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207) and testnet (206):');
