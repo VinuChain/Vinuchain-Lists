@@ -51,6 +51,8 @@
  *
  * Testnet (206) RPC outages are tolerated: 206 checks are SKIPPED with a loud
  * warning rather than failing the run, because the public testnet RPC reboots.
+ * An RPC that still answers HTTP 429 after the retries is up, not down, so that
+ * fails the run instead of skipping the checks.
  * Mainnet (207) checks are always strict.
  */
 
@@ -118,9 +120,10 @@ function rpcUrlsForChain(chainId) {
 
 /**
  * Minimal JSON-RPC POST with an abort timeout and bounded backoff retries on
- * transient HTTP statuses (429/502/503/504). Returns the `result` field or
- * throws. Injectable `fetchImpl` keeps the module unit-testable without a
- * network.
+ * transient HTTP statuses (429/502/503/504), each retry logged to stderr. Returns
+ * the `result` field or throws; an error whose last answer was HTTP 429 carries
+ * `rateLimited`, so a caller can tell a rate limit from an outage. Injectable
+ * `fetchImpl` keeps the module unit-testable without a network.
  */
 async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
   const maxRetries = Math.max(0, DEFAULT_MAX_RETRIES);
@@ -138,10 +141,14 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
       if (!response.ok) {
         if (RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxRetries) {
           clearTimeout(timer);
-          await sleep(retryDelayMs(response, attempt, DEFAULT_RETRY_BASE_MS));
+          const delay = retryDelayMs(response, attempt, DEFAULT_RETRY_BASE_MS);
+          console.warn(`RETRY ${attempt + 1}/${maxRetries} ${method} at ${rpcOrigin(url)}: HTTP ${response.status}, waiting ${delay} ms`);
+          await sleep(delay);
           continue;
         }
-        throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
+        const err = new Error(`HTTP ${response.status} ${response.statusText}`.trim());
+        if (response.status === 429) err.rateLimited = true;
+        throw err;
       }
       let payload;
       try {
@@ -249,12 +256,14 @@ async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
   }
   const failures = [];
   let sawBadAnswer = false;
+  let sawRateLimit = false;
   for (const url of urls) {
     let healthy;
     try {
       healthy = await probeEndpoint(url, chainId, fetchImpl, timeoutMs);
     } catch (e) {
       if (e.badAnswer) sawBadAnswer = true;
+      if (e.rateLimited) sawRateLimit = true;
       failures.push(`${rpcOrigin(url)}: ${hideRpcUrl(e.message, url)}`);
       continue;
     }
@@ -267,6 +276,8 @@ async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
   // If any endpoint answered wrongly, this is a config or data error,
   // not an outage — propagate the flag so testnet tolerance does not hide it.
   if (sawBadAnswer) err.badAnswer = true;
+  // A rate-limited endpoint is up, so this is not an outage either.
+  if (sawRateLimit) err.rateLimited = true;
   throw err;
 }
 
@@ -397,7 +408,8 @@ async function checkToken(url, token, fetchImpl, timeoutMs) {
       instanceVerified = true;
     }
   } catch (e) {
-    warnings.push(`${label}: symbol() call failed (trying name() fallback): ${e.message}`);
+    // A rate limit is not a token without symbol(): name() must not turn it into a pass.
+    (e.rateLimited ? errors : warnings).push(`${label}: symbol() call failed (trying name() fallback): ${e.message}`);
   }
 
   // nameDecoded: true if name() returned any decodable string (match or not).
@@ -656,7 +668,8 @@ async function runOnchainChecks(options) {
       // endpoint answering with the wrong chainId or a malformed value
       // stays fatal even on testnet — otherwise a mis-set TESTNET_RPC_URL
       // pointing at mainnet would silently skip every 206 check and pass.
-      const tolerate = chainId === TESTNET_CHAIN_ID && !strictTestnet && !e.badAnswer;
+      // A rate limit that outlasts the retries stays fatal too: the endpoint is up (issue #167).
+      const tolerate = chainId === TESTNET_CHAIN_ID && !strictTestnet && !e.badAnswer && !e.rateLimited;
       if (tolerate) {
         skippedChains.push(chainId);
         warnings++;
@@ -669,6 +682,8 @@ async function runOnchainChecks(options) {
       }
       if (e.badAnswer) {
         (log.error || log.log)(`\n❌ Chain ${chainId} RPC is misconfigured (an endpoint answered another chain's ID or a malformed value): ${e.message}`);
+      } else if (e.rateLimited) {
+        (log.error || log.log)(`\n❌ Chain ${chainId} RPC still rate-limited (HTTP 429) after the retries; its entries were not checked: ${e.message}`);
       } else {
         (log.error || log.log)(`\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`);
       }

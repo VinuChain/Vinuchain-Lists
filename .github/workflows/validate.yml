@@ -116,7 +116,8 @@ jobs:
     # validator, in the right places: testnet (206) outages are skipped with a
     # loud warning, and each chain probes multiple RPC endpoints before
     # failing. A hard failure here means a real mismatch, a full mainnet RPC
-    # outage, a mainnet explorer outage that outlasts the retries, or, for a
+    # outage, an RPC (either chain's) still answering HTTP 429 after the retries,
+    # a mainnet explorer outage that outlasts the retries, or, for a
     # chain in registry/external-tokens.json, an RPC that answers another
     # chain's ID or every RPC refusing the reads — all are reasons not to merge
     # registry changes.

@@ -31,7 +31,8 @@
  * any pool a factory reports for two registry tokens at a recorded fee tier that is neither
  * listed nor blacklisted is a warning. The testnet rows are checked
  * last; when no testnet RPC answers, or it stops partway, the rows left are skipped
- * with a warning (an error with ONCHAIN_STRICT_TESTNET=1).
+ * with a warning (an error with ONCHAIN_STRICT_TESTNET=1, or when the RPC still answers
+ * HTTP 429 after the retries).
  *
  * Live, explorers (checkExplorersLive, read-only): each chain's explorer site, its
  * Etherscan-compatible API and its REST API must answer 200 with no redirect and the
@@ -585,15 +586,16 @@ async function checkRegistryLive(model, options = {}) {
     const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
     // Every chain's exported RPCs must answer its own chain ID (Neon substitute R1 2: a testnet
     // URL pointing at mainnet). Any failure on mainnet is an error; on another chain an
-    // endpoint answering the wrong chain or a malformed value is an error and an unreachable one
-    // a warning (testnet outages are not registry errors).
+    // endpoint answering the wrong chain or a malformed value, or still rate-limited after the
+    // retries, is an error and an unreachable one a warning (testnet outages are not registry
+    // errors).
     for (const chain of model.chains) {
       for (const rpc of chain.rpcUrls || []) {
         try {
           await onchain.probeEndpoint(rpc, chain.id, fetchImpl, timeoutMs);
           log(`ok   rpc ${rpc} (chain ${chain.id})`);
         } catch (e) {
-          if (chain.id === MAINNET || e.badAnswer) errors.push(`chain ${chain.id} rpcUrl ${rpc}: ${e.message}`);
+          if (chain.id === MAINNET || e.badAnswer || e.rateLimited) errors.push(`chain ${chain.id} rpcUrl ${rpc}: ${e.message}`);
           else warn(`chain ${chain.id} rpcUrl ${rpc} unreachable: ${e.message}`);
         }
       }
@@ -821,27 +823,28 @@ async function checkRegistryLive(model, options = {}) {
     // warning naming where it stopped, and errors already found stand. That is outage policy,
     // not error reporting: any other exception is handled as on mainnet (see the top). An RPC
     // answering another chain's ID or a malformed value is an error. ONCHAIN_STRICT_TESTNET=1
-    // makes an outage an error too, as it does for validate:onchain.
+    // makes an outage an error too, as it does for validate:onchain. An RPC that still answers
+    // HTTP 429 after the retries is up, not down: the rows are skipped, but as an error (issue #167).
     const testnet = model.chains.find(c => c.id === TESTNET);
     const testnetRows = Object.values(model.projects).some(p => p.contracts.some(c => c.chainId === TESTNET));
     // As for mainnet above: rows on a chain the registry has no metadata for cannot be checked,
     // which must not read as a pass (Codex review of #131, 6).
     if (!testnet && testnetRows) errors.push(`registry/chains.json has no chain ${TESTNET}, but contract rows are on it`);
     if (testnet) {
-      const outage = line => (strictTestnet ? errors.push(line) : warn(line));
+      const outage = (line, e) => (strictTestnet || e.rateLimited ? errors.push(line) : warn(line));
       let testnetUrl;
       try {
         testnetUrl = await onchain.resolveCheckedRpc(TESTNET, fetchImpl, timeoutMs);
       } catch (e) {
         if (e.badAnswer) errors.push(`chain ${TESTNET}: ${e.message}`);
-        else outage(`chain ${TESTNET} contract rows not checked: ${e.message}`);
+        else outage(`chain ${TESTNET} contract rows not checked: ${e.message}`, e);
       }
       if (testnetUrl) {
         try {
           await checkRows(testnetUrl, testnet);
         } catch (e) {
           if (!e.rpcFailure) throw e;
-          outage(`chain ${TESTNET} check stopped at ${checking}; it and the rows after it were not checked: ${e.message}`);
+          outage(`chain ${TESTNET} check stopped at ${checking}; it and the rows after it were not checked: ${e.message}`, e);
         }
       }
     }

@@ -82,8 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of each contract row's ABI against the deployed code; the testnet rows run after every mainnet
   check, and when no testnet RPC answers, or one stops answering partway (an RPC failure reading
   any row's code, proxy slot or implementation code), the rows not yet checked are skipped with a
-  warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`), keeping the errors
-  already found; every live check adds to one error list, and malformed data inside a row's
+  warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`, or when the RPC still
+  answers HTTP 429 after the retries), keeping the errors already found; every live check adds to one error list, and malformed data inside a row's
   EIP-1967 proxy check (the slot or the implementation's code), in one read of a listed VinuSwap
   pool, in the code of a labelled account or a blacklisted address, or in an explorer's answer is
   an error on that item and the later ones are still checked (exit 1), as is a null answer for a
@@ -189,6 +189,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A testnet RPC that still answers HTTP 429 after the retries now fails `validate:onchain` and
+  `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
+  (issue #167). The release and npm publish workflows run the same checks, so it holds those back
+  too. A testnet RPC that cannot be reached is still a warning. Each RPC retry is now logged to
+  stderr as a `RETRY` line with the method, the RPC's origin, the HTTP status and the delay.
 - Contact and website fields use the current vinuchain.org addresses: `hello@vinuchain.org`,
   and websites that answer without a redirect (`https://www.vinuchain.org`,
   `https://www.vinunft.org`, `https://www.vitainu.org`, `https://vinuchain.vinuswap.org`), and

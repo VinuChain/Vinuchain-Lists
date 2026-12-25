@@ -22,9 +22,10 @@
  *                                             neither listed nor blacklisted. A testnet outage, at
  *                                             the start or partway, skips the rows not yet checked
  *                                             with a warning (an error with
- *                                             ONCHAIN_STRICT_TESTNET=1). RPC methods: eth_chainId,
- *                                             eth_blockNumber, eth_getCode, eth_getStorageAt,
- *                                             eth_call. A labelled mainnet account must have no
+ *                                             ONCHAIN_STRICT_TESTNET=1, or when the RPC still
+ *                                             answers HTTP 429 after the retries). RPC methods:
+ *                                             eth_chainId, eth_blockNumber, eth_getCode,
+ *                                             eth_getStorageAt, eth_call. A labelled mainnet account must have no
  *                                             code. Then fetches each chain's explorer site,
  *                                             `<apiUrl>?module=stats&action=coinsupply` and
  *                                             `<restApiUrl>/stats`: each must answer 200 with no
