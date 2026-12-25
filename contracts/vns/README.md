@@ -123,11 +123,16 @@ the new USD curve into the enforced VC amount using the current
 `VinuUsdOracle` price.
 
 The companion operator script `scripts/update-vns-oracle.js` prices VC from
-CoinGecko and guarded VinuSwap V3 TWAP reads. Normal sends require both sources
-to be fresh and within the configured deviation threshold; single-source updates
-require an explicit emergency flag. The script preflights the target oracle
-chain ID, VinuSwap pricing chain ID, oracle identity, signer ownership, answer
-bounds, and expected max age before any send.
+CoinGecko and compares that with the VinuSwap V3 pools. The pools are advisory
+while they report only a spot price, as all three do today: a large difference
+is logged, and CoinGecko's price is used. If CoinGecko gives no price, the
+script uses the pools' price; on testnet it then refuses a move of more than
+20%, by hand too. If the pools can't be read or don't agree with each other, a
+send by hand stops unless it allows a single source (`allow_single_source` in
+the workflow, `VNS_ORACLE_ALLOW_SINGLE_SOURCE=1` in a local run). Scheduled runs
+always allow it. The script preflights the target oracle chain ID, VinuSwap
+pricing chain ID, oracle identity, signer ownership, answer bounds, and expected
+max age before any send.
 
 For read-only health checks, run `npm run vns:oracle:check`
 (`scripts/check-vns-oracle.js`) from the root of a Vinuchain-Lists checkout
