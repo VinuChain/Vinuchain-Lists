@@ -8,7 +8,10 @@ The namespace admin `0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd` signs **13 tran
 
 - [x] #157 is merged. Without it, the deploy can revert because the price source's label is too long.
 - [ ] #159 is merged, so the price is updated every hour instead of every four.
-- [ ] #161 is fixed, so a price move of more than 20% no longer stops scheduled updates.
+- [ ] #162 is merged, so a price move of more than 20% no longer stops scheduled updates (#161).
+- [ ] The failure alert is proven end to end. The `VNS_ORACLE_ALERT_ASSIGNEE` repository variable is set. A run of `vns-oracle-update` on `main` with `test_alert` opens an issue assigned to that account, the owner confirms that the notification arrived, and the next successful update closes the issue.
+- [ ] VinuChain-Landing#117 is live. Until then, every registration from the site reverts, on the new controller too, because the resolver trusts only the legacy controller (#132).
+- [ ] The VNS app's address change (VinuChain-Landing#194) is reviewed and ready. It needs at least 24 hours' notice of the date.
 - [ ] After #159, the current oracle's `AnswerUpdated` events show at least 3 days with no gap over 6 hours (#158). If they don't, move the update to a scheduler that doesn't skip runs first.
 
 **Why:** the current oracle accepts a price for 24 hours, the new one for 12. In the 90 days to 25 December 2026, 17 gaps between updates were longer than 12 hours. On the new oracle, each would have stopped registrations and renewals until the next update. In 14 of them no run had failed: GitHub had skipped scheduled runs. The other 3, including the two longest (15 and 17 days), contained runs that failed on the 20% limit.
@@ -23,7 +26,7 @@ The namespace admin `0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd` signs **13 tran
 | 4 | 48 | Deploy `StaticBulkRenewal` at `0xD67cB7047542E0EC3ea8c33463E13894e7e82670` | 462,160 |
 | 5 | 49 | Give the new `VinuUsdOracle` to the updater `0xD77b037c1F6F8Eb0D21629C97F6E330a7816557e` | 28,555 |
 | 6–9 | 50–53 | Allow the new controller on the base registrar, NameWrapper, ReverseRegistrar and DefaultReverseRegistrar | 190,777 |
-| **Gate** | | The updater has written a price to the new oracle, and the VNS app uses the new controller | |
+| **Gate** | | The updater has written a price to the new oracle, the VNS app uses the new controller, and a test registration on it has succeeded | |
 | 10–13 | 54–57 | Revoke the old controller `0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695` on the same four contracts | 103,178 |
 
 The total is about 5.32 million gas, or 0.14 VC at the rehearsal's gas price. The admin holds 98 VC.
@@ -60,8 +63,8 @@ The admin account must be in a wallet that the browser can reach: a hardware wal
 | T + 15 min | Owner | Sign steps 6–9 | `controllers(new)` is true on all four | Rollback A |
 | T + 20 min | Agent | Put the real transaction hashes and blocks in the follow-up pull request. Run `npm run validate:package:live`. | Every new row is complete and its code hash matches. The pull request's On-chain Cross-check, red until now because the contracts didn't exist, runs again and is **green**. Don't merge before that | Fix the record; the chain needs no change |
 | T + 45 min | Agent, with the owner's OK | Run `vns-oracle-update` by hand from the pull request's branch, in `send` mode | The new oracle's `updatedAt()` moves, and `npm run vns:oracle:check` passes | The old controller still works, so there is time. Fix and retry before T + 8 h |
-| T + 1 h | Agent | Merge the follow-up pull request and the VNS app change | The app quotes from the new controller; a test registration works | Revert the merge. The old oracle and controller still work |
-| T + 2 h | Owner | Sign steps 10–13 | `controllers(old)` is false on all four; the new ones are still true | Rollback B |
+| T + 1 h | Agent | Merge the follow-up pull request and the VNS app change | The app quotes from the new controller. The owner signs a test registration on it from prepared, simulated transactions, and it succeeds | Revert the merge. The old oracle and controller still work |
+| T + 2 h, and only after the test registration has succeeded | Owner | Sign steps 10–13. After that, a browser tab still open on the old app can't register until it is reloaded | `controllers(old)` is false on all four; the new ones are still true | Rollback B |
 | T + 6 h | Agent | Confirm that a **scheduled** run updated the new oracle | The run succeeded, and `updatedAt()` moved | Run it by hand before T + 12 h, then fix the schedule |
 | **T + 8 h** | Agent | **Decision point.** If the updater still can't write to the new oracle, don't sign steps 10–13 | | Rollback A. If steps 10–13 are already signed, Rollback B first |
 

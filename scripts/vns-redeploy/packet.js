@@ -43,7 +43,7 @@ function buildSteps({ admin, updater, firstNonce, contracts, price }) {
   const [oracle, premium, controller, bulk] = [0, 1, 2, 3].map(
     (i) => getCreateAddress({ from: admin, nonce: firstNonce + i }),
   );
-  const gate = 'Wait for the go-ahead: the updater has written a price to the new oracle, and the VNS app uses the new controller.';
+  const gate = 'Wait for the go-ahead: the updater has written a price to the new oracle, the VNS app uses the new controller, and a test registration on it has succeeded.';
 
   const create = (title, name, args, address) => ({
     title,
