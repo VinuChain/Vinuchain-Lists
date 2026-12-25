@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exactly those paths under the site; `validate:package:live` fetches each site,
   `<apiUrl>?module=stats&action=coinsupply` (a bare number) and `<restApiUrl>/stats` (a JSON
   object), each with no redirect, retrying a 429, 5xx or dropped connection first (a testnet
-  outage, 5xx or 429 is a warning). `docs/consumers.md` says which consumer uses which
+  outage or 5xx is a warning). `docs/consumers.md` says which consumer uses which
   base.
 - A native VC logo, `assets/vc.png` (the VinuChain icon listed in ethereum-lists, resized), as
   `nativeCurrency.logoURI` in `registry/chains.json` and `nativeCurrencyLogos` (by chain ID) in
@@ -82,8 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of each contract row's ABI against the deployed code; the testnet rows run after every mainnet
   check, and when no testnet RPC answers, or one stops answering partway (an RPC failure reading
   any row's code, proxy slot or implementation code), the rows not yet checked are skipped with a
-  warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`, or when the RPC still
-  answers HTTP 429 after the retries), keeping the errors already found; every live check adds to one error list, and malformed data inside a row's
+  warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`, or when the RPC is
+  still rate-limited after the retries), keeping the errors already found; every live check adds to one error list, and malformed data inside a row's
   EIP-1967 proxy check (the slot or the implementation's code), in one read of a listed VinuSwap
   pool, in the code of a labelled account or a blacklisted address, or in an explorer's answer is
   an error on that item and the later ones are still checked (exit 1), as is a null answer for a
@@ -189,11 +189,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- A testnet RPC that still answers HTTP 429 after the retries now fails `validate:onchain` and
+- A testnet RPC still rate-limited after the retries now fails `validate:onchain` and
   `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
-  (issue #167). The release and npm publish workflows run the same checks, so it holds those back
-  too. A testnet RPC that cannot be reached is still a warning. Each RPC retry is now logged to
-  stderr as a `RETRY` line with the method, the RPC's origin, the HTTP status and the delay.
+  (issue #167). A rate limit is HTTP 429 or a JSON-RPC error with code -32005 or 429, which is now
+  retried too. A testnet explorer that still answers 429 fails `validate:package:live` as well.
+  The release and npm publish workflows run the same checks, so it holds those back too. A testnet RPC that cannot be reached is still a warning. Each RPC retry is now logged to
+  stderr as a `RETRY` line with the method, the RPC's origin, the reason and the delay.
+- `capture:codehashes` retries like the live checks, and exits 1 when it leaves an entry without a
+  current pin, unless a testnet outage left that entry as it was. It used to exit 0 after a failed
+  read, on mainnet too (issue #167).
 - Contact and website fields use the current vinuchain.org addresses: `hello@vinuchain.org`,
   and websites that answer without a redirect (`https://www.vinuchain.org`,
   `https://www.vinunft.org`, `https://www.vitainu.org`, `https://vinuchain.vinuswap.org`), and

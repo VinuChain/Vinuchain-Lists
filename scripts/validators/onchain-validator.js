@@ -51,8 +51,8 @@
  *
  * Testnet (206) RPC outages are tolerated: 206 checks are SKIPPED with a loud
  * warning rather than failing the run, because the public testnet RPC reboots.
- * An RPC that still answers HTTP 429 after the retries is up, not down, so that
- * fails the run instead of skipping the checks.
+ * An RPC still rate-limited after the retries (HTTP 429, or a JSON-RPC rate-limit
+ * error) is up, not down, so that fails the run instead of skipping the checks.
  * Mainnet (207) checks are always strict.
  */
 
@@ -81,6 +81,9 @@ const EIP1967_IMPL_SLOT =
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.ONCHAIN_RPC_TIMEOUT_MS || 10_000);
 const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+// JSON-RPC error codes for a rate limit: EIP-1474's "limit exceeded", and 429 itself. Only the code
+// is compared, never the message: a revert's message repeats text the contract chose.
+const RATE_LIMIT_RPC_CODES = new Set([-32005, 429]);
 const DEFAULT_MAX_RETRIES = Number(process.env.ONCHAIN_RPC_MAX_RETRIES || 3);
 const DEFAULT_RETRY_BASE_MS = Number(process.env.ONCHAIN_RPC_RETRY_BASE_MS || 250);
 const MAX_RETRY_DELAY_MS = 5_000;
@@ -120,13 +123,18 @@ function rpcUrlsForChain(chainId) {
 
 /**
  * Minimal JSON-RPC POST with an abort timeout and bounded backoff retries on
- * transient HTTP statuses (429/502/503/504), each retry logged to stderr. Returns
- * the `result` field or throws; an error whose last answer was HTTP 429 carries
- * `rateLimited`, so a caller can tell a rate limit from an outage. Injectable
- * `fetchImpl` keeps the module unit-testable without a network.
+ * transient HTTP statuses (429/502/503/504) and JSON-RPC rate-limit errors, each
+ * retry logged to stderr. Returns the `result` field or throws; an error whose last
+ * answer was a rate limit carries `rateLimited`, so a caller can tell it from an
+ * outage. Injectable `fetchImpl` keeps the module unit-testable without a network.
  */
 async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
   const maxRetries = Math.max(0, DEFAULT_MAX_RETRIES);
+  const waitToRetry = async (response, attempt, reason) => {
+    const delay = retryDelayMs(response, attempt, DEFAULT_RETRY_BASE_MS);
+    console.warn(`RETRY ${attempt + 1}/${maxRetries} ${method} at ${rpcOrigin(url)}: ${reason}, waiting ${delay} ms`);
+    await sleep(delay);
+  };
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -141,9 +149,7 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
       if (!response.ok) {
         if (RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxRetries) {
           clearTimeout(timer);
-          const delay = retryDelayMs(response, attempt, DEFAULT_RETRY_BASE_MS);
-          console.warn(`RETRY ${attempt + 1}/${maxRetries} ${method} at ${rpcOrigin(url)}: HTTP ${response.status}, waiting ${delay} ms`);
-          await sleep(delay);
+          await waitToRetry(response, attempt, `HTTP ${response.status}`);
           continue;
         }
         const err = new Error(`HTTP ${response.status} ${response.statusText}`.trim());
@@ -158,9 +164,17 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
       }
       // A body of `null` is valid JSON with no result: a malformed answer, not an outage.
       if (payload?.error) {
-        throw new Error(
+        const rateLimited = RATE_LIMIT_RPC_CODES.has(payload.error.code);
+        if (rateLimited && attempt < maxRetries) {
+          clearTimeout(timer);
+          await waitToRetry(response, attempt, `JSON-RPC error ${payload.error.code}`);
+          continue;
+        }
+        const err = new Error(
           `${method} JSON-RPC error ${payload.error.code ?? 'unknown'}: ${payload.error.message ?? ''}`.trim()
         );
+        if (rateLimited) err.rateLimited = true;
+        throw err;
       }
       return payload?.result;
     } catch (e) {
@@ -683,7 +697,7 @@ async function runOnchainChecks(options) {
       if (e.badAnswer) {
         (log.error || log.log)(`\n❌ Chain ${chainId} RPC is misconfigured (an endpoint answered another chain's ID or a malformed value): ${e.message}`);
       } else if (e.rateLimited) {
-        (log.error || log.log)(`\n❌ Chain ${chainId} RPC still rate-limited (HTTP 429) after the retries; its entries were not checked: ${e.message}`);
+        (log.error || log.log)(`\n❌ Chain ${chainId} RPC still rate-limited after the retries; its entries were not checked: ${e.message}`);
       } else {
         (log.error || log.log)(`\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`);
       }

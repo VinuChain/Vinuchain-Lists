@@ -31,12 +31,13 @@
  * any pool a factory reports for two registry tokens at a recorded fee tier that is neither
  * listed nor blacklisted is a warning. The testnet rows are checked
  * last; when no testnet RPC answers, or it stops partway, the rows left are skipped
- * with a warning (an error with ONCHAIN_STRICT_TESTNET=1, or when the RPC still answers
- * HTTP 429 after the retries).
+ * with a warning (an error with ONCHAIN_STRICT_TESTNET=1, or when the RPC is still
+ * rate-limited after the retries).
  *
  * Live, explorers (checkExplorersLive, read-only): each chain's explorer site, its
  * Etherscan-compatible API and its REST API must answer 200 with no redirect and the
- * right body shape. A testnet outage is a warning, as for its RPCs.
+ * right body shape. A testnet outage is a warning and a lasting rate limit an error, as for
+ * its RPCs.
  *
  * Live (checkExternalTokensLive, read-only): every RPC listed in
  * registry/external-tokens.json must answer its chain's ID, and each token there is read
@@ -823,8 +824,8 @@ async function checkRegistryLive(model, options = {}) {
     // warning naming where it stopped, and errors already found stand. That is outage policy,
     // not error reporting: any other exception is handled as on mainnet (see the top). An RPC
     // answering another chain's ID or a malformed value is an error. ONCHAIN_STRICT_TESTNET=1
-    // makes an outage an error too, as it does for validate:onchain. An RPC that still answers
-    // HTTP 429 after the retries is up, not down: the rows are skipped, but as an error (issue #167).
+    // makes an outage an error too, as it does for validate:onchain. An RPC still
+    // rate-limited after the retries is up, not down: the rows are skipped, but as an error (issue #167).
     const testnet = model.chains.find(c => c.id === TESTNET);
     const testnetRows = Object.values(model.projects).some(p => p.contracts.some(c => c.chainId === TESTNET));
     // As for mainnet above: rows on a chain the registry has no metadata for cannot be checked,
@@ -867,8 +868,9 @@ async function checkRegistryLive(model, options = {}) {
 // object. The bare bases (/api answers 400, /api/v2 404) are not fetched: checkChains checks
 // their strings. A 429, any 5xx (the CDN in front reports origin faults as 520 to 524) or a
 // dropped connection is retried with backoff first.
-// On mainnet every failure is an error; on another chain an unreachable explorer, a 5xx or a 429
-// is a warning (an error with strictTestnet), and any other failure an error.
+// On mainnet every failure is an error; on another chain an unreachable explorer or a 5xx is a
+// warning (an error with strictTestnet), and any other failure an error, a 429 that outlasts the
+// retries included: that explorer is up, but the URLs the package exports went unchecked.
 async function checkExplorersLive(model, options = {}) {
   const onchain = require('./onchain-validator');
   const { fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = options;
@@ -915,8 +917,8 @@ async function checkExplorersLive(model, options = {}) {
           return value !== null && typeof value === 'object' && !Array.isArray(value);
         }, 'a JSON object'],
       ];
-      // A testnet outage is not a registry error (as for its RPCs): unreachable, a 5xx or a rate
-      // limit that outlasts the retries is a warning there, an error under strictTestnet.
+      // A testnet outage is not a registry error (as for its RPCs): unreachable or a 5xx after the
+      // retries is a warning there, an error under strictTestnet.
       const lenient = chain.id !== MAINNET && !strictTestnet;
       for (const [url, shapeOk, shape] of checks) {
         const label = `chain ${chain.id} explorer ${url}`;
@@ -928,7 +930,7 @@ async function checkExplorersLive(model, options = {}) {
           if (lenient) warn(line); else errors.push(line);
           continue;
         }
-        if (lenient && (res.status >= 500 || res.status === 429)) {
+        if (lenient && res.status >= 500) {
           warn(`${label}: answered ${res.status}`);
           continue;
         }

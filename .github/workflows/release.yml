@@ -310,7 +310,7 @@ jobs:
       # The public RPC seems to rate-limit bursts, so retries (HTTP 429, 502, 503, 504) back
       # off from 3000 ms and the package checks below pause 3000 ms before each contract row
       # and each later contract read, the settings #116 passed with. A testnet outage is a
-      # warning, but an RPC (either chain's) still answering 429 after the retries fails the
+      # warning, but an RPC or explorer (either chain's) still rate-limited after the retries fails the
       # release: a re-run or the next push to main releases once it clears.
       # The on-chain cross-check is the AUD-01 defense (substituted-but-
       # checksummed addresses); a release artifact must never ship without it.

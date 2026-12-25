@@ -21,7 +21,11 @@
  *
  * Testnet (206) entries whose RPC is unreachable are SKIPPED and reported as
  * left-unpinned rather than failing the run. Use --strict-testnet to make a
- * 206 outage fatal.
+ * 206 outage fatal. Anything else that leaves an entry without a current pin
+ * makes the run exit 1 (entries already captured are kept): a mainnet read
+ * that fails, an RPC still rate-limited after the retries (either chain), an
+ * address with no code, a malformed or stale implementation slot, or a testnet
+ * outage after the entry's codeHash was rewritten but before its implCodeHash.
  *
  * Usage:
  *   npm run capture:codehashes            # pin all reachable, skip already-pinned
@@ -35,11 +39,10 @@ const { keccak256 } = require('ethers');
 
 const { EXIT_CODES, TESTNET_CHAIN_ID } = require('./utils/constants');
 const { safeReadJSON } = require('./utils/safe-json');
-const { hideRpcUrlInError } = require('./utils/rpc-origin');
 const {
   resolveCheckedRpc,
-  EIP1967_IMPL_SLOT,
-  parseEip1967Slot,
+  getCode,
+  readEip1967Impl: readImplAddr,
 } = require('./validators/onchain-validator');
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.ONCHAIN_RPC_TIMEOUT_MS || 10_000);
@@ -48,59 +51,6 @@ const args = new Set(process.argv.slice(2));
 const FORCE = args.has('--force');
 const STRICT_TESTNET =
   args.has('--strict-testnet') || process.env.ONCHAIN_STRICT_TESTNET === '1';
-
-// Minimal JSON-RPC POST with an abort timeout (mirrors the validator helper;
-// kept local so this script has no extra surface in the shipped validator).
-async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      signal: controller.signal,
-    });
-    const text = await response.text();
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
-    }
-    const payload = JSON.parse(text);
-    if (payload.error) {
-      throw new Error(
-        `${method} JSON-RPC error ${payload.error.code ?? 'unknown'}: ${payload.error.message ?? ''}`.trim()
-      );
-    }
-    return payload.result;
-  } catch (e) {
-    if (e && e.name === 'AbortError') {
-      throw new Error(`${method} timed out after ${timeoutMs}ms`);
-    }
-    hideRpcUrlInError(e, url);
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function getCode(url, address, fetchImpl, timeoutMs) {
-  return rawJsonRpc(url, 'eth_getCode', [address, 'latest'], fetchImpl, timeoutMs);
-}
-
-function getStorageAt(url, address, slot, fetchImpl, timeoutMs) {
-  return rawJsonRpc(url, 'eth_getStorageAt', [address, slot, 'latest'], fetchImpl, timeoutMs);
-}
-
-/**
- * Read the EIP-1967 implementation slot for a potential proxy. Returns the
- * implementation address (lowercase `0x`-prefixed, 42 chars) or null if the
- * slot is zero. A malformed slot value throws (the same `parseEip1967Slot` as the
- * live checks); the caller then skips capturing implCodeHash for that entry and reports it
- * (codeHash is still captured, and an existing implCodeHash is left as it is).
- */
-async function readImplAddr(url, address, fetchImpl, timeoutMs) {
-  return parseEip1967Slot(await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs));
-}
 
 /**
  * Apply a pin to a field on an object, honouring FORCE. Returns one of:
@@ -185,10 +135,11 @@ function collectTargets(tokensDir, contractsDir) {
  * Whether a failure to resolve a chain's RPC skips that chain instead of failing the run: only a
  * testnet outage, and not with strict testnet. A reachable endpoint answering another chain's ID
  * or a malformed value (`badAnswer`, including one in a fallback list) always fails, as in
- * validate:onchain (Opus review of #131, R2 1).
+ * validate:onchain (Opus review of #131, R2 1), and so does one still rate-limited after the
+ * retries (`rateLimited`, issue #167).
  */
 function rpcFailureTolerated(chainId, error, strictTestnet) {
-  return chainId === TESTNET_CHAIN_ID && !strictTestnet && !(error && error.badAnswer);
+  return chainId === TESTNET_CHAIN_ID && !strictTestnet && !error?.badAnswer && !error?.rateLimited;
 }
 
 async function main() {
@@ -223,6 +174,8 @@ async function main() {
       console.error(
         e.badAnswer
           ? `\n❌ Chain ${chainId} RPC misconfigured (an endpoint answered another chain's ID or a malformed value): ${e.message}`
+          : e.rateLimited
+          ? `\n❌ Chain ${chainId} RPC still rate-limited after the retries; nothing was captured: ${e.message}`
           : `\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`
       );
       process.exit(EXIT_CODES.VALIDATION_ERROR);
@@ -235,6 +188,14 @@ async function main() {
   const unchanged = [];
   const conflicts = [];
   const unpinned = [];
+  let incomplete = false;
+  // Reports an entry left without a current pin, which fails the run unless `error` is a testnet
+  // outage that left the entry as it was.
+  const leaveUnpinned = (target, line, error, rewritten = false) => {
+    unpinned.push(line);
+    const outage = error?.rpcFailure && rpcFailureTolerated(target.chainId, error, STRICT_TESTNET);
+    if (!outage || rewritten) incomplete = true;
+  };
 
   for (const target of targets) {
     const rpcUrl = rpcByChain.get(target.chainId);
@@ -248,18 +209,19 @@ async function main() {
     try {
       code = await getCode(rpcUrl, target.address, fetchImpl, DEFAULT_TIMEOUT_MS);
     } catch (e) {
-      unpinned.push(`${target.label}: eth_getCode failed: ${e.message}`);
+      leaveUnpinned(target, `${target.label}: eth_getCode failed: ${e.message}`, e);
       continue;
     }
     if (!code || code === '0x') {
-      unpinned.push(`${target.label}: no code at address on chain ${target.chainId}`);
+      leaveUnpinned(target, `${target.label}: no code at address on chain ${target.chainId}`);
       continue;
     }
     const codeHashLive = keccak256(code);
     const codeResult = applyPin(
       target.obj, 'codeHash', codeHashLive, target.label, conflicts, unchanged, pinned
     );
-    if (codeResult === 'pinned') {
+    const rewritten = codeResult === 'pinned';
+    if (rewritten) {
       dirtyFiles.set(target.file, target.serialize);
     }
 
@@ -274,14 +236,15 @@ async function main() {
       try {
         implAddr = await readImplAddr(rpcUrl, target.address, fetchImpl, DEFAULT_TIMEOUT_MS);
       } catch (e) {
-        unpinned.push(`${target.label} [implCodeHash]: implementation slot read failed: ${e.message}`);
+        leaveUnpinned(target, `${target.label} [implCodeHash]: implementation slot read failed: ${e.message}`, e, rewritten);
         continue;
       }
       if (!implAddr) {
         // Not a proxy (slot is zero). If the entry somehow has a stale
         // implCodeHash pin, report it so the operator can investigate.
         if (target.obj.implCodeHash) {
-          unpinned.push(
+          leaveUnpinned(
+            target,
             `${target.label} [implCodeHash]: impl slot is zero but entry has an existing ` +
             `implCodeHash pin ${target.obj.implCodeHash} — stale pin; investigate.`
           );
@@ -293,11 +256,11 @@ async function main() {
       try {
         implCode = await getCode(rpcUrl, implAddr, fetchImpl, DEFAULT_TIMEOUT_MS);
       } catch (e) {
-        unpinned.push(`${target.label} [implCodeHash]: eth_getCode(${implAddr}) failed: ${e.message}`);
+        leaveUnpinned(target, `${target.label} [implCodeHash]: eth_getCode(${implAddr}) failed: ${e.message}`, e, rewritten);
         continue;
       }
       if (!implCode || implCode === '0x') {
-        unpinned.push(`${target.label} [implCodeHash]: impl at ${implAddr} has no code`);
+        leaveUnpinned(target, `${target.label} [implCodeHash]: impl at ${implAddr} has no code`);
         continue;
       }
       const implHashLive = keccak256(implCode);
@@ -334,11 +297,14 @@ async function main() {
     console.log('\n❗ Existing-pin conflicts (NOT overwritten — investigate):');
     conflicts.forEach(p => console.log(`  ! ${p}`));
   }
+  if (incomplete) {
+    console.error('\n❌ Incomplete: an entry above was left without a current pin. Fix the cause and re-run.');
+  }
   console.log('');
 
   // A conflict on a verified-correct entry is a loud signal: either the code
   // legitimately changed or the address was swapped. Exit non-zero so CI catches it.
-  if (conflicts.length) {
+  if (conflicts.length || incomplete) {
     process.exit(EXIT_CODES.VALIDATION_ERROR);
   }
   process.exit(EXIT_CODES.SUCCESS);

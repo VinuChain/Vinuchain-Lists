@@ -22,15 +22,15 @@
  *                                             neither listed nor blacklisted. A testnet outage, at
  *                                             the start or partway, skips the rows not yet checked
  *                                             with a warning (an error with
- *                                             ONCHAIN_STRICT_TESTNET=1, or when the RPC still
- *                                             answers HTTP 429 after the retries). RPC methods:
+ *                                             ONCHAIN_STRICT_TESTNET=1, or when the RPC is still
+ *                                             rate-limited after the retries). RPC methods:
  *                                             eth_chainId, eth_blockNumber, eth_getCode,
  *                                             eth_getStorageAt, eth_call. A labelled mainnet account must have no
  *                                             code. Then fetches each chain's explorer site,
  *                                             `<apiUrl>?module=stats&action=coinsupply` and
  *                                             `<restApiUrl>/stats`: each must answer 200 with no
  *                                             redirect, after retrying a 429, a 5xx or a dropped
- *                                             connection (a testnet outage, 5xx or 429 is a
+ *                                             connection (a testnet outage or 5xx is a
  *                                             warning). Last, reads each external-chain token
  *                                             (registry/external-tokens.json) on its chain's RPCs
  *                                             (each must answer that chain's ID; a wrong chain is
