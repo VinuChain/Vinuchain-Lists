@@ -139,6 +139,15 @@ describe('on-chain validator', () => {
     it('throws on non-hex', () => {
       expect(() => parseHexInt('18')).to.throw();
     });
+    it('parses a zero-padded ABI word and the largest exact number', () => {
+      expect(parseHexInt('0x' + '12'.padStart(64, '0'))).to.equal(18);
+      expect(parseHexInt('0x1fffffffffffff')).to.equal(Number.MAX_SAFE_INTEGER);
+    });
+    it('throws on an empty, malformed or inexact reply instead of returning NaN or part of it', () => {
+      for (const bad of ['0x', '0xzz', '0x1z', '0x1\n', ' 0x1', '0x20000000000000', '0x' + 'f'.repeat(64), '0x' + 'f'.repeat(300), 1, null, undefined]) {
+        expect(() => parseHexInt(bad), String(bad)).to.throw('expected hex quantity');
+      }
+    });
   });
 
   // -------------------------------------------------------------------------

@@ -455,13 +455,14 @@ describe('@vinu/registry package', function () {
     const abi = ['a', 'b', 'c', 'd'].map(fn);
     const codeWith = names => asm(SELECTOR, cases(names), REVERT, BODY);
 
-    function run(contracts, codes, storage = {}, options = {}) {
+    // `blockNumber` answers the nth eth_blockNumber call (from 1).
+    function run(contracts, codes, storage = {}, { blockNumber = () => '0x1', ...options } = {}) {
       let blockNumberCalls = 0;
       const fetchImpl = async (url, init) => {
         const { method, params } = JSON.parse(init.body);
         let result;
         if (method === 'eth_chainId') result = '0xcf';
-        else if (method === 'eth_blockNumber') { blockNumberCalls++; result = '0x1'; }
+        else if (method === 'eth_blockNumber') result = blockNumber(++blockNumberCalls);
         else if (method === 'eth_getCode') result = codes[params[0].toLowerCase()] || '0x';
         else if (method === 'eth_getStorageAt') result = storage[params[0].toLowerCase()] || '0x' + '0'.repeat(64);
         else throw new Error(`unexpected ${method}`);
@@ -500,6 +501,33 @@ describe('@vinu/registry package', function () {
       expect(one.blockNumberCalls).to.equal(none.blockNumberCalls + 1);
       const late = await run([row(A, code, { deployBlock: 2 })], { [A]: code });
       expect(late.errors).to.deep.equal([`t/X ${A} (chain 207): deployBlock 2 is after the chain head 1`]);
+    });
+
+    it('does not log a row with a bad deployBlock as ok, and still checks its code and ABI', async () => {
+      const code = codeWith(['a', 'b', 'c', 'd']);
+      const A = '0x' + '0a'.repeat(20);
+      const B = '0x' + '0b'.repeat(20);
+      const lines = [];
+      await run([row(A, code, { deployBlock: 2 }), row(B, code, { deployBlock: 1 })], { [A]: code, [B]: code }, {}, { log: l => lines.push(l) });
+      expect(lines).to.not.include(`ok   t/X ${A} (chain 207)`);
+      expect(lines).to.include(`ok   t/X ${B} (chain 207)`);
+      expect(lines.filter(l => l === 'ok   t/X ABI 4/4 selectors (chain 207)')).to.have.length(2);
+      const both = await run([row(A, code, { deployBlock: 2, codeHash: '0x' + '00'.repeat(32) })], { [A]: code });
+      expect(both.errors).to.have.length(2);
+    });
+
+    it('stops on a malformed chain head rather than comparing deployBlock with NaN', async () => {
+      const code = codeWith(['a', 'b', 'c', 'd']);
+      const A = '0x' + '0a'.repeat(20);
+      const probes = (await run([row(A, code)], { [A]: code })).blockNumberCalls;
+      const failure = blockNumber => run([row(A, code, { deployBlock: 1 })], { [A]: code }, {}, { blockNumber }).then(() => null, e => e);
+      // Good for the probes, malformed when the head is read.
+      const late = await failure(n => (n > probes ? '0x' : '0x1'));
+      expect(late.message).to.equal('expected hex quantity, got "0x"');
+      expect(late.checking).to.equal('the chain 207 head block');
+      // Malformed from the start: the endpoint fails its health check.
+      const early = await failure(() => '0x');
+      expect(early.message).to.match(/failed health checks: .*expected hex quantity, got "0x"/);
     });
 
     it('probes every chain\'s RPCs against its own chain ID (Neon substitute R1 2)', async () => {

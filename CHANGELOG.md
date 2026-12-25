@@ -127,6 +127,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   addresses, `www.vinuswap.org` and upper-case host names out.
 - VinuSwap roles (`contractRoles`) resolve by contract name in each generation rather than by
   artifact, so a row with its own artifact still fills its role.
+- The on-chain checks accept only a whole, exact hex number as a chain ID, block number or
+  `decimals()` value: an empty (`0x`), malformed or oversized reply is an error naming it, and an
+  RPC endpoint with such a block number fails its health check.
 - The package's `license` field is now `SEE LICENSE IN THIRD_PARTY_NOTICES.md` (was `MIT`),
   because the package ships GPL-3.0 and third-party MIT sources next to the repo's own MIT
   content.

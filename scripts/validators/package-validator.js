@@ -364,16 +364,18 @@ async function checkRegistryLive(model, options = {}) {
       }
       for (const { slug, contract } of rows) {
         checking = `${slug}/${contract.name} ${contract.address}`;
+        const beforeRow = errors.length;
         if (contract.deployBlock !== undefined && !(contract.deployBlock <= head)) {
           errors.push(`${slug}/${contract.name} ${contract.address} (chain ${chain.id}): deployBlock ${contract.deployBlock} is after the chain head ${head}`);
         }
         await pace();
-        const before = errors.length;
+        // A bad deployBlock says nothing about the code, so the code and ABI are still checked.
+        const beforeCode = errors.length;
         const result = await onchain.checkContractCode(rpcUrl, contract, slug, fetchImpl, timeoutMs, { rethrowRpcFailures: true, errors });
-        const rowFailed = errors.length > before;
-        if (!rowFailed) log(`ok   ${slug}/${contract.name} ${contract.address} (chain ${chain.id})`);
+        const codeFailed = errors.length > beforeCode;
+        if (errors.length === beforeRow) log(`ok   ${slug}/${contract.name} ${contract.address} (chain ${chain.id})`);
         const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
-        if (!abi || rowFailed) continue;
+        if (!abi || codeFailed) continue;
         // A proxy row's ABI may describe the shell's own functions (admin, upgradeTo) or the
         // implementation's, so look in both codes. These are the bytes whose hashes
         // were just checked: fetching them again could analyse an implementation upgraded in

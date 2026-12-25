@@ -166,11 +166,17 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
   }
 }
 
+/**
+ * Parse a whole 0x-prefixed hex reply (a quantity, or a zero-padded ABI word) into a number.
+ * Throws on anything else, "0x" and trailing characters included, and on a value too large to be
+ * exact, so it never returns NaN, Infinity or a rounded number.
+ */
 function parseHexInt(value) {
-  if (typeof value !== 'string' || !value.startsWith('0x')) {
+  const n = typeof value === 'string' && /^0x[0-9a-fA-F]+$/.test(value) ? parseInt(value, 16) : NaN;
+  if (!Number.isSafeInteger(n)) {
     throw new Error(`expected hex quantity, got ${JSON.stringify(value)}`);
   }
-  return parseInt(value, 16);
+  return n;
 }
 
 /**
@@ -209,7 +215,7 @@ function redactUrl(url) {
 
 /**
  * Probe an RPC endpoint: confirm its eth_chainId matches and it answers
- * eth_blockNumber. Returns the verified url on success; throws otherwise.
+ * eth_blockNumber with a block number. Returns the verified url on success; throws otherwise.
  */
 async function probeEndpoint(url, expectedChainId, fetchImpl, timeoutMs) {
   if (!VALID_CHAIN_IDS.includes(expectedChainId)) {
@@ -226,7 +232,7 @@ async function probeEndpoint(url, expectedChainId, fetchImpl, timeoutMs) {
     err.chainMismatch = true;
     throw err;
   }
-  await rawJsonRpc(url, 'eth_blockNumber', [], fetchImpl, timeoutMs);
+  await blockNumber(url, fetchImpl, timeoutMs);
   return url;
 }
 
