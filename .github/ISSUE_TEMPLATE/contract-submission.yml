@@ -116,7 +116,7 @@ body:
     id: telegram
     attributes:
       label: Telegram
-      description: Public Telegram link, such as https://t.me/name (private invite links are not accepted)
+      description: Public Telegram link, such as `https://t.me/name` (private invite links are not accepted)
       placeholder: "https://t.me/myproject"
 
   - type: input
