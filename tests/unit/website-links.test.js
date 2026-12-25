@@ -37,7 +37,7 @@ describe('contact and website addresses', () => {
   });
 
   it('write host names in lower case in the published data', () => {
-    const published = ['tokens/*.json', 'tokens/**/*.json', 'contracts/*/info.json', 'registry/*.json'];
+    const published = ['tokens/*.json', 'tokens/**/*.json', 'contracts/*/info.json', 'registry/*.json', 'labels/*.json'];
     expect(grep('https?://[^/" ]*[A-Z]', { ignoreCase: false, paths: published })).to.equal('');
   });
 });

@@ -1,15 +1,17 @@
 /**
  * Checks for the @vinu/registry package model (see scripts/package/load-registry.js).
  *
- * Off-chain (checkRegistry): JSON Schema for the registry/*.json sources, EIP-55
+ * Off-chain (checkRegistry): JSON Schema for the registry/*.json and labels sources, EIP-55
  * checksums on every address the package exports, duplicate symbol and address
- * pairs, that every ABI parses, and each chain's explorer API bases and native
- * logo. The build refuses to emit a package that fails these.
+ * pairs, that every ABI parses, each chain's explorer API bases and native logo,
+ * the apps list and the address labels. The build refuses to emit a package that
+ * fails these.
  *
  * Live (checkRegistryLive, read-only): compares what the package exports with
  * VinuChain mainnet (chain 207) and testnet (chain 206). Every contract row on
  * either chain, mainnet's multicall3 and the mainnet blacklisted tokens and pools
- * must have code, pinned codeHashes must match eth_getCode (a proxy's
+ * must have code, a labelled mainnet account must have none, pinned codeHashes
+ * must match eth_getCode (a proxy's
  * implementation found through its EIP-1967 slot with eth_getStorageAt), every
  * listed RPC of every chain must answer that chain's eth_chainId (an unreachable
  * testnet RPC is a warning), the current Controller's defaultTickSpacing must agree
@@ -36,6 +38,7 @@ const addFormats = require('ajv-formats');
 const { getAddress, Fragment, id: keccakId, AbiCoder } = require('ethers');
 
 const { safeReadJSON } = require('../utils/safe-json');
+const { validateURL, validateURLs } = require('../utils/url-validator');
 const { CURRENT } = require('../package/load-registry');
 
 const MAINNET = 207;
@@ -45,6 +48,8 @@ const SOURCES = [
   ['registry/chains.json', 'schemas/chains.schema.json'],
   ['registry/token-blacklist.json', 'schemas/token-blacklist.schema.json'],
   ['registry/vinuswap.json', 'schemas/vinuswap.schema.json'],
+  ['registry/apps.json', 'schemas/apps.schema.json'],
+  ['labels/labels.json', 'schemas/labels.schema.json'],
 ];
 
 // Token and contract entries reuse the schemas validate.js applies, so the
@@ -68,15 +73,24 @@ function entrySources(root) {
   return out;
 }
 
-function checkSchemas(root) {
+// The registry sources and, unless sourcesOnly (npm run validate checks token and contract
+// entries itself), every token and contract entry.
+function checkSchemas(root, { sourcesOnly = false } = {}) {
   const ajv = new Ajv({ allErrors: true, strict: false });
   addFormats(ajv);
   const errors = [];
   const compiled = new Map();
-  for (const [source, schema] of [...SOURCES, ...entrySources(root)]) {
+  for (const [source, schema] of [...SOURCES, ...(sourcesOnly ? [] : entrySources(root))]) {
     if (!compiled.has(schema)) compiled.set(schema, ajv.compile(safeReadJSON(path.join(root, schema))));
     const validate = compiled.get(schema);
-    if (!validate(safeReadJSON(path.join(root, source)))) {
+    let data;
+    try {
+      data = safeReadJSON(path.join(root, source));
+    } catch (e) {
+      errors.push(`${source}: ${e.message}`); // missing or not JSON: report it and check the rest
+      continue;
+    }
+    if (!validate(data)) {
       for (const e of validate.errors) {
         errors.push(`${source}${e.instancePath || ''}: ${e.message}`);
       }
@@ -85,25 +99,25 @@ function checkSchemas(root) {
   return errors;
 }
 
-// Every address the package exports, with a label for error messages.
+// Every address the package exports, with its chain and a label for error messages.
 function exportedAddresses(model) {
   const out = [];
   for (const chain of model.chains) {
     for (const [key, c] of Object.entries(chain.contracts)) {
-      out.push({ label: `chain ${chain.id} contracts.${key}`, address: c.address });
+      out.push({ label: `chain ${chain.id} contracts.${key}`, chainId: chain.id, address: c.address });
     }
   }
-  for (const t of model.tokens) out.push({ label: `token ${t.symbol}`, address: t.address });
+  for (const t of model.tokens) out.push({ label: `token ${t.symbol}`, chainId: t.chainId, address: t.address });
   for (const t of model.blacklistedTokens) {
-    out.push({ label: `blacklisted token ${t.symbol}`, address: t.address });
-    if (t.impersonates) out.push({ label: `blacklisted token ${t.symbol} impersonates`, address: t.impersonates });
+    out.push({ label: `blacklisted token ${t.symbol}`, chainId: t.chainId, address: t.address });
+    if (t.impersonates) out.push({ label: `blacklisted token ${t.symbol} impersonates`, chainId: t.chainId, address: t.impersonates });
   }
   for (const [slug, p] of Object.entries(model.projects)) {
     for (const c of p.contracts) {
-      out.push({ label: `${slug}/${c.name} (${c.generation})`, address: c.address });
+      out.push({ label: `${slug}/${c.name} (${c.generation})`, chainId: c.chainId, address: c.address });
     }
   }
-  for (const p of model.vinuswap.poolBlacklist) out.push({ label: 'blacklisted pool', address: p.address });
+  for (const p of model.vinuswap.poolBlacklist) out.push({ label: 'blacklisted pool', chainId: p.chainId, address: p.address });
   return out;
 }
 
@@ -326,10 +340,101 @@ function checkChains(model, root) {
   return errors;
 }
 
+// labels/labels.json: checksummed, one label per address and chain, and only for addresses the
+// registry does not already describe on that chain (a token, blacklisted token, contract row or pool).
+// Its links pass the same URL checks as token and contract links.
+function checkLabels(model) {
+  const errors = [];
+  const labels = model.labels || [];
+  const keyOf = (chainId, address) => `${chainId}:${String(address).toLowerCase()}`;
+  // The first entry for an address names it: a verified token comes before the blacklisted one that impersonates it.
+  const listed = new Map();
+  for (const e of exportedAddresses(model)) {
+    const key = keyOf(e.chainId, e.address);
+    if (!listed.has(key)) listed.set(key, e.label);
+  }
+  const seen = new Set();
+  for (const l of labels) {
+    const label = `label ${l.name} ${l.address} (chain ${l.chainId})`;
+    for (const e of validateURLs(l, ['source', 'website']).errors) errors.push(`${label}: ${e}`);
+    let expected;
+    try {
+      expected = getAddress(String(l.address).toLowerCase());
+    } catch {
+      errors.push(`${label}: not an address`);
+      continue;
+    }
+    if (l.address !== expected) errors.push(`${label}: not EIP-55 checksummed (expected ${expected})`);
+    const key = keyOf(l.chainId, l.address);
+    if (seen.has(key)) errors.push(`${label}: labelled twice on chain ${l.chainId}`);
+    seen.add(key);
+    const other = listed.get(key);
+    if (other) errors.push(`${label}: already in the registry on that chain as ${other}; labels are for addresses it does not list`);
+  }
+  return errors;
+}
+
+// The width and height of a PNG (its IHDR chunk) or WebP (VP8, VP8L or VP8X), else null. It checks
+// the marker before the size, not the rest of the image.
+function imageSize(buf) {
+  if (buf.length >= 24 && buf.toString('latin1', 1, 4) === 'PNG' && buf.toString('latin1', 12, 16) === 'IHDR') return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  if (buf.length >= 30 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') {
+    const chunk = buf.toString('latin1', 12, 16);
+    if (chunk === 'VP8X') return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
+    if (chunk === 'VP8 ' && buf.readUIntBE(23, 3) === 0x9d012a) return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+    if (chunk === 'VP8L' && buf[20] === 0x2f) {
+      const bits = buf.readUInt32LE(21);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+    }
+  }
+  return null;
+}
+
+// registry/apps.json: unique ids, valid and unique addresses, and every logo a square PNG or WebP of at most
+// 100 KB in this repository (its type checked from its bytes, not its name).
+function checkApps(root) {
+  const { validateMagicBytes, LOGO_SIZE_WARNING } = require('./logo-validator');
+  const errors = [];
+  const { apps } = safeReadJSON(path.join(root, 'registry', 'apps.json'));
+  const ids = new Set();
+  const urls = new Set();
+  for (const app of apps) {
+    if (ids.has(app.id)) errors.push(`app ${app.id}: id listed twice`);
+    ids.add(app.id);
+    const { valid, error } = validateURL(app.url, `url ${app.url}`); // the schema's pattern lets some bad ones through
+    if (valid) {
+      const u = new URL(app.url);
+      u.pathname = u.pathname.replace(/\/+$/, ''); // https://x.org/a and https://x.org/a/ are the same app
+      if (urls.has(u.href)) errors.push(`app ${app.id}: url ${app.url} listed twice`);
+      urls.add(u.href);
+    } else {
+      errors.push(`app ${app.id}: ${error}`);
+    }
+    const file = path.join(root, app.logo);
+    if (!fs.existsSync(file)) {
+      errors.push(`app ${app.id}: logo ${app.logo} is not in the repository`);
+      continue;
+    }
+    const buf = fs.readFileSync(file);
+    if (buf.length > LOGO_SIZE_WARNING) errors.push(`app ${app.id}: logo ${app.logo} is ${buf.length} bytes, over ${LOGO_SIZE_WARNING}`);
+    const magic = validateMagicBytes(buf.subarray(0, 12), path.extname(file).toLowerCase());
+    if (!magic.valid) errors.push(`app ${app.id}: logo ${app.logo}: ${magic.error}`);
+    const size = imageSize(buf);
+    if (!size || size.width !== size.height || size.width < 64) {
+      errors.push(`app ${app.id}: logo ${app.logo} must be square and at least 64 px (${size ? `${size.width}x${size.height}` : 'size unreadable'})`);
+    }
+  }
+  return errors;
+}
+
 function checkRegistry(model, root) {
+  // The other checks read fields the schemas guarantee.
+  const schemaErrors = checkSchemas(root);
+  if (schemaErrors.length) return schemaErrors;
   return [
-    ...checkSchemas(root),
     ...checkChains(model, root),
+    ...checkApps(root),
+    ...checkLabels(model),
     ...checkChecksums(model),
     ...checkDuplicates(model),
     ...checkAbis(model),
@@ -444,6 +549,17 @@ async function checkRegistryLive(model, options = {}) {
       ...model.blacklistedTokens.filter(t => t.chainId === MAINNET).map(t => [`blacklisted token ${t.symbol}`, t.address]),
       ...model.vinuswap.poolBlacklist.filter(p => p.chainId === MAINNET).map(p => ['blacklisted pool', p.address]),
     ];
+    // A labelled account must still have no code (a contract there would need a contract row).
+    for (const l of (model.labels || []).filter(x => x.chainId === MAINNET && x.kind === 'account')) {
+      checking = `label ${l.name} ${l.address}`;
+      await pace();
+      const code = await onchain.getCode(url, l.address, fetchImpl, timeoutMs);
+      // Only '0x' proves there is no code: a null or malformed answer must not pass.
+      if (code === '0x') log(`ok   label ${l.name} ${l.address} (no code)`);
+      else if (typeof code === 'string' && /^0x[0-9a-fA-F]+$/.test(code)) errors.push(`label ${l.name} ${l.address}: has code on chain ${MAINNET}, but its kind is account`);
+      else errors.push(`label ${l.name} ${l.address}: unexpected eth_getCode answer on chain ${MAINNET}: ${JSON.stringify(code)}`);
+    }
+
     for (const [label, address] of mustHaveCode) {
       checking = `${label} ${address}`;
       await pace();
@@ -607,7 +723,11 @@ module.exports = {
   checkRegistryLive,
   checkExplorersLive,
   checkChains,
+  checkApps,
+  imageSize,
+  checkLabels,
   checkSchemas,
+  SOURCES,
   checkChecksums,
   checkDuplicates,
   checkAbis,

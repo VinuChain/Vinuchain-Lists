@@ -123,11 +123,11 @@ npm test
 ### Validation Commands
 
 ```bash
-npm run validate           # Validate tokens and contracts (off-chain)
+npm run validate           # Validate tokens, contracts, registry files and labels (off-chain)
 npm run validate:onchain   # Cross-check every entry against the live chain it declares
 npm run capture:codehashes # Pin each entry's deployed-bytecode keccak256 as codeHash
 npm run build              # Generate the @vinu/registry package into lib/
-npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs, explorer API bases, native logo)
+npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs, explorer API bases, native logo, apps, labels)
 npm run validate:package:live  # ...and probe every chain's RPCs, compare with VinuChain mainnet and testnet, then fetch each explorer site and API (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
 npm test                   # Run all tests (mocha + hardhat)
@@ -154,7 +154,9 @@ vinuchain-lists/
 │       ├── {Contract}.sol      # Solidity source code
 │       └── {Contract}_abi.json # Contract ABI
 │
-├── assets/                     # Registry images (vc.png: the native VC logo)
+├── assets/                     # The VinuChain mark (vc.png, the native VC logo) and app logos (apps/)
+├── registry/                   # Chains, apps, token blacklist and VinuSwap facts
+├── labels/labels.json          # Names for addresses that are not tokens or contracts
 │
 ├── schemas/                    # JSON Schema definitions
 │   ├── token.schema.json       # Token validation schema
@@ -445,6 +447,9 @@ argument types and address literals. The package owns chain metadata, verified
 tokens and the token blacklist (`registry/token-blacklist.json`), contract
 addresses per product and generation (`generation` in `info.json`), ABIs, and the
 VinuSwap fee tiers, tick spacings and pool blacklist (`registry/vinuswap.json`).
+It also ships the VinuChain apps list (`registry/apps.json`: id, name, address, logo path
+and chains) as raw JSON, at `@vinu/registry/registry/apps.json`;
+the logos themselves are not in the package.
 [docs/consumers.md](docs/consumers.md) lists what each app should replace with
 an import. Publishing is manual (`.github/workflows/publish-npm.yml`).
 
@@ -460,12 +465,14 @@ published with:
   `name`, `decimals`, `logoURI`) suitable for direct consumption by wallets and
   DEX frontends;
 - `vinuchain-lists-registry-<tag>.tar.gz` — the full `tokens/`, `contracts/`,
-  `schemas/` and `registry/` tree, with `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/`;
+  `schemas/` and `registry/` tree, with `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/`.
+  The logos in `assets/`, which `registry/apps.json` points to, are not in it: load them from
+  this repository at the release tag;
 - `SHA256SUMS` — checksums for both artifacts.
 
 Releases are cut **automatically**: each push to `main` compares `main` with the commit of
 the latest published release, and when `tokens/`, `contracts/`, `schemas/`, `registry/`,
-`LICENSES/`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `scripts/build-tokenlist.js` or `scripts/utils/safe-json.js` differ, publishes a new patch
+the images in `assets/`, `LICENSES/`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `scripts/build-tokenlist.js` or `scripts/utils/safe-json.js` differ, publishes a new patch
 version, gated on `npm run validate`, the on-chain cross-check and the package live check
 (`npm run validate:package:live`). A release therefore lags `main` by one CI run when those
 checks pass. When one fails (a mainnet RPC or explorer outage, say, or rate limiting the checks' pacing
@@ -504,7 +511,7 @@ Only then read the latest release's `Registry commit`. It must contain the merge
 `main` itself pointed at, and carry the registry `main` carries now: after `git fetch origin main`,
 `git merge-base --is-ancestor <merge> <registry commit>`, `git rev-list --first-parent origin/main |
 grep -qx <registry commit>` and `git diff --quiet --no-renames <registry commit> origin/main -- :/tokens :/contracts
-:/schemas :/registry :/LICENSES :/LICENSE :/THIRD_PARTY_NOTICES.md :/scripts/build-tokenlist.js :/scripts/utils/safe-json.js` all succeed (those
+:/schemas :/registry ':/assets/*.png' ':/assets/*.jpg' ':/assets/*.jpeg' ':/assets/*.webp' :/LICENSES :/LICENSE :/THIRD_PARTY_NOTICES.md :/scripts/build-tokenlist.js :/scripts/utils/safe-json.js` all succeed (those
 paths are the ones the workflow's change check reads; `:/` makes them start at the repository root
 from any folder). A push run releases the tip of `main`, so its commit is on that first-parent line. A push
 after the merge, before its run read `main`, is released instead and already contains the merge. A

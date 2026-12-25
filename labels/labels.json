@@ -1,0 +1,14 @@
+{
+  "$schema": "../schemas/labels.schema.json",
+  "labels": [
+    {
+      "chainId": 207,
+      "address": "0x4A1Bd7925cEc0A091457E8D6772d614E10069ffd",
+      "name": "VIR Ecosystem Wallet",
+      "kind": "account",
+      "description": "VinuRepublic project wallet, used for activities related to the VinuRepublic project. Not the VIR token 0x71B4E99547Ad8b307C1313284b4bAc64988C53BB, nor the counterfeit VIR in registry/token-blacklist.json.",
+      "source": "https://mainnet.vinuexplorer.org/address/0x4A1Bd7925cEc0A091457E8D6772d614E10069ffd",
+      "website": "https://vinurepublic.com"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "$schema": "../schemas/apps.schema.json",
+  "apps": [
+    {
+      "id": "vinuchain",
+      "name": "VinuChain",
+      "url": "https://www.vinuchain.org",
+      "logo": "assets/vc.png",
+      "chainIds": [207],
+      "description": "The VinuChain site."
+    },
+    {
+      "id": "staking",
+      "name": "VinuChain Staking",
+      "url": "https://www.vinuchain.org/staking",
+      "logo": "assets/vc.png",
+      "chainIds": [207],
+      "description": "Delegate VC to a validator for epoch rewards, or stake for Payback gas refunds. Also lists the validators."
+    },
+    {
+      "id": "vinuswap",
+      "name": "VinuSwap",
+      "url": "https://vinuchain.vinuswap.org",
+      "logo": "assets/apps/vinuswap.png",
+      "chainIds": [207],
+      "description": "VinuChain's DEX: swaps and concentrated-liquidity pools."
+    },
+    {
+      "id": "vinuearn",
+      "name": "VinuEarn",
+      "url": "https://vinuchain.vinuswap.org/earn",
+      "logo": "assets/apps/vinuswap.png",
+      "chainIds": [207],
+      "description": "Stake one token to earn another at a fixed rate until the pool ends."
+    },
+    {
+      "id": "vinuexplorer",
+      "name": "VinuExplorer",
+      "url": "https://mainnet.vinuexplorer.org",
+      "logo": "assets/vc.png",
+      "chainIds": [207],
+      "description": "The VinuChain block explorer."
+    },
+    {
+      "id": "vinunft",
+      "name": "VinuNFT",
+      "url": "https://www.vinunft.org",
+      "logo": "assets/apps/vinunft.png",
+      "chainIds": [207],
+      "description": "The VinuChain NFT marketplace."
+    },
+    {
+      "id": "vns",
+      "name": "VinuChain Name Service",
+      "url": "https://www.vinuchain.org/vns",
+      "logo": "assets/vc.png",
+      "chainIds": [206],
+      "description": "Register .vinu names. Testnet only; not yet deployed on mainnet."
+    }
+  ]
+}

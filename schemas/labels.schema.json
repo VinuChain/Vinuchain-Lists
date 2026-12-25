@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/VinuChain/vinuchain-lists/schemas/labels.schema.json",
+  "title": "Address labels",
+  "description": "Names for VinuChain addresses that are not tokens or contract rows on the same chain, such as a project's wallet (labels/labels.json). A label is not a verification: it names an address so apps and explorers can show who uses it. Kept out of the npm package for now.",
+  "type": "object",
+  "required": ["labels"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "labels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["chainId", "address", "name", "kind", "description", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "chainId": { "type": "integer", "enum": [206, 207] },
+          "address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "kind": {
+            "description": "account: an address with no contract code (validate:package:live checks that a mainnet one has none).",
+            "type": "string",
+            "enum": ["account"]
+          },
+          "description": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "source": {
+            "description": "Where the name comes from, such as the explorer page carrying the project's tag.",
+            "type": "string",
+            "pattern": "^https://[^\\s]+$",
+            "maxLength": 200
+          },
+          "website": { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 200 }
+        }
+      }
+    }
+  }
+}

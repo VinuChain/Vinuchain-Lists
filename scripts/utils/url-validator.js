@@ -89,6 +89,11 @@ function validateURL(urlString, fieldName = 'URL') {
       return { valid: false, error: `${fieldName} must use HTTPS protocol` };
     }
 
+    // https://real.example@evil.example/ goes to evil.example
+    if (url.username || url.password) {
+      return { valid: false, error: `${fieldName} must not contain a username or password` };
+    }
+
     // Check for blocked hosts
     if (isBlockedHost(url.hostname)) {
       return {

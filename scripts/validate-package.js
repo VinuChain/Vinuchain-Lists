@@ -4,7 +4,8 @@
  * Validates what the @vinu/registry package exports.
  *
  *   node scripts/validate-package.js          off-chain: schemas, checksums, duplicates, ABIs,
- *                                             VinuSwap roles, explorer API bases, native logo
+ *                                             VinuSwap roles, explorer API bases, native logo, apps,
+ *                                             labels
  *   node scripts/validate-package.js --live   also checks live, read-only: probes every listed RPC
  *                                             of every chain for that chain's eth_chainId (a
  *                                             mainnet failure, a wrong chain or a malformed answer
@@ -18,7 +19,8 @@
  *                                             rows not yet checked with a warning (an error with
  *                                             ONCHAIN_STRICT_TESTNET=1). RPC methods: eth_chainId,
  *                                             eth_blockNumber, eth_getCode, eth_getStorageAt,
- *                                             eth_call. Then fetches each chain's explorer site,
+ *                                             eth_call. A labelled mainnet account must have no code.
+ *                                             Then fetches each chain's explorer site,
  *                                             `<apiUrl>?module=stats&action=coinsupply` and
  *                                             `<restApiUrl>/stats`: each must answer 200 with no
  *                                             redirect, after retrying a 429, a 5xx or a dropped
@@ -49,7 +51,7 @@ async function main() {
     console.error(`\n${errors.length} off-chain package check(s) failed.`);
     process.exit(EXIT_CODES.VALIDATION_ERROR);
   }
-  console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles, explorer API bases, native logo).');
+  console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles, explorer API bases, native logo, apps, labels).');
 
   if (!live) return;
   console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207) and testnet (206):');

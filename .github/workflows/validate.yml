@@ -45,16 +45,16 @@ jobs:
       - name: Run validation
         run: npm run validate
 
-      # What the @vinu/registry package exports: schemas for registry/*.json,
+      # What the @vinu/registry package exports: schemas for registry/*.json and labels,
       # EIP-55 checksums, duplicate symbol/address pairs, strict ABI parsing,
-      # each chain's explorer API bases and native logo.
+      # each chain's explorer API bases and native logo, the apps list, address labels.
       - name: Validate package exports
         run: npm run validate:package
 
       - name: Check JSON formatting
         run: |
           # Check all JSON files are properly formatted
-          find tokens contracts schemas registry -name "*.json" -type f -exec sh -c '
+          find tokens contracts schemas registry labels -name "*.json" -type f -exec sh -c '
             for file; do
               if ! jq empty "$file" 2>/dev/null; then
                 echo "❌ Invalid JSON in $file"
@@ -135,7 +135,7 @@ jobs:
       # mainnet (207) and testnet (206) contract rows, code hashes and each ABI's
       # function selectors against the constants the deployed code pushes (a
       # linear scan; any missing selector fails). Then each chain's explorer site
-      # and APIs. A testnet outage is a warning.
+      # and APIs. A labelled mainnet account must have no code. A testnet outage is a warning.
       - name: Run package live check
         run: npm run validate:package:live
         env:
