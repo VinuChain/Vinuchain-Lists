@@ -98,7 +98,8 @@ describe('VNS oracle redeploy packet (#129)', () => {
     expect(() => assertRecordedLimits(price, { oracleStack })).to.throw('limits differ');
   });
 
-  it('refuses to serve a packet that was changed after it was built', () => {
+  it('refuses to serve a packet that was changed after it was built', function () {
+    this.timeout(20_000); // it builds the packet once for each change
     const packet = JSON.parse(JSON.stringify({ chainId: 206, admin, updater, price, ...build(45) }));
     assertUnchanged(packet);
     for (const change of [

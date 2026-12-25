@@ -59,12 +59,15 @@ function buildSteps({ admin, updater, firstNonce, contracts, price, testAccount,
   );
   const gate = 'The VNS app uses the new controller. This page can\'t check that, so wait for the go-ahead. It does check that an update that nobody started by hand has reached the new oracle, that its price stays valid for at least 6 hours, and that a name has been registered on the new controller.';
 
-  const create = (title, name, args, address) => ({
-    title,
-    call: describe(`new ${name}`, stack.factory(name).interface.deploy.inputs, args),
-    data: concat([stack.factory(name).bytecode, stack.factory(name).interface.encodeDeploy(args)]),
-    creates: address,
-  });
+  const create = (title, name, args, address) => {
+    const { bytecode, interface: contract } = stack.factory(name);
+    return {
+      title,
+      call: describe(`new ${name}`, contract.deploy.inputs, args),
+      data: concat([bytecode, contract.encodeDeploy(args)]),
+      creates: address,
+    };
+  };
   const call = (title, to, fn, args, view, viewArgs, expect) => ({
     title,
     to,
