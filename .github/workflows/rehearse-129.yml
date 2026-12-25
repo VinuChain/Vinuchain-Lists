@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      PACKET_HEAD: fc5618556285e7a1543d5f07e7adb3917563253b
+      PACKET_HEAD: 3774abeca0079f6821d5564fc0011b6c2715ddf0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
