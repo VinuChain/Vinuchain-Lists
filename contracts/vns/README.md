@@ -164,6 +164,14 @@ repository secret. Manual workflow dispatch defaults to dry-run mode, with an
 explicit send mode and a separate emergency-only single-source flag if
 CoinGecko or the guarded pool fallback is unavailable.
 
+If the market is more than 20% away from the stored price, a scheduled testnet
+run takes one step of at most 20% towards CoinGecko's price, and the next run
+continues. Scheduled updates can at most double or halve the price in 24 hours,
+counted from the oracle's `AnswerUpdated` events. Past that, or if the price
+isn't from CoinGecko, the run fails and its summary says a person is needed.
+An update sent by hand is stored with `+manual` in `source`, and the limit
+starts again from it. On mainnet, any move over 20% stops the update.
+
 The VNS port patch is recorded in `vns-port.patch`. It changes the ENS `.eth`
 constants, DNS wire-name helpers, and price-oracle USD-curve labels in:
 

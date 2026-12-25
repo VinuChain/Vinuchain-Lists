@@ -373,6 +373,124 @@ describe('computeSteppedAnswers recovery helper', () => {
   });
 });
 
+describe('scheduled updates after a large price move (#161)', () => {
+  const {
+    resolveExpectedOracleMaxAge,
+    toOracleSourceTag,
+    verifyOracleForUpdate,
+  } = require('../../scripts/update-vns-oracle');
+  const HOUR = 3600n;
+  const T = 1_798_000_000n;
+  const OWNER = '0xD77b037c1F6F8Eb0D21629C97F6E330a7816557e';
+
+  // updates: [hours before T, answer, source], oldest first. One update per
+  // 20,000 blocks, so reading a day of them takes more than one query.
+  function plan(updates, answer, options = {}) {
+    const events = updates.map(([hoursAgo, current, source = 'coingecko'], i) => ({
+      blockNumber: 1_000_000 + i * 20_000,
+      args: { current, source, updatedAt: T - BigInt(hoursAgo) * HOUR },
+    }));
+    const last = events.at(-1).args;
+    let eventReads = 0;
+    const oracle = {
+      getAddress: async () => OWNER,
+      owner: async () => OWNER,
+      decimals: async () => 8n,
+      description: async () => 'VC / USD',
+      version: async () => 1n,
+      maxAge: async () => resolveExpectedOracleMaxAge(),
+      minAnswer: async () => 1000n,
+      maxAnswer: async () => 1_000_000n,
+      maxChangeBps: async () => 2000n,
+      latestStoredAnswer: async () => options.stored ?? last.current,
+      updatedAt: async () => last.updatedAt,
+      queryFilter: async (name, from, to) => {
+        eventReads += 1;
+        return events.filter((e) => e.blockNumber >= from && e.blockNumber <= to);
+      },
+    };
+    const provider = {
+      getCode: async () => '0x01',
+      getBlockNumber: async () => events.at(-1).blockNumber + 10,
+    };
+    return verifyOracleForUpdate(provider, { getAddress: async () => OWNER }, oracle, answer, {
+      scheduled: true,
+      chainId: 206,
+      source: 'coingecko',
+      ...options,
+    }).then(
+      ({ steps }) => ({ steps, eventReads }),
+      (error) => ({ error: error.message, personNeeded: Boolean(error.personNeeded), eventReads }),
+    );
+  }
+
+  it('takes one step of at most 20% towards the market, and never past it', async () => {
+    const day = [[30, 20_000n], [1, 20_000n]];
+    expect((await plan(day, 39_000n)).steps).to.deep.equal([24_000n]);
+    expect((await plan(day, 11_000n)).steps).to.deep.equal([16_000n]);
+    expect((await plan(day, 23_000n)).steps).to.deep.equal([23_000n]);
+  });
+
+  it('stops for a person when the price is not from CoinGecko', async () => {
+    const result = await plan([[30, 20_000n], [1, 20_000n]], 39_000n, { source: 'v3-spot' });
+    expect(result.error).to.match(/v3-spot, not CoinGecko/);
+    expect(result.personNeeded).to.equal(true);
+  });
+
+  it('stops for a person past 2x in 24 hours, however small the last move is', async () => {
+    const up = [[30, 20_000n], [3, 24_000n], [2, 28_800n], [1, 34_560n]];
+    expect((await plan(up, 40_000n)).steps).to.deep.equal([40_000n]);
+    const doubled = await plan(up, 40_001n);
+    expect(doubled.error).to.match(/more than 2x away .* \(20000-34560\)/);
+    expect(doubled.personNeeded).to.equal(true);
+
+    const down = [[30, 20_000n], [3, 16_000n], [2, 12_800n]];
+    expect((await plan(down, 10_300n)).steps).to.deep.equal([10_300n]);
+    expect((await plan([...down, [1, 10_300n]], 9_999n)).personNeeded).to.equal(true);
+  });
+
+  it('counts 24 hours back from the last update, so waiting does not lift the limit', async () => {
+    const stopped = [[100, 20_000n], [73, 24_000n], [72, 28_800n], [71, 34_560n]];
+    expect((await plan(stopped, 60_000n)).personNeeded).to.equal(true);
+    // Moves older than that no longer count.
+    const old = [[60, 20_000n], [50, 24_000n], [40, 28_800n], [1, 34_560n]];
+    expect((await plan(old, 60_000n)).steps).to.deep.equal([41_472n]);
+  });
+
+  it('starts the limit again from an update a person sent', async () => {
+    const tag = toOracleSourceTag('coingecko', true);
+    const recovered = [[30, 20_000n], [3, 20_000n], [2, 41_472n, tag], [1, 49_766n, tag]];
+    expect((await plan(recovered, 59_000n)).steps).to.deep.equal([59_000n]);
+    expect(
+      Buffer.byteLength(
+        toOracleSourceTag('coingecko (pool advisory: deviation exceeded cap)', true),
+        'utf8',
+      ),
+    ).to.be.at.most(32);
+  });
+
+  it('refuses when the events do not account for the stored answer', async () => {
+    const result = await plan([[30, 20_000n], [1, 20_000n]], 20_100n, { stored: 20_050n });
+    expect(result.error).to.match(/don't match its stored answer/);
+  });
+
+  it('never applies outside testnet, whatever the workflow sets', async () => {
+    for (const chainId of [205, 207]) {
+      const day = [[30, 20_000n], [1, 20_000n]];
+      const large = await plan(day, 39_000n, { chainId });
+      expect(large.error).to.equal('Answer update deviation 9500 bps exceeds 2000');
+      expect(large.eventReads).to.equal(0);
+      expect((await plan(day, 23_000n, { chainId })).steps).to.deep.equal([23_000n]);
+    }
+  });
+
+  it('tells the updater which runs are scheduled', () => {
+    expect(read('.github/workflows/vns-oracle-update.yml')).to.include(
+      "VNS_ORACLE_SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '0' }}",
+    );
+  });
+});
+
 describe('VNS oracle health check script', () => {
   const { Interface } = require('ethers');
   const {

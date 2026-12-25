@@ -113,6 +113,9 @@ jobs:
         if: github.event_name == 'schedule' || inputs.mode == 'send'
         env:
           VNS_ORACLE_PRIVATE_KEY: ${{ secrets.VNS_ORACLE_PRIVATE_KEY }}
+          # Scheduled runs move at most one step of 20% per run, and at most 2x in
+          # 24 hours; past that the run fails and waits for a person (#161).
+          VNS_ORACLE_SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '0' }}
           VNS_ORACLE_STEP_RECOVERY: ${{ github.event_name == 'workflow_dispatch' && inputs.step_recovery == true && '1' || '0' }}
         run: npm run vns:oracle:update
 

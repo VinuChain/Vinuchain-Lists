@@ -98,6 +98,20 @@ const STEP_RECOVERY =
 const MAX_RECOVERY_STEPS = Number(
   process.env.VNS_ORACLE_MAX_RECOVERY_STEPS || 5,
 );
+// Set by the workflow on scheduled runs, where nobody has looked at the price.
+const SCHEDULED = process.env.VNS_ORACLE_SCHEDULED === '1';
+// Scheduled runs may catch up with a large price move on testnet only (#161).
+// Every other chain stops and waits for a person.
+const CATCH_UP_CHAIN_ID = 206;
+// Scheduled updates may at most double or halve the price in 24 hours. In the
+// 90 days to 2026-12-25 the market moved at most 1.67x in 24 hours, so this
+// stops a wrong price without stopping a real one.
+const MAX_DAILY_MOVE_FACTOR = 2n;
+const DAILY_WINDOW_SECONDS = 24n * 60n * 60n;
+const LOG_CHUNK_BLOCKS = 50_000;
+// Marks an update a person sent, in the source stored on chain. The 24-hour
+// limit starts again from the latest one.
+const MANUAL_TAG = '+manual';
 
 const COINGECKO_MAX_AGE_SECONDS = Number(
   process.env.VNS_COINGECKO_MAX_AGE_SECONDS || 15 * 60,
@@ -201,6 +215,7 @@ const V3_POOL_ABI = [
   'function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)',
 ];
 const ORACLE_ABI = [
+  'event AnswerUpdated(int256 indexed current, string source, uint256 updatedAt)',
   'function setLatestAnswer(int256 newAnswer, string newSource) external',
   'function decimals() view returns (uint8)',
   'function description() view returns (string)',
@@ -598,12 +613,13 @@ function toOracleAnswer(usd) {
   return BigInt(scaled);
 }
 
-function toOracleSourceTag(source) {
-  const tag = ORACLE_SOURCE_TAGS[source] || String(source || '');
-  const byteLength = Buffer.byteLength(tag, 'utf8');
-  if (byteLength === 0) {
+function toOracleSourceTag(source, manual = false) {
+  const base = ORACLE_SOURCE_TAGS[source] || String(source || '');
+  if (!base) {
     throw new Error('Oracle source tag is empty');
   }
+  const tag = manual ? base + MANUAL_TAG : base;
+  const byteLength = Buffer.byteLength(tag, 'utf8');
   if (byteLength > ORACLE_SOURCE_MAX_BYTES) {
     throw new Error(
       `Oracle source tag "${tag}" is ${byteLength} bytes; max is ${ORACLE_SOURCE_MAX_BYTES}`,
@@ -753,6 +769,18 @@ async function resolveVnsOraclePrice(targetChainId = EXPECTED_TARGET_CHAIN_ID) {
   });
 }
 
+// The next answer on the way to the target, changing by at most allowedBps.
+function stepTowards(cur, targetAnswer, allowedBps) {
+  const maxDelta = (cur * allowedBps) / 10_000n;
+  if (maxDelta === 0n) {
+    throw new Error(`Cannot step from ${cur} at ${allowedBps} bps`);
+  }
+  if (targetAnswer > cur) {
+    return cur + maxDelta < targetAnswer ? cur + maxDelta : targetAnswer;
+  }
+  return cur - maxDelta > targetAnswer ? cur - maxDelta : targetAnswer;
+}
+
 function computeSteppedAnswers(
   previousAnswer,
   targetAnswer,
@@ -785,20 +813,8 @@ function computeSteppedAnswers(
   const steps = [];
   let cur = previousAnswer;
   for (let i = 0; i < maxSteps; i++) {
-    const maxDelta = (cur * allowedBps) / 10_000n;
-    if (maxDelta === 0n) {
-      throw new Error(`Cannot step from ${cur} at ${allowedBps} bps`);
-    }
-    let next;
-    if (targetAnswer > cur) {
-      const candidate = cur + maxDelta;
-      next = candidate >= targetAnswer ? targetAnswer : candidate;
-    } else {
-      const candidate = cur - maxDelta;
-      next = candidate <= targetAnswer ? targetAnswer : candidate;
-    }
-    steps.push(next);
-    cur = next;
+    cur = stepTowards(cur, targetAnswer, allowedBps);
+    steps.push(cur);
     if (cur === targetAnswer) {
       return steps;
     }
@@ -807,6 +823,60 @@ function computeSteppedAnswers(
   throw new Error(
     `Target answer ${targetAnswer} from ${previousAnswer} requires more than ${maxSteps} step(s) at ${allowedBps} bps/step`,
   );
+}
+
+// An error only a person can resolve. The run summary says so.
+function personNeeded(message) {
+  return Object.assign(new Error(message), { personNeeded: true });
+}
+
+// The answers that count towards the 24-hour limit, oldest first, read from the
+// oracle's own events: the 24 hours before its last update, plus the answer in
+// force when they began. The window ends at the last update rather than now, so
+// that waiting never lifts the limit; a person's update does.
+async function readDailyAnswers(provider, oracle, previousAnswer) {
+  const updatedAt = await oracle.updatedAt();
+  const windowStart = updatedAt - DAILY_WINDOW_SECONDS;
+  const isManual = (update) => update.source.endsWith(MANUAL_TAG);
+  let updates = [];
+  for (let to = await provider.getBlockNumber(); to >= 0; to -= LOG_CHUNK_BLOCKS) {
+    const logs = await oracle.queryFilter(
+      'AnswerUpdated',
+      Math.max(0, to - LOG_CHUNK_BLOCKS + 1),
+      to,
+    );
+    updates = [
+      ...logs.map(({ args }) => ({
+        answer: args.current,
+        source: args.source,
+        updatedAt: args.updatedAt,
+      })),
+      ...updates,
+    ];
+    if (updates.some((update) => update.updatedAt <= windowStart || isManual(update))) break;
+  }
+  const last = updates.at(-1);
+  if (!last || last.answer !== previousAnswer || last.updatedAt !== updatedAt) {
+    throw new Error(
+      "The oracle's AnswerUpdated events don't match its stored answer, so the 24-hour limit can't be checked",
+    );
+  }
+  const first = Math.max(
+    0,
+    updates.findLastIndex((update) => update.updatedAt <= windowStart),
+    updates.findLastIndex(isManual),
+  );
+  return updates.slice(first).map((update) => update.answer);
+}
+
+function assertWithinDailyMove(answer, dailyAnswers) {
+  const low = dailyAnswers.reduce((a, b) => (a < b ? a : b));
+  const high = dailyAnswers.reduce((a, b) => (a > b ? a : b));
+  if (answer > low * MAX_DAILY_MOVE_FACTOR || answer * MAX_DAILY_MOVE_FACTOR < high) {
+    throw personNeeded(
+      `Answer ${answer} is more than ${MAX_DAILY_MOVE_FACTOR}x away from another answer of the last 24 hours (${low}-${high})`,
+    );
+  }
 }
 
 async function verifyOracleForUpdate(provider, signer, oracle, answer, options = {}) {
@@ -858,13 +928,23 @@ async function verifyOracleForUpdate(provider, signer, oracle, answer, options =
   if (answer < minAnswer || answer > maxAnswer) {
     throw new Error(`Answer ${answer} outside oracle bounds ${minAnswer}-${maxAnswer}`);
   }
+  // By chain ID, so that no workflow setting can turn it on for mainnet.
+  const automatic =
+    options.scheduled === true && options.chainId === CATCH_UP_CHAIN_ID;
   let allowedBps = null;
   let steps = [answer];
   if (previousAnswer > 0n) {
     const updateBps = deviationBpsBigInt(previousAnswer, answer);
     allowedBps =
       maxChangeBps < BigInt(MAX_UPDATE_BPS) ? maxChangeBps : BigInt(MAX_UPDATE_BPS);
-    if (updateBps > allowedBps) {
+    if (updateBps > allowedBps && automatic) {
+      if (!options.source?.startsWith('coingecko')) {
+        throw personNeeded(
+          `Answer update deviation ${updateBps} bps exceeds ${allowedBps}, and the price is from ${options.source}, not CoinGecko`,
+        );
+      }
+      steps = [stepTowards(previousAnswer, answer, allowedBps)];
+    } else if (updateBps > allowedBps) {
       if (!options.stepRecovery) {
         throw new Error(
           `Answer update deviation ${updateBps} bps exceeds ${allowedBps}`,
@@ -885,7 +965,19 @@ async function verifyOracleForUpdate(provider, signer, oracle, answer, options =
       }
     }
   }
+  if (automatic && previousAnswer > 0n) {
+    assertWithinDailyMove(
+      steps[0],
+      await readDailyAnswers(provider, oracle, previousAnswer),
+    );
+  }
   return { previousAnswer, allowedBps, steps };
+}
+
+// Shown on the workflow run's page. Does nothing outside GitHub Actions.
+function writeRunSummary(text) {
+  if (!process.env.GITHUB_STEP_SUMMARY) return;
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
 }
 
 // Refuse to broadcast a fresh tx if a previously-broadcast tx from the same
@@ -1010,7 +1102,10 @@ async function main() {
   const price = await resolveVnsOraclePrice(targetChainId);
 
   const answer = toOracleAnswer(price.usd);
-  const oracleSourceTag = toOracleSourceTag(price.source);
+  const oracleSourceTag = toOracleSourceTag(
+    price.source,
+    targetChainId === CATCH_UP_CHAIN_ID && !SCHEDULED,
+  );
   logger.info('price resolution complete', {
     vcUsd: price.usd,
     oracleAnswer: answer.toString(),
@@ -1052,9 +1147,12 @@ async function main() {
 
   const signer = new Wallet(PRIVATE_KEY, targetProvider);
   const oracle = new Contract(ORACLE_ADDRESS, ORACLE_ABI, signer);
-  const { steps } = await verifyOracleForUpdate(targetProvider, signer, oracle, answer, {
+  const { previousAnswer, steps } = await verifyOracleForUpdate(targetProvider, signer, oracle, answer, {
     stepRecovery: STEP_RECOVERY,
     maxSteps: MAX_RECOVERY_STEPS,
+    scheduled: SCHEDULED,
+    chainId: targetChainId,
+    source: price.source,
   });
   for (let i = 0; i < steps.length; i++) {
     if (steps.length > 1) {
@@ -1067,6 +1165,11 @@ async function main() {
     }
     await broadcastWithRetries(targetProvider, signer, oracle, steps[i], oracleSourceTag);
   }
+  if (steps.at(-1) !== answer) {
+    writeRunSummary(
+      `### Price moved one step towards the market\n\nThe market is more than one update away from the stored price. This run moved it from ${previousAnswer} to ${steps.at(-1)}; the market is at ${answer} (USD per VC, 8 decimals). The next scheduled run continues.`,
+    );
+  }
 }
 
 if (require.main === module) {
@@ -1074,6 +1177,11 @@ if (require.main === module) {
     logger.error('oracle update failed', {
       error: error instanceof Error ? error.message : String(error),
     });
+    if (error?.personNeeded) {
+      writeRunSummary(
+        `### A person is needed\n\n${error.message}.\n\nNo update was sent, and scheduled runs won't pass this limit by themselves. Check the VC price. If it is right, run this workflow by hand with \`mode: send\` and \`step_recovery: true\`.`,
+      );
+    }
     process.exitCode = 1;
   });
 }
@@ -1082,6 +1190,7 @@ module.exports = {
   KNOWN_VINUCHAIN_CHAIN_IDS,
   assertChain,
   assertNoStuckPendingTx,
+  assertWithinDailyMove,
   broadcastWithRetries,
   computeSteppedAnswers,
   describeRpcUrl,
@@ -1092,6 +1201,7 @@ module.exports = {
   parseRpcUrls,
   probeRpcEndpoint,
   rawJsonRpc,
+  readDailyAnswers,
   readRecordedOracleMaxAgeSeconds,
   resolveCheckedProvider,
   rpcUrlsWithFallback,

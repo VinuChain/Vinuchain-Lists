@@ -209,6 +209,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/deploy-vns-oracle-stack.js` maps the price source to its on-chain tag (at most 32
   bytes), as the updater does. The deploy used to revert with `SourceTooLong()` whenever the pool
   was advisory and its price deviated from CoinGecko's by more than the cap (#156).
+- On testnet, a scheduled VNS oracle update no longer fails when the price has moved more than 20%:
+  it takes one step of at most 20% towards the CoinGecko price, and the next run continues.
+  Scheduled updates can at most double or halve the price in 24 hours; past that the run fails and
+  waits for a person. Updates sent by hand carry `+manual` in the oracle's `source`. Mainnet still
+  stops at 20% (#161).
 
 ### Removed
 
