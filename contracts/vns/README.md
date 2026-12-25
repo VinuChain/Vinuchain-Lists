@@ -167,8 +167,9 @@ CoinGecko or the guarded pool fallback is unavailable.
 If the market is more than 20% away from the stored price, a scheduled testnet
 run takes one step of at most 20% towards CoinGecko's price, and the next run
 continues. Scheduled updates can at most double or halve the price in 24 hours,
-counted from the oracle's `AnswerUpdated` events. Past that, or if the price
-isn't from CoinGecko, the run fails and its summary says a person is needed.
+counted from the oracle's `AnswerUpdated` events. Past that, the run fails and
+its summary says what a person has to check. A move over 20% that isn't priced
+by CoinGecko also fails, by hand too, until CoinGecko is back.
 An update sent by hand is stored with `+manual` in `source`, and the limit
 starts again from it. On mainnet, any move over 20% stops the update.
 

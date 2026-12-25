@@ -375,6 +375,7 @@ describe('computeSteppedAnswers recovery helper', () => {
 
 describe('scheduled updates after a large price move (#161)', () => {
   const {
+    isManualUpdate,
     resolveExpectedOracleMaxAge,
     toOracleSourceTag,
     verifyOracleForUpdate,
@@ -420,7 +421,7 @@ describe('scheduled updates after a large price move (#161)', () => {
       ...options,
     }).then(
       ({ steps }) => ({ steps, eventReads }),
-      (error) => ({ error: error.message, personNeeded: Boolean(error.personNeeded), eventReads }),
+      (error) => ({ error: error.message, advice: error.advice, eventReads }),
     );
   }
 
@@ -429,12 +430,17 @@ describe('scheduled updates after a large price move (#161)', () => {
     expect((await plan(day, 39_000n)).steps).to.deep.equal([24_000n]);
     expect((await plan(day, 11_000n)).steps).to.deep.equal([16_000n]);
     expect((await plan(day, 23_000n)).steps).to.deep.equal([23_000n]);
+    // 24,001 is 2000 bps away once rounded down, but the contract rejects it.
+    expect((await plan(day, 24_001n)).steps).to.deep.equal([24_000n]);
   });
 
-  it('stops for a person when the price is not from CoinGecko', async () => {
-    const result = await plan([[30, 20_000n], [1, 20_000n]], 39_000n, { source: 'v3-spot' });
-    expect(result.error).to.match(/v3-spot, not CoinGecko/);
-    expect(result.personNeeded).to.equal(true);
+  it('never steps towards a price that is not from CoinGecko, by hand either', async () => {
+    const day = [[30, 20_000n], [1, 20_000n]];
+    for (const options of [{}, { scheduled: false, stepRecovery: true }]) {
+      const result = await plan(day, 39_000n, { source: 'v3-spot', ...options });
+      expect(result.error).to.match(/v3-spot, not CoinGecko/);
+      expect(result.advice).to.match(/continue when it is back/).and.not.match(/step_recovery/);
+    }
   });
 
   it('stops for a person past 2x in 24 hours, however small the last move is', async () => {
@@ -442,16 +448,16 @@ describe('scheduled updates after a large price move (#161)', () => {
     expect((await plan(up, 40_000n)).steps).to.deep.equal([40_000n]);
     const doubled = await plan(up, 40_001n);
     expect(doubled.error).to.match(/more than 2x away .* \(20000-34560\)/);
-    expect(doubled.personNeeded).to.equal(true);
+    expect(doubled.advice).to.match(/person has to check the VC price/);
 
     const down = [[30, 20_000n], [3, 16_000n], [2, 12_800n]];
     expect((await plan(down, 10_300n)).steps).to.deep.equal([10_300n]);
-    expect((await plan([...down, [1, 10_300n]], 9_999n)).personNeeded).to.equal(true);
+    expect((await plan([...down, [1, 10_300n]], 9_999n)).error).to.match(/more than 2x away/);
   });
 
   it('counts 24 hours back from the last update, so waiting does not lift the limit', async () => {
     const stopped = [[100, 20_000n], [73, 24_000n], [72, 28_800n], [71, 34_560n]];
-    expect((await plan(stopped, 60_000n)).personNeeded).to.equal(true);
+    expect((await plan(stopped, 60_000n)).error).to.match(/more than 2x away/);
     // Moves older than that no longer count.
     const old = [[60, 20_000n], [50, 24_000n], [40, 28_800n], [1, 34_560n]];
     expect((await plan(old, 60_000n)).steps).to.deep.equal([41_472n]);
@@ -484,7 +490,10 @@ describe('scheduled updates after a large price move (#161)', () => {
     }
   });
 
-  it('tells the updater which runs are scheduled', () => {
+  it('tags only updates a person sends on testnet, going by the run that started them', () => {
+    expect(isManualUpdate(206, false)).to.equal(true);
+    expect(isManualUpdate(206, true)).to.equal(false);
+    expect(isManualUpdate(207, false)).to.equal(false);
     expect(read('.github/workflows/vns-oracle-update.yml')).to.include(
       "VNS_ORACLE_SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '0' }}",
     );

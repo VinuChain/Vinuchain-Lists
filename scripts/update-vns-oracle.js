@@ -825,9 +825,15 @@ function computeSteppedAnswers(
   );
 }
 
-// An error only a person can resolve. The run summary says so.
-function personNeeded(message) {
-  return Object.assign(new Error(message), { personNeeded: true });
+// An error with advice for the person who reads the run summary.
+function stopWithAdvice(message, advice) {
+  return Object.assign(new Error(message), { advice });
+}
+
+// Scheduled updates on testnet count towards the 24-hour limit; updates a
+// person sends there are tagged and restart it. Other chains have no limit.
+function isManualUpdate(chainId, scheduled) {
+  return chainId === CATCH_UP_CHAIN_ID && !scheduled;
 }
 
 // The answers that count towards the 24-hour limit, oldest first, read from the
@@ -873,8 +879,9 @@ function assertWithinDailyMove(answer, dailyAnswers) {
   const low = dailyAnswers.reduce((a, b) => (a < b ? a : b));
   const high = dailyAnswers.reduce((a, b) => (a > b ? a : b));
   if (answer > low * MAX_DAILY_MOVE_FACTOR || answer * MAX_DAILY_MOVE_FACTOR < high) {
-    throw personNeeded(
+    throw stopWithAdvice(
       `Answer ${answer} is more than ${MAX_DAILY_MOVE_FACTOR}x away from another answer of the last 24 hours (${low}-${high})`,
+      'A person has to check the VC price. If it is right, run this workflow by hand with `mode: send` and `step_recovery: true`. If that run says the V3 TWAP guard failed, also tick `allow_single_source`. If it needs more than five steps, use a local run (see the runbook). If the price is wrong, send nothing.',
     );
   }
 }
@@ -937,12 +944,18 @@ async function verifyOracleForUpdate(provider, signer, oracle, answer, options =
     const updateBps = deviationBpsBigInt(previousAnswer, answer);
     allowedBps =
       maxChangeBps < BigInt(MAX_UPDATE_BPS) ? maxChangeBps : BigInt(MAX_UPDATE_BPS);
-    if (updateBps > allowedBps && automatic) {
-      if (!options.source?.startsWith('coingecko')) {
-        throw personNeeded(
-          `Answer update deviation ${updateBps} bps exceeds ${allowedBps}, and the price is from ${options.source}, not CoinGecko`,
-        );
-      }
+    if (
+      updateBps > allowedBps &&
+      options.chainId === CATCH_UP_CHAIN_ID &&
+      !options.source?.startsWith('coingecko')
+    ) {
+      // By hand too: the pool price alone is cheap to move.
+      throw stopWithAdvice(
+        `Answer update deviation ${updateBps} bps exceeds ${allowedBps}, and the price is from ${options.source}, not CoinGecko`,
+        'CoinGecko gave no usable price. Scheduled runs continue when it is back.',
+      );
+    }
+    if (automatic) {
       steps = [stepTowards(previousAnswer, answer, allowedBps)];
     } else if (updateBps > allowedBps) {
       if (!options.stepRecovery) {
@@ -1104,7 +1117,7 @@ async function main() {
   const answer = toOracleAnswer(price.usd);
   const oracleSourceTag = toOracleSourceTag(
     price.source,
-    targetChainId === CATCH_UP_CHAIN_ID && !SCHEDULED,
+    isManualUpdate(targetChainId, SCHEDULED),
   );
   logger.info('price resolution complete', {
     vcUsd: price.usd,
@@ -1174,14 +1187,10 @@ async function main() {
 
 if (require.main === module) {
   main().catch((error) => {
-    logger.error('oracle update failed', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    if (error?.personNeeded) {
-      writeRunSummary(
-        `### A person is needed\n\n${error.message}.\n\nNo update was sent, and scheduled runs won't pass this limit by themselves. Check the VC price. If it is right, run this workflow by hand with \`mode: send\` and \`step_recovery: true\`.`,
-      );
-    }
+    logger.error('oracle update failed', { error: errorMessage(error) });
+    writeRunSummary(
+      `### Oracle update failed\n\n${[errorMessage(error), error?.advice].filter(Boolean).join('\n\n')}`,
+    );
     process.exitCode = 1;
   });
 }
@@ -1196,6 +1205,7 @@ module.exports = {
   describeRpcUrl,
   fetchCoinGeckoPrice,
   fetchPoolPrice,
+  isManualUpdate,
   logger,
   parseQuantity,
   parseRpcUrls,
