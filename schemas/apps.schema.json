@@ -1,0 +1,44 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/VinuChain/vinuchain-lists/schemas/apps.schema.json",
+  "title": "VinuChain apps",
+  "description": "The VinuChain apps a user can open, each with its address, its logo in this repository and the chains it works on (registry/apps.json).",
+  "type": "object",
+  "required": ["apps"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "apps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "url", "logo", "chainIds"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 40 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "url": {
+            "description": "The app's canonical https address, which answers 200 without a redirect.",
+            "type": "string",
+            "pattern": "^https://[^\\s/]+(/[^\\s]*)?$",
+            "maxLength": 200
+          },
+          "logo": {
+            "description": "A square PNG or WebP in assets/ (the VinuChain mark, assets/vc.png) or assets/apps/, the project's own artwork, at most 100 KB. It may be transparent (the VinuNFT mark is mostly black on transparent), so show it on a light background.",
+            "type": "string",
+            "pattern": "^assets/(apps/)?[a-z0-9-]+\\.(png|webp)$"
+          },
+          "chainIds": {
+            "description": "The VinuChain networks the app works on: 207 mainnet, 206 testnet.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "integer", "enum": [206, 207] }
+          },
+          "description": { "type": "string", "maxLength": 200 }
+        }
+      }
+    }
+  }
+}

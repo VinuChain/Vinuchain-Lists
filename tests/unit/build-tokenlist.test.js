@@ -3,6 +3,8 @@
  * is Uniswap-tokenlist-shaped, deterministic, and pins logo/list URLs to a ref.
  */
 
+const fs = require('fs');
+const path = require('path');
 const { expect } = require('chai');
 const { buildTokenList, parseSemver } = require('../../scripts/build-tokenlist');
 
@@ -41,8 +43,19 @@ describe('build-tokenlist', () => {
       expect(list.tokens).to.deep.equal(sorted);
     });
 
-    it('pins the list logoURI to the provided ref', () => {
-      expect(list.logoURI).to.include('/v9.9.9/');
+    it('pins the list logoURI to the provided ref, as the VinuChain mark (a PNG in this repo)', () => {
+      expect(list.logoURI).to.match(/^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/v9\.9\.9\/assets\/vc\.png$/);
+      const file = path.join(__dirname, '..', '..', 'assets', 'vc.png');
+      expect(fs.readFileSync(file).subarray(1, 4).toString('latin1')).to.equal('PNG');
+    });
+
+    it('a change to any logo the list pins to its tag cuts a release', () => {
+      const workflow = fs.readFileSync(path.join(__dirname, '..', '..', '.github', 'workflows', 'release.yml'), 'utf8');
+      const gate = new RegExp(workflow.match(/grep -qE '([^']+)' <<< "\$\{CHANGED\}"/)[1]);
+      const pinned = [list.logoURI, ...list.tokens.map(t => t.logoURI)].filter(u => u && u.includes('/v9.9.9/'));
+      expect(pinned).to.include(list.logoURI);
+      for (const uri of pinned) expect(uri.split('/v9.9.9/')[1], uri).to.match(gate);
+      expect('labels/labels.json').to.not.match(gate); // not part of any release asset
     });
 
     it('is deterministic for the same ref (ignoring timestamp)', () => {

@@ -24,6 +24,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first RPC with ethereum-lists `eip155-207` and `eip155-206`: with the live files when they can
   be fetched (also their explorers, where the registry's own site is accepted too; a missing
   upstream entry fails), and always with the copies in `tests/data/ethereum-lists`.
+- `registry/apps.json` (schema `schemas/apps.schema.json`): the VinuChain apps a user can open
+  (the site, staking, VinuSwap, VinuEarn, VinuExplorer, VinuNFT and the testnet-only VNS), each
+  with its address, a logo in this repository and its chains. `npm run validate` checks
+  its schema; `validate:package` also checks for unique ids, valid and unique addresses, and that each logo is a
+  square PNG or WebP of at most 100 KB whose bytes match its type. Logos in `assets/apps/` (VinuSwap's app icon and
+  the VinuNFT mark); the others use the VinuChain mark, `assets/vc.png`.
+- `labels/labels.json` (schema `schemas/labels.schema.json`): names for addresses that are not
+  tokens or contract rows, starting with the VinuRepublic project wallet on mainnet. Each must be
+  checksummed, listed once per chain and not already in the registry on that chain, with valid
+  links; `validate:package:live` checks that a mainnet account label has no code. Not in the package.
+- `npm run validate` also checks `registry/*.json` and `labels/labels.json` against their schemas.
+- `docs/consumers.md` says which version line wins when the package and the token list differ.
 - `@vinu/registry` package: typed, tree-shakeable ESM (`lib/*.mjs` + `.d.mts`) generated
   from the JSON sources by `npm run build`. Exports chain metadata, verified tokens with
   status, the token blacklist, contract addresses per product and generation, `as const`
@@ -173,6 +185,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `https://vinuexplorer.org`, which only redirects there), in `registry/chains.json`, the README
   and `tokens/EXAMPLE.md`. The native currency's name is `VinuChain` (was `VC`), as in
   ethereum-lists, which wallets read; the symbol stays `VC`.
+- The release token list's top-level `logoURI` is the VinuChain mark (`assets/vc.png` at the
+  release tag) instead of `tokens/EXAMPLE.md`. A change to an image in `assets/` now cuts a release.
+- Plainer descriptions of the mainnet PaybackV2 row and the Name Service in
+  `contracts/vinuchain/info.json`.
+- The URL checks reject a username or password in a link (`https://real.example@evil.example/`),
+  which can hide the real host.
 - The EIP-1967 implementation slot is read strictly by `validate:onchain`,
   `validate:package:live` and `npm run capture:codehashes` (`parseEip1967Slot`): only an all-zero
   slot means "not a proxy", and any other answer must be 32 bytes with the upper 12 zero. A short,

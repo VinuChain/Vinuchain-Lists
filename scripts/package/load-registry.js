@@ -13,6 +13,8 @@
  *   registry/chains.json              chain metadata
  *   registry/token-blacklist.json     tokens every app must hide
  *   registry/vinuswap.json            VinuSwap fee tiers, tick spacings, roles, pool blacklist
+ *   labels/labels.json                names for addresses that are not tokens or contract rows
+ *                                     (validated, never built into the package)
  */
 
 const fs = require('fs');
@@ -175,6 +177,7 @@ function loadRegistry(root = ROOT) {
     projects,
     abis,
     vinuswap: buildVinuswap(root, projects),
+    labels: safeReadJSON(path.join(root, 'labels', 'labels.json')).labels,
   };
 }
 

@@ -300,7 +300,10 @@ describe('@vinu/registry package', function () {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-registry-'));
       try {
         fs.cpSync(path.join(ROOT, 'schemas'), path.join(tmp, 'schemas'), { recursive: true });
-        fs.cpSync(path.join(ROOT, 'registry'), path.join(tmp, 'registry'), { recursive: true });
+        // Every source in SOURCES must exist, so copy each folder they live in.
+        for (const dir of new Set(pv.SOURCES.map(([source]) => source.split('/')[0]))) {
+          fs.cpSync(path.join(ROOT, dir), path.join(tmp, dir), { recursive: true });
+        }
         const file = path.join(tmp, 'registry', 'vinuswap.json');
         const data = JSON.parse(fs.readFileSync(file, 'utf8'));
         data.feeTiers[0].tickSpacing = { current: -1 };

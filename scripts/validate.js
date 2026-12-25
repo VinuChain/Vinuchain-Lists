@@ -577,6 +577,9 @@ function main() {
   // Cross-reference validation
   validateCrossReferences(contractsDir);
 
+  // registry/*.json and labels/labels.json against their schemas
+  validateRegistrySources();
+
   // Print summary
   logger.summary();
 
@@ -602,6 +605,18 @@ function main() {
   }
 }
 
+/**
+ * The registry sources (registry/*.json, labels/labels.json) against their schemas, the same
+ * check validate:package runs, so a malformed source fails here too.
+ */
+function validateRegistrySources(root = path.join(__dirname, '..')) {
+  logger.section('Validating Registry Files');
+  const { checkSchemas, SOURCES } = require('./validators/package-validator');
+  const errors = checkSchemas(root, { sourcesOnly: true });
+  errors.forEach(e => logger.error(e));
+  if (!errors.length) for (const [source] of SOURCES) logger.success(source);
+}
+
 // Run main function
 if (require.main === module) {
   try {
@@ -613,4 +628,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { validateTokens, validateContracts, validateCrossReferences };
+module.exports = { validateTokens, validateContracts, validateCrossReferences, validateRegistrySources };
