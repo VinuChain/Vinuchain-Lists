@@ -456,11 +456,12 @@ describe('@vinu/registry package', function () {
     const codeWith = names => asm(SELECTOR, cases(names), REVERT, BODY);
 
     function run(contracts, codes, storage = {}, options = {}) {
+      let blockNumberCalls = 0;
       const fetchImpl = async (url, init) => {
         const { method, params } = JSON.parse(init.body);
         let result;
         if (method === 'eth_chainId') result = '0xcf';
-        else if (method === 'eth_blockNumber') result = '0x1';
+        else if (method === 'eth_blockNumber') { blockNumberCalls++; result = '0x1'; }
         else if (method === 'eth_getCode') result = codes[params[0].toLowerCase()] || '0x';
         else if (method === 'eth_getStorageAt') result = storage[params[0].toLowerCase()] || '0x' + '0'.repeat(64);
         else throw new Error(`unexpected ${method}`);
@@ -476,7 +477,7 @@ describe('@vinu/registry package', function () {
       const warnings = [];
       return pv
         .checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w), ...options })
-        .then(errors => ({ errors, warnings }));
+        .then(errors => ({ errors, warnings, blockNumberCalls }));
     }
     const row = (address, code, extra = {}) => ({
       name: 'X', artifact: 'X', chainId: 207, address, codeHash: keccak256(code), ...extra,
@@ -487,8 +488,16 @@ describe('@vinu/registry package', function () {
       const code = codeWith(['a', 'b', 'c', 'd']);
       const A = '0x' + '0a'.repeat(20);
       const B = '0x' + '0b'.repeat(20);
-      const ok = await run([row(A, code, { deployBlock: 1 }), row(B, code)], { [A]: code, [B]: code });
+      // Without a deployBlock, the head is read only by the RPC probes; with any number of them,
+      // once more for the chain, not once per row. Block 0 (the lower bound) passes.
+      const none = await run([row(A, code), row(B, code)], { [A]: code, [B]: code });
+      expect(none.errors).to.deep.equal([]);
+      const ok = await run([row(A, code, { deployBlock: 0 }), row(B, code, { deployBlock: 1 })], { [A]: code, [B]: code });
       expect(ok.errors).to.deep.equal([]);
+      expect(ok.blockNumberCalls).to.equal(none.blockNumberCalls + 1);
+      const one = await run([row(A, code, { deployBlock: 1 }), row(B, code)], { [A]: code, [B]: code });
+      expect(one.errors).to.deep.equal([]);
+      expect(one.blockNumberCalls).to.equal(none.blockNumberCalls + 1);
       const late = await run([row(A, code, { deployBlock: 2 })], { [A]: code });
       expect(late.errors).to.deep.equal([`t/X ${A} (chain 207): deployBlock 2 is after the chain head 1`]);
     });
