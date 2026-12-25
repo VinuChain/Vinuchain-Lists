@@ -126,13 +126,23 @@ The companion operator script `scripts/update-vns-oracle.js` prices VC from
 CoinGecko and compares that with the VinuSwap V3 pools. The pools are advisory
 while they report only a spot price, as all three do today: a large difference
 is logged, and CoinGecko's price is used. If CoinGecko gives no price, the
-script uses the pools' price; on testnet it then refuses a move of more than
-20%, by hand too. If the pools can't be read or don't agree with each other, a
-send by hand stops unless it allows a single source (`allow_single_source` in
-the workflow, `VNS_ORACLE_ALLOW_SINGLE_SOURCE=1` in a local run). Scheduled runs
-always allow it. The script preflights the target oracle chain ID, VinuSwap
-pricing chain ID, oracle identity, signer ownership, answer bounds, and expected
-max age before any send.
+script uses the pools' price, in a send by hand too, with no extra setting; on
+testnet it then refuses a move of more than 20%.
+
+A send by hand stops in these cases, unless it allows a single source
+(`allow_single_source` in the testnet workflow,
+`VNS_ORACLE_ALLOW_SINGLE_SOURCE=1` in a local run):
+
+* the pools can't be read or don't agree with each other
+* all three pools report a real average, and CoinGecko gives no price or differs
+  from them by more than the cap (`VNS_ORACLE_MAX_DEVIATION_BPS`, 5% by default)
+
+Scheduled testnet runs, and all runs of the mainnet workflow, always allow it.
+Without any price, every run stops.
+
+The script preflights the target oracle chain ID, VinuSwap pricing chain ID,
+oracle identity, signer ownership, answer bounds, and expected max age before
+any send.
 
 For read-only health checks, run `npm run vns:oracle:check`
 (`scripts/check-vns-oracle.js`) from the root of a Vinuchain-Lists checkout
