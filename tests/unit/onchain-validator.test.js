@@ -1060,6 +1060,39 @@ describe('on-chain validator', () => {
       expect(lines).to.deep.equal([`T (${testnetToken.address}): accepted on name() alone, because symbol() has no value on chain to compare`]);
     });
 
+    it('fails when name() differs, even if symbol() matches, or could not be read (issue #197)', async () => {
+      const wrong = await runWith(207, () => false, { account: { name: 'Other' } });
+      expect(wrong.r).to.deep.equal(FAILED);
+      expect(wrong.output).to.include('on-chain name "Other" != declared "T"').and.not.include('✓');
+      const unread = await runWith(207, (m, p) => m === 'eth_call' && p[0].data === SELECTOR_NAME && refuse(429, 'Too Many Requests'));
+      expect(unread.r).to.deep.equal(FAILED);
+    });
+
+    it('reports a token whose name() has no value on chain as not fully checked (issue #197)', async () => {
+      const lines = [];
+      const { r } = await runWith(207, (m, p) => m === 'eth_call' && p[0].data === SELECTOR_NAME && rpcError(3, 'execution reverted'), { extra: { unchecked: l => lines.push(l) } });
+      expect(r).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [] });
+      expect(lines).to.deep.equal([`T (${testnetToken.address}): accepted on symbol() alone, because name() has no value on chain to compare`]);
+    });
+
+    it('accepts a listed name that is the on-chain name plus exactly " (Legacy)", and no other difference (issue #197)', async () => {
+      const check = (listed, onChain) => runWith(207, () => false, { tokens: [{ ...testnetToken, chainId: 207, codeHash: hashOf('0x6001'), name: listed }], account: { name: onChain } });
+      expect((await check('VINUHUB (Legacy)', 'VINUHUB')).r).to.deep.equal({ errors: 0, warnings: 0, skippedChains: [] });
+      for (const [listed, onChain] of [
+        ['VINUHUB (Legacy)', 'Other'],
+        ['VINUHUB (Old)', 'VINUHUB'],
+        ['VINUHUB (legacy)', 'VINUHUB'],
+        ['VINUHUB(Legacy)', 'VINUHUB'],
+        ['VINUHUB (Legacy) (Legacy)', 'VINUHUB'],
+        ['VINUHUB (Legacy) 2', 'VINUHUB'],
+        ['VINUHUB', 'VINUHUB (Legacy)'],
+      ]) {
+        const { r, output } = await check(listed, onChain);
+        expect(r.errors, `${listed} / ${onChain}`).to.equal(1);
+        expect(output).to.include(`on-chain name "${onChain}" != declared "${listed}"`);
+      }
+    });
+
     it('rejects a retry setting that is not a whole number (review finding H)', () => {
       const load = env => spawnSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(__dirname, '../../scripts/validators/onchain-validator'))})`], { env: { ...process.env, ...env }, encoding: 'utf8' });
       for (const name of ['ONCHAIN_RPC_MAX_RETRIES', 'ONCHAIN_RPC_RETRY_BASE_MS']) {
