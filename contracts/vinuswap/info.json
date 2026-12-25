@@ -87,6 +87,16 @@
       "codeHash": "0x699ed856e0a0bc7997ed02876017fc1dd28596741a50f539cb42ff30e6381b35"
     },
     {
+      "name": "Controller",
+      "artifact": "ControllerLegacy202406",
+      "address": "0x4bC45A5db58d4535FaF668F392035407d2a14E76",
+      "type": "governance",
+      "chainId": 207,
+      "generation": "legacy-2024-06",
+      "description": "Original Controller (2024-06); owns the 2024-06 and 2024-09 factories. Older ABI: createPool and PoolCreated lack sqrtPriceX96; no default tick spacing, default fee manager or createStandardPool",
+      "codeHash": "0x1285e7e7819e1996d49ff41ec1e1cc88d192a5e757559379f34f46a885b84882"
+    },
+    {
       "name": "VinuSwapFactory",
       "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
       "type": "core",

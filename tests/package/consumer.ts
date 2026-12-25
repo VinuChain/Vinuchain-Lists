@@ -16,7 +16,7 @@ import {
   type Generation,
   type TokenStatus,
 } from '@vinu/registry';
-import { vinuSwapFactoryAbi } from '@vinu/registry/abis/vinuswap';
+import { controllerLegacy202406Abi, vinuSwapFactoryAbi } from '@vinu/registry/abis/vinuswap';
 import { basePoolAbi } from '@vinu/registry/abis/vinufinance';
 import { vinuEarnInitializableAbi } from '@vinu/registry/abis/vinuearn';
 import { requireContract, vinuearnContracts } from '@vinu/registry/contracts';
@@ -27,6 +27,7 @@ const factory: '0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe' = vinuswapAddresses.
 const asAddress: Address = vinuswapDeployments['legacy-2024-06'].router;
 
 // Legacy generations only expose the roles they deployed.
+const legacyController: Address = vinuswapDeployments['legacy-2024-06'].controller;
 // @ts-expect-error legacy-2024-09 has no controller of its own
 vinuswapDeployments['legacy-2024-09'].controller;
 
@@ -35,6 +36,14 @@ type FunctionName<A extends readonly unknown[]> = Extract<A[number], { type: 'fu
   ? N
   : never;
 const getPool: FunctionName<typeof vinuSwapFactoryAbi> = 'getPool';
+const legacyCreate: FunctionName<typeof controllerLegacy202406Abi> = 'createPool';
+// @ts-expect-error the 2024-06 Controller has no default tick spacing
+const legacyNoDefault: FunctionName<typeof controllerLegacy202406Abi> = 'defaultTickSpacing';
+// Its createPool predates sqrtPriceX96: six inputs, not the current seven.
+type LegacyCreatePoolInputs = Extract<(typeof controllerLegacy202406Abi)[number], { type: 'function'; name: 'createPool' }>['inputs'];
+const legacyCreateArity: LegacyCreatePoolInputs['length'] = 6;
+// @ts-expect-error the legacy createPool has no seventh (sqrtPriceX96) input
+const legacyCreateArity7: LegacyCreatePoolInputs['length'] = 7;
 // @ts-expect-error not a factory function
 const notAFunction: FunctionName<typeof vinuSwapFactoryAbi> = 'swapExactTokens';
 const sameModule: typeof vinuSwapFactoryAbi = abis.vinuswap.vinuSwapFactoryAbi;
@@ -69,6 +78,6 @@ const legacySpacing: number | undefined = firstTier.tickSpacing['legacy-2024-06'
 const noCurrent: FeeTier = { fee: 1, label: 'x', tickSpacing: {} };
 
 export {
-  factory, asAddress, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, chainId, rpc, multicall,
+  factory, asAddress, legacyController, legacyCreate, legacyNoDefault, legacyCreateArity, legacyCreateArity7, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, chainId, rpc, multicall,
   wvcDecimals, status, firstFee, spacing, tokenCount, currentSpacing, legacySpacing, noCurrent,
 };

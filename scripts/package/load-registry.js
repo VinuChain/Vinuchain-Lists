@@ -139,10 +139,13 @@ function buildVinuswap(root, projects) {
   const deployments = {};
   for (const generation of generations) {
     const deployment = {};
-    for (const [role, artifact] of Object.entries(src.contractRoles)) {
-      const match = rows.filter(c => c.generation === generation && c.artifact === artifact);
+    // By contract name, not artifact: a generation whose contract has an older
+    // ABI ships it under its own artifact (legacy-2024-06's Controller uses
+    // ControllerLegacy202406) and still fills the same role.
+    for (const [role, name] of Object.entries(src.contractRoles)) {
+      const match = rows.filter(c => c.generation === generation && c.name === name);
       if (match.length > 1) {
-        throw new Error(`vinuswap ${generation}: more than one ${artifact} on chain ${src.chainId}`);
+        throw new Error(`vinuswap ${generation}: more than one ${name} on chain ${src.chainId}`);
       }
       if (match.length === 1) deployment[role] = match[0].address;
     }

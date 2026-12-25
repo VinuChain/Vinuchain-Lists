@@ -64,6 +64,79 @@ describe('@vinu/registry package', function () {
         'legacy-2024-06',
       ]);
       expect(model.vinuswap.deployments['legacy-2024-09']).to.not.have.property('controller');
+      // legacy-2024-06's Controller ships under its own artifact (older ABI) and is
+      // still resolved by name into the controller role.
+      expect(model.vinuswap.deployments['legacy-2024-06'].controller).to.equal(
+        '0x4bC45A5db58d4535FaF668F392035407d2a14E76'
+      );
+    });
+
+    it('gives the legacy-2024-06 Controller its own older ABI', () => {
+      const { Interface } = require('ethers');
+      const row = model.projects.vinuswap.contracts.find(
+        c => c.name === 'Controller' && c.generation === 'legacy-2024-06'
+      );
+      expect(row.artifact).to.equal('ControllerLegacy202406');
+      const sigs = abi => {
+        const out = {};
+        const iface = new Interface(abi);
+        iface.forEachFunction(f => (out[f.format('sighash')] = f.selector));
+        iface.forEachEvent(e => (out[`event ${e.format('sighash')}`] = e.topicHash));
+        return out;
+      };
+      const legacy = sigs(model.abis.vinuswap.ControllerLegacy202406);
+      const current = sigs(model.abis.vinuswap.Controller);
+      // createPool and PoolCreated predate sqrtPriceX96: other selector and topic than the current ABI's.
+      expect(legacy['createPool(address,address,address,uint24,int24,address)']).to.equal('0xf43fb1f7');
+      expect(current['createPool(address,address,address,uint24,int24,address,uint160)']).to.equal('0x8005178b');
+      expect(legacy['event PoolCreated(address,address,uint24,address,int24,address,address)']).to.equal(
+        '0x9a613383c4c4a43e41e14fdfad10a38714b7895914003dbc6187cf4a549f3842'
+      );
+      expect(current['event PoolCreated(address,address,uint24,address,int24,address,uint160,address)']).to.equal(
+        '0x260d4c889a476955c34389fe9b996709259f7e837c6400da2c093c83e7fa52a9'
+      );
+      // Every other legacy function and event has the same canonical signature in the current ABI,
+      // and the same full one: indexed flags, return types and state mutability included.
+      const legacyOnly = Object.keys(legacy).filter(k => !(k in current));
+      expect(legacyOnly).to.deep.equal([
+        'createPool(address,address,address,uint24,int24,address)',
+        'event PoolCreated(address,address,uint24,address,int24,address,address)',
+      ]);
+      expect(Object.keys(legacy).filter(k => !k.startsWith('event '))).to.have.length(12);
+      expect(Object.keys(legacy).filter(k => k.startsWith('event '))).to.have.length(6);
+      const full = abi => {
+        const out = {};
+        const iface = new Interface(abi);
+        iface.forEachFunction(f => (out[f.format('sighash')] = f.format('full')));
+        iface.forEachEvent(e => (out[`event ${e.format('sighash')}`] = e.format('full')));
+        return out;
+      };
+      const legacyFull = full(model.abis.vinuswap.ControllerLegacy202406);
+      const currentFull = full(model.abis.vinuswap.Controller);
+      const shared = Object.keys(legacy).filter(k => k in current);
+      expect(shared).to.have.length(16);
+      for (const k of shared) expect(legacyFull[k], k).to.equal(currentFull[k]);
+      // And none of the current Controller's newer functions.
+      for (const fn of ['createStandardPool', 'defaultTickSpacing', 'defaultFeeManager', 'setDefaultTickSpacing', 'setDefaultFeeManager', 'transferFactoryOwnership']) {
+        expect(Object.keys(legacy).some(k => k.startsWith(`${fn}(`)), fn).to.equal(false);
+      }
+    });
+
+    it('matches VinuSwap roles by contract name, so one name per generation', () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-roles-'));
+      try {
+        fs.mkdirSync(path.join(root, 'tokens'));
+        fs.cpSync(path.join(ROOT, 'registry'), path.join(root, 'registry'), { recursive: true });
+        fs.cpSync(path.join(ROOT, 'contracts', 'vinuswap'), path.join(root, 'contracts', 'vinuswap'), { recursive: true });
+        const infoPath = path.join(root, 'contracts', 'vinuswap', 'info.json');
+        const info = JSON.parse(fs.readFileSync(infoPath, 'utf8'));
+        const legacy = info.contracts.find(c => c.name === 'Controller' && c.generation === 'legacy-2024-06');
+        info.contracts.push({ ...legacy, artifact: 'Controller', address: '0x0000000000000000000000000000000000000001' });
+        fs.writeFileSync(infoPath, JSON.stringify(info));
+        expect(() => loadRegistry(root)).to.throw('vinuswap legacy-2024-06: more than one Controller on chain 207');
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
     });
 
     it('keeps legacy VinuSwap rows ahead of current ones in info.json', () => {

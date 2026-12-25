@@ -87,7 +87,7 @@ export interface BlacklistedToken {
 
 export interface RegistryContract {
   readonly name: string;
-  /** ABI/source artifact name; equals name unless the deployment reuses another contract's files. */
+  /** Base name of the ABI and source files; differs from name when the row has its own files (an older ABI) or reuses another contract's. */
   readonly artifact: string;
   readonly chainId: number;
   readonly generation: Generation;

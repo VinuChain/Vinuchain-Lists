@@ -14,7 +14,7 @@
     "chainId": { "type": "integer", "enum": [206, 207] },
     "contractRoles": {
       "type": "object",
-      "description": "App-facing key -> contract name (or artifact) in contracts/vinuswap/info.json.",
+      "description": "App-facing key -> contract name in contracts/vinuswap/info.json. Rows are matched by name in each generation, so a row with its own artifact (an older ABI) still fills the role.",
       "required": ["controller", "factory", "router", "positionManager", "positionDescriptor", "quoter"],
       "additionalProperties": { "type": "string", "pattern": "^[A-Z][a-zA-Z0-9]*$" }
     },
