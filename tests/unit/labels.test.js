@@ -90,7 +90,7 @@ describe('labels/labels.json (#139)', function () {
       for (const [url, why] of [
         ['https://[', 'is not a valid URL: Invalid URL'],
         ['https://x.example:99999', 'is not a valid URL: Invalid URL'],
-        ['https://127.0.0.1/', 'hostname is blocked (potential SSRF): 127.0.0.1'],
+        ['https://127.0.0.1/', 'hostname is blocked (potential SSRF): 127.0.0.1. IP addresses and local names are not allowed'],
         ['https://vinurepublic.com@evil.example/', 'must not contain a username or password'],
       ]) {
         expect(withLabels(d => { d.labels[0][field] = url; }), `${field} ${url}`).to.equal('');

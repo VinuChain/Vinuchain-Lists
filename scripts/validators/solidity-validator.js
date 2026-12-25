@@ -43,7 +43,9 @@ function validateSolidityFile(content, contractName) {
     warnings.push('Missing SPDX license identifier');
   }
 
-  const pragma = content.match(/pragma\s+solidity\s+([^;]+);/);
+  // Without comments and strings
+  const code = content.replace(/"(?:\\(?:\r\n|[^])|[^"\\\n])*"?|'(?:\\(?:\r\n|[^])|[^'\\\n])*'?|\/\*[^]*?(?:\*\/|$)|\/\/.*/g, ' ');
+  const pragma = code.match(/pragma\s+solidity\s+([^;]{1,200});/);
   if (!pragma) {
     return { valid: false, error: 'Missing pragma solidity directive' };
   }
@@ -62,15 +64,9 @@ function validateSolidityFile(content, contractName) {
 
   // Check for contract declaration with the expected name
   // Allow for inheritance clauses (is ...) and multi-line declarations
-  const contractPatterns = [
-    new RegExp(`contract\\s+${contractName}[^{]*\\{`),
-    new RegExp(`interface\\s+${contractName}[^{]*\\{`),
-    new RegExp(`library\\s+${contractName}[^{]*\\{`),
-  ];
+  const declaration = new RegExp(`\\b(contract|interface|library)\\s+${contractName}(?![\\w$])`).exec(code);
 
-  const hasDeclaration = contractPatterns.some(pattern => pattern.test(content));
-
-  if (!hasDeclaration) {
+  if (!declaration || !code.includes('{', declaration.index)) {
     return {
       valid: false,
       error: `No declaration found for ${contractName} (expected contract, interface, library, or abstract contract)`,

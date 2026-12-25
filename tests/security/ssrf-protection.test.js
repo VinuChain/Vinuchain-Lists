@@ -1,5 +1,5 @@
 const { expect } = require('chai');
-const { validateURL, isBlockedHost } = require('../../scripts/utils/url-validator');
+const { validateURL } = require('../../scripts/utils/url-validator');
 
 describe('SSRF Protection Security Tests', () => {
   describe('AWS Metadata Endpoint Protection', () => {
@@ -33,63 +33,25 @@ describe('SSRF Protection Security Tests', () => {
     });
   });
 
-  describe('Localhost Protection', () => {
-    const localhostVariants = [
-      'https://localhost/',
-      'https://127.0.0.1/',
-      'https://0.0.0.0/',
-      'https://[::1]/',
+  describe('IP addresses and local names', () => {
+    const blockedHosts = [
+      'localhost', 'localhost.', 'localhost..', 'app.localhost', 'metadata', 'metadata.google.internal.',
+      '127.0.0.1', '127.0.0.1.', '127.0.0.1..', '0x7f.1', '2130706433', '0.0.0.0', '10.0.0.1', '172.16.0.1',
+      '192.168.0.1', '100.100.100.200', '8.8.8.8',
+      '[::]', '[::1]', '[::ffff:169.254.169.254]', '[fe80::1]', '[fd00::1]', '[64:ff9b::a9fe:a9fe]', '[2606:4700::1111]',
     ];
 
-    localhostVariants.forEach(url => {
-      it(`should block: ${url}`, () => {
-        const hostname = new URL(url).hostname.replace(/[\[\]]/g, '');
-        expect(isBlockedHost(hostname)).to.be.true;
+    blockedHosts.forEach(host => {
+      it(`should block ${host}`, () => {
+        const result = validateURL(`https://${host}/`);
+        expect(result.valid).to.be.false;
+        expect(result.error).to.include('SSRF');
       });
     });
-  });
 
-  describe('Private IP Range Protection', () => {
-    const privateIPs = [
-      '10.0.0.1',
-      '10.255.255.255',
-      '172.16.0.1',
-      '172.31.255.255',
-      '192.168.0.1',
-      '192.168.255.255',
-    ];
-
-    privateIPs.forEach(ip => {
-      it(`should block private IP: ${ip}`, () => {
-        expect(isBlockedHost(ip)).to.be.true;
-      });
-    });
-  });
-
-  describe('IPv6 Link-Local Protection', () => {
-    const linkLocalAddresses = [
-      'fe80::1',
-      'fe80::dead:beef',
-    ];
-
-    linkLocalAddresses.forEach(addr => {
-      it(`should block link-local: ${addr}`, () => {
-        expect(isBlockedHost(addr)).to.be.true;
-      });
-    });
-  });
-
-  describe('IPv6 Unique Local Protection', () => {
-    const uniqueLocalAddresses = [
-      'fc00::1',
-      'fc00:dead:beef::1',
-      'fd00::1',
-      'fd00:1234:5678::abcd',
-    ];
-
-    uniqueLocalAddresses.forEach(addr => {
-      it(`should block unique local: ${addr}`, () => {
-        expect(isBlockedHost(addr)).to.be.true;
+    ['10.example.com', 'notlocalhost', 'localhost.example.com'].forEach(host => {
+      it(`should allow ${host}`, () => {
+        expect(validateURL(`https://${host}/`).valid).to.be.true;
       });
     });
   });
