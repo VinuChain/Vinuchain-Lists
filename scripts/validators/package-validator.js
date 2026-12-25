@@ -528,9 +528,9 @@ async function checkExplorersLive(model, options = {}) {
   const strictTestnet = options.strictTestnet === undefined
     ? process.env.ONCHAIN_STRICT_TESTNET === '1'
     : options.strictTestnet;
-  // The RPC client's backoff (and Retry-After), for a 429 or any 5xx; unlike it, a dropped
-  // connection, while connecting or while reading the body, is also retried, with exponential
-  // backoff capped at the same maximum.
+  // Uses the RPC client's delays (Retry-After, or exponential backoff with the same cap) but
+  // retries more: any 5xx, where the RPC client retries only 502, 503 and 504 besides a 429, and a
+  // connection dropped while connecting or while reading the body.
   const maxRetries = Math.max(0, options.maxRetries === undefined ? onchain.DEFAULT_MAX_RETRIES : options.maxRetries);
   const retryBaseMs = options.retryBaseMs === undefined ? onchain.DEFAULT_RETRY_BASE_MS : options.retryBaseMs;
   const sleep = options.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms)));

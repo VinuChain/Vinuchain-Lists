@@ -740,7 +740,6 @@ module.exports = {
   EIP1967_IMPL_SLOT,
   readEip1967Impl,
   parseEip1967Slot,
-  RETRYABLE_HTTP_STATUSES,
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_BASE_MS,
   retryDelayMs,
