@@ -42,7 +42,8 @@ artifact: `controllerLegacy202406Abi` from `@vinu/registry/abis/vinuswap`, addre
 - `createPool` takes no `sqrtPriceX96`: `createPool(address,address,address,uint24,int24,address)`,
   selector `0xf43fb1f7` (the current one is `0x8005178b`).
 - `PoolCreated` has no `sqrtPriceX96` field, so its topic is `0x9a613383…3842` (the current
-  one is `0x260d4c88…52a9`); filtering with the current ABI finds no 2024-06 events.
+  one is `0x260d4c88…52a9`); filtering with the current ABI finds none of this Controller's
+  `PoolCreated` events. Its other five events are the same in both ABIs.
 - There is no default tick spacing, default fee manager, `createStandardPool` or factory
   ownership transfer.
 
