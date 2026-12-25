@@ -37,7 +37,7 @@ function parseArgs(argv) {
 
 function parseSemver(version) {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version));
-  if (!m) return { major: 0, minor: 0, patch: 0 };
+  if (!m) throw new Error(`not a version: ${version}`);
   return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
 }
 
@@ -70,7 +70,7 @@ function logoUri(token, ref) {
   const dir = path.join(TOKENS_DIR, token.address);
   const logo = fs
     .readdirSync(dir)
-    .find(f => /\.(png|jpg|jpeg|webp|svg)$/i.test(f) && f.startsWith(token.address));
+    .find(f => /\.(png|jpg|jpeg|webp)$/i.test(f) && f.startsWith(token.address));
   if (!logo) return undefined;
   return `https://raw.githubusercontent.com/${REPO_SLUG}/${ref}/tokens/${token.address}/${logo}`;
 }

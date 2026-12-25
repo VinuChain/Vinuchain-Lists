@@ -9,12 +9,13 @@
 // file; asking any other address throws. STUB_NO_CODE=<address> answers
 // eth_getCode for that address with 0x, as if nothing were deployed there.
 // STUB_CALLS (JSON) maps a 4-byte selector to the hex result of any eth_call with it, or
-// to { "error": … }, a JSON-RPC error reply. STUB_CALLS_AT (JSON) maps an address to the result of
+// to { "error": … }, a JSON-RPC error reply, or to { "httpError": … }, which fails the request as
+// ethers does, with the RPC URL in the error. STUB_CHAIN_HTTP_ERROR fails eth_chainId that way. STUB_CALLS_AT (JSON) maps an address to the result of
 // every eth_call to it, ahead of STUB_CALLS. eth_estimateGas needs a sender.
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { AbiCoder, JsonRpcProvider } = require('ethers');
+const { AbiCoder, JsonRpcProvider, makeError } = require('ethers');
 
 const throwaway = n => n.repeat(64);
 const readFileSync = fs.readFileSync;
@@ -52,7 +53,7 @@ const provider = JSON.parse(readFileSync(TESTNET_STATE, 'utf8')).contracts.Gatew
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 function answer(method, params) {
   switch (method) {
-    case 'eth_chainId': return chainId;
+    case 'eth_chainId': return process.env.STUB_CHAIN_HTTP_ERROR ? { httpError: process.env.STUB_CHAIN_HTTP_ERROR } : chainId;
     case 'eth_getBalance': return '0x0';
     case 'eth_blockNumber': return '0x1';
     case 'eth_getCode': return same(params[0], process.env.STUB_NO_CODE) ? '0x' : '0x6000';
@@ -73,6 +74,7 @@ JsonRpcProvider.prototype._send = async function (payload) {
   const list = Array.isArray(payload) ? payload : [payload];
   return list.map(p => {
     const result = answer(p.method, p.params);
+    if (result?.httpError) throw makeError(result.httpError, 'SERVER_ERROR', { info: { requestUrl: this._getConnection().url } });
     return result?.error ? { id: p.id, error: result.error } : { id: p.id, result };
   });
 };

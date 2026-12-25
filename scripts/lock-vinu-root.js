@@ -21,6 +21,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { Contract, JsonRpcProvider } = require('ethers');
+const { rpcOrigin, hideRpcUrl } = require('./utils/rpc-origin');
 const { walletFromKey } = require('./utils/wallet-from-key');
 
 const RPC_URL =
@@ -46,9 +47,11 @@ const ROOT_ABI = [
   'function owner() view returns (address)',
 ];
 
+// An RPC URL can hold a key, and ethers repeats it in its errors.
 function log(level, msg, extra) {
   const payload = { ts: new Date().toISOString(), level, msg, ...(extra || {}) };
-  process.stdout.write(JSON.stringify(payload) + '\n');
+  const hide = (key, value) => (typeof value === 'string' ? hideRpcUrl(value, RPC_URL) : value);
+  process.stdout.write(JSON.stringify(payload, hide) + '\n');
 }
 
 async function main() {
@@ -94,7 +97,7 @@ async function main() {
     labelhashVinu,
     alreadyLocked,
     chainId: EXPECTED_CHAIN_ID,
-    rpc: RPC_URL,
+    rpc: rpcOrigin(RPC_URL),
   });
 
   if (alreadyLocked) {

@@ -39,7 +39,7 @@ function validateSolidityFile(content, contractName) {
     };
   }
 
-  if (!content.includes('// SPDX-License-Identifier:')) {
+  if (!/\/\/\s*SPDX-License-Identifier:/.test(content)) {
     warnings.push('Missing SPDX license identifier');
   }
 
@@ -87,8 +87,8 @@ function validateSolidityFile(content, contractName) {
     warnings.push('Uses ecrecover - ensure signature malleability is handled');
   }
 
-  if (/transfer\s*\(/.test(content)) {
-    warnings.push('Uses transfer() - consider using call() with value for better gas handling');
+  if (/\.\s*transfer\s*\(/.test(content)) {
+    warnings.push('Uses transfer() - if it sends the native coin, consider call() with value for better gas handling');
   }
 
   return { valid: true, warnings };

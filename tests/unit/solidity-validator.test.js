@@ -122,6 +122,16 @@ describe('Solidity Validator', () => {
       expect(result.warnings.some(w => w.includes('SPDX'))).to.be.true;
     });
 
+    it('should accept an SPDX comment without a space, and warn only about calls to transfer()', () => {
+      const warningsFor = body => validateSolidityFile(`//SPDX-License-Identifier: MIT
+        pragma solidity ^0.8.0;
+        contract TestContract { ${body} }`, 'TestContract').warnings;
+      expect(warningsFor('function transfer(address to, uint256 n) public { _transfer(to, n); }')).to.deep.equal([]);
+      for (const call of ['to.transfer(1);', 'to.\n transfer(1);']) {
+        expect(warningsFor(`function pay(address payable to) public { ${call} }`).join()).to.include('transfer()');
+      }
+    });
+
     it('should accept interface declarations', () => {
       const code = `
         // SPDX-License-Identifier: MIT

@@ -63,10 +63,6 @@ function safeReadJSON(filePath, maxSize = MAX_FILE_SIZE) {
  */
 function loadSchema(schemaPath, schemaName) {
   try {
-    if (!fs.existsSync(schemaPath)) {
-      throw new Error(`Schema file not found: ${schemaPath}`);
-    }
-
     const content = fs.readFileSync(schemaPath, 'utf8');
     const schema = safeParse(content);
 

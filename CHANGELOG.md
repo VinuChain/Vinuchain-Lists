@@ -318,6 +318,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - URL checks reject every IP address, and local names written with a trailing dot or as a subdomain.
   Marketplace `url`, `logo` and `site` get the same URL checks.
 - Pull request CI runs `npm run validate:marketplace` as its own step.
+- `npm run validate` no longer warns about a missing SPDX line when the file has `//SPDX`, or about
+  `transfer()` when a file only declares a function of that name.
+- `npm run validate:onchain` fails on a missing `info.json` or a `contracts` field that isn't a list,
+  instead of skipping the project. The token list build refuses a version it can't parse, instead of
+  using 0.0.0.
+- Scripts keep RPC URLs out of their output.
 - The Solidity check needs a pragma and a declaration of exactly the contract's name, both outside
   comments: `PoolFactory` no longer counts as `Pool`.
 - `build:marketplace` fails on an unreadable `info.json` or missing, empty or unknown `networks`,

@@ -62,6 +62,7 @@ const {
   TESTNET_CHAIN_ID,
   RPC_URLS_BY_CHAIN_ID,
 } = require('../utils/constants');
+const { rpcOrigin, hideRpcUrl, hideRpcUrlInError } = require('../utils/rpc-origin');
 
 // ERC-20 read selectors (computed once; avoids pulling a full ABI/ethers
 // Interface just for the constant 4-byte selectors).
@@ -160,6 +161,7 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
       // outage from a mismatch (Codex review of #131, R2 1 and 3).
       const err = e && e.name === 'AbortError' ? new Error(`${method} timed out after ${timeoutMs}ms`) : e;
       if (err && typeof err === 'object') err.rpcFailure = true;
+      hideRpcUrlInError(err, url);
       throw err;
     } finally {
       clearTimeout(timer);
@@ -200,21 +202,6 @@ function decodeAbiString(hex) {
 }
 
 /**
- * Redact an RPC URL for log/error output: keep scheme + host(+port), drop
- * userinfo, path, and query — provider URLs routinely embed API keys in the
- * path (.../v3/<key>) or as query/userinfo, and validator errors end up in CI
- * logs.
- */
-function redactUrl(url) {
-  try {
-    const u = new URL(url);
-    return `${u.protocol}//${u.host}`;
-  } catch {
-    return '<invalid-url>';
-  }
-}
-
-/**
  * Probe an RPC endpoint: confirm its eth_chainId matches and it answers
  * eth_blockNumber with a block number. An endpoint that answers, but with another chain's ID or a
  * malformed value, is not an outage: its error carries `badAnswer`, so the caller can keep it
@@ -239,7 +226,7 @@ async function probeEndpoint(url, expectedChainId, fetchImpl, timeoutMs) {
   };
   const chainId = await read('eth_chainId');
   if (chainId !== expectedChainId) {
-    const err = new Error(`RPC ${redactUrl(url)} is chain ${chainId}; expected ${expectedChainId}`);
+    const err = new Error(`RPC ${rpcOrigin(url)} is chain ${chainId}; expected ${expectedChainId}`);
     err.badAnswer = true;
     throw err;
   }
@@ -268,7 +255,7 @@ async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
       healthy = await probeEndpoint(url, chainId, fetchImpl, timeoutMs);
     } catch (e) {
       if (e.badAnswer) sawBadAnswer = true;
-      failures.push(`${redactUrl(url)}: ${e.message}`);
+      failures.push(`${rpcOrigin(url)}: ${hideRpcUrl(e.message, url)}`);
       continue;
     }
     if (!sawBadAnswer) return healthy;

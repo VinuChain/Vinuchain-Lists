@@ -256,7 +256,7 @@ function validateTokens(tokensDir) {
     logger.success(`${tokenData.symbol} (${tokenData.name}) - ${addressDir}`);
   }
 
-  logger.info(`\nTotal tokens validated: ${tokenCount}`);
+  logger.info(`Total tokens validated: ${tokenCount}`);
   return tokenCount;
 }
 
@@ -335,17 +335,11 @@ function validateContractFiles(contract, projectSlug, projectPath) {
     solValidation.warnings.forEach(w => logger.warn(`  ${artifactName}.sol: ${w}`));
   }
 
-  const abiReadResult = safeReadFile(abiPath);
-  if (!abiReadResult.success) {
-    logger.error(`  Missing ${artifactName}_abi.json: ${abiReadResult.error}`);
-    return false;
-  }
-
   let abi;
   try {
     abi = safeReadJSON(abiPath);
   } catch (e) {
-    logger.error(`  Invalid JSON in ${artifactName}_abi.json: ${e.message}`);
+    logger.error(`  Cannot read ${artifactName}_abi.json: ${e.message}`);
     return false;
   }
 
@@ -406,7 +400,7 @@ function validateContracts(contractsDir) {
     const projectPath = path.join(contractsDir, projectSlug);
     const infoPath = path.join(projectPath, 'info.json');
 
-    logger.info(`\n  📁 Project: ${projectSlug}`);
+    logger.info(`Project: ${projectSlug}`);
 
     let projectData;
     try {
@@ -477,7 +471,7 @@ function validateContracts(contractsDir) {
     }
   }
 
-  logger.info(`\nTotal projects validated: ${projectCount}`);
+  logger.info(`Total projects validated: ${projectCount}`);
   logger.info(`Total contract files validated: ${contractCount}`);
 
   return { projectCount, contractCount };
@@ -529,8 +523,7 @@ function validateCrossReferences(contractsDir) {
 }
 
 function main() {
-  logger.info('\n🔍 Validating VinuChain Lists Repository\n');
-  logger.info('='.repeat(60));
+  logger.info('Validating VinuChain Lists Repository');
 
   const tokensDir = path.join(__dirname, '../tokens');
   const contractsDir = path.join(__dirname, '../contracts');
@@ -548,21 +541,20 @@ function main() {
 
   const { errors, warnings } = logger.getCounters();
 
-  logger.info('='.repeat(60));
-  logger.info('\n📊 Repository Statistics\n');
+  logger.info('Repository Statistics');
   logger.info(`Total tokens: ${tokenCount}`);
   logger.info(`Total projects: ${projectCount}`);
   logger.info(`Total contracts: ${contractCount}`);
   logger.info(`Total unique addresses: ${allAddresses.size}`);
 
   if (errors > 0) {
-    logger.error(`\n❌ Validation failed with ${errors} error(s)\n`);
+    logger.error(`Validation failed with ${errors} error(s)`);
     process.exit(EXIT_CODES.VALIDATION_ERROR);
   } else if (warnings > 0) {
-    logger.warn(`\n⚠️  Validation passed with ${warnings} warning(s)\n`);
+    logger.warn(`Validation passed with ${warnings} warning(s)`);
     process.exit(EXIT_CODES.SUCCESS);
   } else {
-    logger.success('\n✅ All validations passed!\n');
+    logger.success('All validations passed!');
     process.exit(EXIT_CODES.SUCCESS);
   }
 }
@@ -583,8 +575,9 @@ if (require.main === module) {
   try {
     main();
   } catch (e) {
-    logger.error(`\nFATAL ERROR: ${e.message}`);
-    logger.debug(e.stack);
+    logger.error(`FATAL ERROR: ${e.message}`);
+    // The logger strips newlines, so that a value cannot forge a log line.
+    e.stack.split('\n').forEach(line => logger.debug(line));
     process.exit(EXIT_CODES.FATAL_ERROR);
   }
 }
