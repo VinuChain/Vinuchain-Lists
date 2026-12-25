@@ -13,25 +13,13 @@ const { MAX_FILE_SIZE, EXIT_CODES } = require('./constants');
  * @throws {SyntaxError} If JSON is invalid
  */
 function safeParse(text) {
-  // Parse with reviver function to block dangerous keys
-  const obj = JSON.parse(text, (key, value) => {
+  return JSON.parse(text, (key, value) => {
     // Block prototype pollution keys
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       return undefined;
     }
     return value;
   });
-
-  // Note: The reviver function above already blocks these keys, so these delete
-  // operations are defensive redundancy. In practice, __proto__ cannot be deleted
-  // (it's an accessor property), but we keep this as defense-in-depth.
-  if (typeof obj === 'object' && obj !== null) {
-    delete obj.__proto__;
-    delete obj.constructor;
-    delete obj.prototype;
-  }
-
-  return obj;
 }
 
 /**
@@ -42,12 +30,10 @@ function safeParse(text) {
  * @throws {Error} If file too large, missing, or invalid JSON
  */
 function safeReadJSON(filePath, maxSize = MAX_FILE_SIZE) {
-  // Check file exists
   if (!fs.existsSync(filePath)) {
     throw new Error(`File not found: ${filePath}`);
   }
 
-  // Check file size before reading
   const stats = fs.statSync(filePath);
   if (stats.size > maxSize) {
     throw new Error(
@@ -55,13 +41,7 @@ function safeReadJSON(filePath, maxSize = MAX_FILE_SIZE) {
     );
   }
 
-  // Read file
   const content = fs.readFileSync(filePath, 'utf8');
-
-  // Additional check: content length (in case size check was bypassed)
-  if (content.length > maxSize) {
-    throw new Error(`Content too large: ${content.length} bytes (max: ${maxSize})`);
-  }
 
   // Parse safely with prototype pollution protection
   try {
@@ -90,7 +70,6 @@ function loadSchema(schemaPath, schemaName) {
     const content = fs.readFileSync(schemaPath, 'utf8');
     const schema = safeParse(content);
 
-    // Validate it's actually a schema object
     if (typeof schema !== 'object' || schema === null) {
       throw new Error('Schema must be an object');
     }

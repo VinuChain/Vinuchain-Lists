@@ -92,5 +92,3 @@ if (require.main === module) {
     process.exit(EXIT_CODES.FATAL_ERROR);
   });
 }
-
-module.exports = { loadTokens, loadContracts };

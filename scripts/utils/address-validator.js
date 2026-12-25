@@ -3,8 +3,7 @@
  */
 
 const { getAddress } = require('ethers');
-const path = require('path');
-const { ADDRESS_PATTERN, ADDRESS_LENGTH } = require('./constants');
+const { ADDRESS_PATTERN } = require('./constants');
 
 /**
  * Validate Ethereum address format (basic check)
@@ -13,7 +12,6 @@ const { ADDRESS_PATTERN, ADDRESS_LENGTH } = require('./constants');
  */
 function isValidAddressFormat(address) {
   if (typeof address !== 'string') return false;
-  if (address.length !== ADDRESS_LENGTH) return false;
   return ADDRESS_PATTERN.test(address);
 }
 
@@ -24,7 +22,6 @@ function isValidAddressFormat(address) {
  * @returns {{valid: boolean, checksummed?: string, error?: string}} Validation result
  */
 function validateEIP55Checksum(address, context = 'address') {
-  // First check basic format
   if (!isValidAddressFormat(address)) {
     return {
       valid: false,
@@ -32,7 +29,6 @@ function validateEIP55Checksum(address, context = 'address') {
     };
   }
 
-  // Reject zero address
   if (address === '0x0000000000000000000000000000000000000000') {
     return {
       valid: false,
@@ -41,10 +37,8 @@ function validateEIP55Checksum(address, context = 'address') {
   }
 
   try {
-    // Use ethers.js to get properly checksummed address
     const checksummed = getAddress(address);
 
-    // Compare with original
     if (address !== checksummed) {
       return {
         valid: false,
@@ -63,38 +57,15 @@ function validateEIP55Checksum(address, context = 'address') {
 }
 
 /**
- * Validate directory name is a safe Ethereum address
- * Prevents path traversal attacks
+ * Validate directory name is an Ethereum address, which also rules out path traversal
  * @param {string} dirName - Directory name to validate
- * @param {string} parentPath - Parent directory path
  * @returns {{valid: boolean, error?: string}} Validation result
  */
-function validateAddressDirectory(dirName, parentPath) {
-  // Must be valid address format
+function validateAddressDirectory(dirName) {
   if (!isValidAddressFormat(dirName)) {
     return {
       valid: false,
       error: `Invalid address format in directory name: ${dirName}`,
-    };
-  }
-
-  // Check for path traversal characters
-  if (dirName.includes('..') || dirName.includes('/') || dirName.includes('\\')) {
-    return {
-      valid: false,
-      error: `Path traversal detected in directory name: ${dirName}`,
-    };
-  }
-
-  // Verify resolved path stays within parent directory
-  const fullPath = path.join(parentPath, dirName);
-  const resolvedPath = path.resolve(fullPath);
-  const resolvedParent = path.resolve(parentPath);
-
-  if (!resolvedPath.startsWith(resolvedParent + path.sep)) {
-    return {
-      valid: false,
-      error: `Directory escapes parent path: ${dirName}`,
     };
   }
 
@@ -125,19 +96,16 @@ function validateAddressMatchesDirectory(address, dirName) {
  * @returns {{valid: boolean, checksummed?: string, error?: string}} Validation result
  */
 function validateTokenAddress(address, dirName, context) {
-  // 1. Validate directory name is safe
-  const dirValidation = validateAddressDirectory(dirName, path.dirname(path.dirname(__filename)));
+  const dirValidation = validateAddressDirectory(dirName);
   if (!dirValidation.valid) {
     return dirValidation;
   }
 
-  // 2. Validate EIP-55 checksum
   const checksumValidation = validateEIP55Checksum(address, context);
   if (!checksumValidation.valid) {
     return checksumValidation;
   }
 
-  // 3. Validate address matches directory
   const matchValidation = validateAddressMatchesDirectory(address, dirName);
   if (!matchValidation.valid) {
     return matchValidation;

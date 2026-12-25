@@ -2,17 +2,17 @@
 /**
  * lock-vinu-root.js
  *
- * Closes audit finding H-01 (2026-05-19 multi-bot review): the `.vinu` Root is
- * currently NOT locked, so the Root owner EOA can call setSubnodeOwner on the
- * `vinu` label and silently reassign the entire TLD to an attacker-controlled
- * BaseRegistrar. `Root.lock(labelhashVinu)` is irreversible and removes that
- * capability while keeping the existing registrar/controller wiring intact.
+ * While the `.vinu` label is not locked, any Root controller, including one the
+ * Root owner adds with setController, can call setSubnodeOwner on it and
+ * silently reassign the entire TLD to an attacker-controlled BaseRegistrar.
+ * `Root.lock(labelhashVinu)` is irreversible and removes that capability while
+ * keeping the existing registrar/controller wiring intact.
  *
  * Defaults to a dry-run (RPC eth_call + gas estimate). To broadcast, pass
  * `--send` AND set LOCK_VINU_CONFIRM=YES in the environment.
  *
  * Required env:
- *   VNS_ORACLE_PRIVATE_KEY   - Root owner key (same EOA per CLAUDE.md gotchas)
+ *   VNS_ORACLE_PRIVATE_KEY   - Root owner key
  *   VNS_ORACLE_RPC_URL       - default: https://testnet-rpc.vinuchain.org (testnet)
  *   VNS_ORACLE_CHAIN_ID      - default: 206 (testnet)
  *   LOCK_VINU_CONFIRM=YES    - mandatory when passing --send
@@ -108,7 +108,7 @@ async function main() {
     });
     if (!signer) return;
     if (
-      signer.address.toLowerCase() !== String(currentOwner).toLowerCase()
+      signer.address.toLowerCase() !== currentOwner.toLowerCase()
     ) {
       log('warn', 'signer != Root.owner() — broadcast would revert', {
         signer: signer.address,
@@ -130,7 +130,7 @@ async function main() {
   if (!signer) {
     throw new Error('VNS_ORACLE_PRIVATE_KEY required to broadcast');
   }
-  if (signer.address.toLowerCase() !== String(currentOwner).toLowerCase()) {
+  if (signer.address.toLowerCase() !== currentOwner.toLowerCase()) {
     throw new Error(
       `signer ${signer.address} != Root.owner() ${currentOwner}`,
     );

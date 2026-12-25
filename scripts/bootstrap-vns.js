@@ -17,9 +17,10 @@
  * Testnet did the reverse; renewAll() and the resolver's trusted path have been
  * dead ever since.
  *
- * RESUMABILITY. 31 steps against real money. Progress is written to the state
- * file after every step, and a re-run skips completed steps and re-verifies
- * them rather than redeploying. A failure at step 20 must never redo step 1.
+ * RESUMABILITY. 28 steps against real money. Progress is written to the state
+ * file after every step, and a re-run skips completed steps once it has checked
+ * that each deployed contract still has code. A failure at step 20 must never
+ * redo step 1.
  *
  * Root.lock is deliberately NOT part of this script. It is irreversible and
  * lives in lock-vinu-root.js behind its own confirmation.
@@ -27,7 +28,7 @@
  * Usage:
  *   node scripts/bootstrap-vns.js --network testnet --gateway-url <https URL>          # dry run (plan only)
  *   node scripts/bootstrap-vns.js --network testnet --gateway-url <https URL> --send   # execute
- *   node scripts/bootstrap-vns.js --network mainnet --gateway-url <https URL> --send   # after 2026-08-29
+ *   node scripts/bootstrap-vns.js --network mainnet --gateway-url <https URL> --send   # execute
  *
  * Flags (any other flag or argument is refused):
  *   --network testnet|mainnet   default testnet
