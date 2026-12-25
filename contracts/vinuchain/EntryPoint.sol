@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0
 // ERC-4337 EntryPoint v0.7 at 0x0000000071727De22E5E9d8BAf0edAc6f37da032 on VinuChain testnet
-// (206), the canonical address; there is no code at that address on mainnet (207). This is
-// contracts/core/EntryPoint.sol from eth-infinitism/account-abstraction v0.7.0 (npm
-// @account-abstraction/contracts 0.7.0, GPL-3.0), with this comment added. Its imports are
+// (206), the canonical address; there is no code at that address on VinuChain mainnet (207).
+// This is contracts/core/EntryPoint.sol from eth-infinitism/account-abstraction v0.7.0 (also
+// published as npm @account-abstraction/contracts 0.7.0), under GPL-3.0 as its SPDX line and
+// the upstream repository's LICENSE say (see THIRD_PARTY_NOTICES.md and LICENSES/GPL-3.0.txt).
+// Modified on 2026-12-25 by adding this comment; the code is unchanged. Its imports are
 // that package's other files and @openzeppelin/contracts 5.0.0. Compiled from those sources
 // with solc 0.8.23 (optimizer on, 1,000,000 runs, viaIR, evmVersion paris), it reproduces the
 // deployed runtime code byte for byte, metadata hash included, once the one immutable (the

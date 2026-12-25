@@ -270,6 +270,10 @@ async function getCode(url, address, fetchImpl, timeoutMs) {
   return rawJsonRpc(url, 'eth_getCode', [address, 'latest'], fetchImpl, timeoutMs);
 }
 
+async function blockNumber(url, fetchImpl, timeoutMs) {
+  return parseHexInt(await rawJsonRpc(url, 'eth_blockNumber', [], fetchImpl, timeoutMs));
+}
+
 async function ethCall(url, to, data, fetchImpl, timeoutMs) {
   return rawJsonRpc(url, 'eth_call', [{ to, data }, 'latest'], fetchImpl, timeoutMs);
 }
@@ -710,6 +714,7 @@ module.exports = {
   checkToken,
   checkContractCode,
   getCode,
+  blockNumber,
   ethCall,
   rpcUrlsForChain,
   SELECTOR_DECIMALS,

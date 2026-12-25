@@ -109,7 +109,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `QuotaContractV2Legacy202605`) and the testnet ERC-4337 EntryPoint v0.7, with sources and
   evidence in `contracts/vinuchain/README.md`.
 - Optional `deployBlock` on contract entries (the creation transaction's block), passed through
-  to the package; set on both active QuotaContractV2 rows.
+  to the package and checked against the chain head by `validate:package:live`; set on every
+  VinuChain core row whose creation transaction is known (StakerInfo, both Quota V1 proxies and
+  implementations, and all three QuotaContractV2 rows).
+- `THIRD_PARTY_NOTICES.md` and `LICENSES/` (shipped in the package): the origin and licence of
+  third-party sources, starting with `StakerInfo.sol` (MIT, block42) and `EntryPoint.sol`
+  (GPL-3.0). The repo's MIT licence does not cover a file whose SPDX header names another
+  licence; the remaining such files are tracked in #146.
 
 ### Changed
 
@@ -178,6 +184,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `npm run finalize:vinuchain-quota` and its script: a one-off that rewrote
+  `contracts/vinuchain/info.json` and would now delete or overwrite the mainnet and superseded
+  testnet quota rows.
 - `scripts/deploy-vns-controller-with-pause.js`, the one-off testnet controller swap. The swap is
   done, and `deployment-testnet.json` and `info.json` match the chain. As last shipped (main at
   01c4509), it called `addController` on NameWrapper, ReverseRegistrar and

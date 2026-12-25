@@ -70,7 +70,9 @@
     "!contracts/vns/source",
     "!contracts/vns/abis",
     "schemas",
-    "docs/consumers.md"
+    "docs/consumers.md",
+    "LICENSES",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "validate": "node scripts/validate.js",
@@ -79,7 +81,6 @@
     "validate:package:live": "node scripts/validate-package.js --live",
     "capture:codehashes": "node scripts/capture-codehashes.js",
     "audit:vinuchain-quota": "node scripts/audit-vinuchain-quota.js",
-    "finalize:vinuchain-quota": "node scripts/finalize-vinuchain-quota.js",
     "vns:oracle:check": "node scripts/check-vns-oracle.js",
     "vns:oracle:dry-run": "node scripts/update-vns-oracle.js",
     "vns:oracle:update": "node scripts/update-vns-oracle.js --send",

@@ -48,7 +48,8 @@ programmatically — an address without a chainId is half an address.
 
 Most listed content is mainnet-207 (the bridged tokens, VinuSwap, VinuFinance,
 VinuEarn, Vita Inu, and the core SFC/NodeDriver contracts). Testnet-206 entries are the
-VinuChain Name Service (VNS) deployment and the legacy/active quota contracts;
+VinuChain Name Service (VNS) deployment, the legacy/active quota contracts, and the
+core SFC, StakerInfo and ERC-4337 EntryPoint v0.7 contracts;
 these are tagged `"chainId": 206` and the CI on-chain check verifies them
 against the testnet RPC (tolerating its periodic reboots).
 
@@ -387,6 +388,7 @@ contracts/{project-slug}/
 | `implCodeHash` | EIP-1967 implementation pin: required when the address is an EIP-1967 proxy, absent otherwise; `npm run capture:codehashes` fills it in, so the value shown is a placeholder |
 | `generation` | Optional: omit it for the current deployment; `legacy-YYYY-MM` for a superseded one |
 | `artifact` | Optional: the name of the `.sol` and `_abi.json` files when they differ from `name` |
+| `deployBlock` | Optional: the block of the contract's creation transaction, where a log scan can start; absent (`undefined` in the package) when not recorded. `validate:package:live` rejects a value after the chain head |
 
 ### Contract Types
 
@@ -977,7 +979,9 @@ dependencies and no `scripts/`.
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) for full text.
+MIT License - see [LICENSE](LICENSE) for full text. It does not cover a source file whose
+SPDX header names another licence; third-party sources and their licences are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the texts in [LICENSES/](LICENSES/).
 
 Copyright © 2025 VinuChain Community
 

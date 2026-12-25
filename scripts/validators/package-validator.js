@@ -352,8 +352,21 @@ async function checkRegistryLive(model, options = {}) {
       for (const [slug, p] of Object.entries(model.projects)) {
         for (const c of p.contracts) if (c.chainId === chain.id) rows.push({ slug, contract: c });
       }
+      // A deployBlock is where a consumer starts scanning the contract's logs. It can only be
+      // checked against the chain head here (a creation receipt needs the transaction hash,
+      // and the public RPC no longer serves old state); the creation evidence for each value
+      // is recorded next to the rows (contracts/vinuchain/README.md).
+      let head;
+      if (rows.some(r => r.contract.deployBlock !== undefined)) {
+        checking = `the chain ${chain.id} head block`;
+        await pace();
+        head = await onchain.blockNumber(rpcUrl, fetchImpl, timeoutMs);
+      }
       for (const { slug, contract } of rows) {
         checking = `${slug}/${contract.name} ${contract.address}`;
+        if (contract.deployBlock !== undefined && !(contract.deployBlock <= head)) {
+          errors.push(`${slug}/${contract.name} ${contract.address} (chain ${chain.id}): deployBlock ${contract.deployBlock} is after the chain head ${head}`);
+        }
         await pace();
         const before = errors.length;
         const result = await onchain.checkContractCode(rpcUrl, contract, slug, fetchImpl, timeoutMs, { rethrowRpcFailures: true, errors });

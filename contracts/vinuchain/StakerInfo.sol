@@ -6,12 +6,34 @@ pragma solidity ^0.5.0;
 // code: validators publish a config URL for their staker ID with updateInfo.
 // Source: smart-contract/contracts/StakerInfo.sol and Ownable.sol in
 // https://github.com/block42-blockchain-company/fantom-staker-info at commit
-// 1b1484130ed3a54752cefeccf1b26623047787eb, MIT License, Copyright (c) 2020 block42
-// Blockchain Company GmbH. This file is those two files with Ownable inlined in place of its
-// import and this header added. Compiled with solc 0.5.17, optimizer off (the version the
+// 1b1484130ed3a54752cefeccf1b26623047787eb, under the MIT License below (also in
+// LICENSES/MIT-block42.txt; see THIRD_PARTY_NOTICES.md). This file is those two files with
+// Ownable inlined in place of its import and this header added. Compiled with solc 0.5.17, optimizer off (the version the
 // deployed code's metadata names), the original files give the deployed runtime code apart
 // from the trailing metadata hash, which covers the source text and paths of the original
 // build; that build's exact paths are not known, so no byte-for-byte match is claimed.
+//
+// MIT License
+//
+// Copyright (c) 2020 block42 Blockchain Company GmbH
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 /**
  * @dev Contract module which provides a basic access control mechanism, where

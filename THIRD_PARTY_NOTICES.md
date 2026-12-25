@@ -1,0 +1,14 @@
+# Third-party notices
+
+This repository's own content is under the MIT licence in [`LICENSE`](LICENSE). That licence
+does not cover a source file whose SPDX header names another licence: each such file stays
+under the licence it names. The files below come from other projects. Their licence texts are
+in [`LICENSES/`](LICENSES/).
+
+| File | Origin | Licence |
+|---|---|---|
+| `contracts/vinuchain/StakerInfo.sol` | [block42-blockchain-company/fantom-staker-info](https://github.com/block42-blockchain-company/fantom-staker-info) at commit `1b1484130ed3a54752cefeccf1b26623047787eb` (`smart-contract/contracts/StakerInfo.sol` and `Ownable.sol`). Copyright (c) 2020 block42 Blockchain Company GmbH. | MIT, [`LICENSES/MIT-block42.txt`](LICENSES/MIT-block42.txt) |
+| `contracts/vinuchain/EntryPoint.sol` | `contracts/core/EntryPoint.sol` from [eth-infinitism/account-abstraction](https://github.com/eth-infinitism/account-abstraction) v0.7.0. Modified on 2026-12-25 by adding a header comment; the code is unchanged. | GPL-3.0 (the file's SPDX header and the upstream repository's `LICENSE`), [`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt) |
+
+Other sources in `contracts/` whose SPDX header names a licence other than MIT are listed in
+#146, which adds their notices.

@@ -22,16 +22,22 @@ function readJson(relativePath) {
   return JSON.parse(fs.readFileSync(path.join(process.cwd(), relativePath), 'utf8'));
 }
 
+// This audit is about testnet: match the chain as well as the name, because
+// mainnet rows share these names (the mainnet Quota V1 proxy and implementation).
+function onTestnet(entry) {
+  return BigInt(entry.chainId) === TESTNET_CHAIN_ID;
+}
+
 function getContract(info, name) {
-  const contract = info.contracts.find((entry) => entry.name === name);
+  const contract = findContract(info, name);
   if (!contract) {
-    throw new Error(`Missing ${name} entry in contracts/vinuchain/info.json`);
+    throw new Error(`Missing testnet ${name} entry in contracts/vinuchain/info.json`);
   }
   return contract;
 }
 
 function findContract(info, name) {
-  return info.contracts.find((entry) => entry.name === name);
+  return info.contracts.find((entry) => entry.name === name && onTestnet(entry));
 }
 
 function abiHasPayableStakeFor(abi) {

@@ -26,6 +26,7 @@
       "address": "0xb914a0b16111BaB228ae6214e6E1FD4a5EaE877C",
       "type": "staking",
       "chainId": 207,
+      "deployBlock": 18,
       "description": "Validator info registry: a validator's address sets the config URL for its staker ID (updateInfo); getInfo reads it",
       "codeHash": "0xf3e1867d3e6e8e16196a59be838a510eabf05d5fe7081733d32fafc20171f9c5"
     },
@@ -34,6 +35,7 @@
       "address": "0x6b39bcd174DddF5A17d065822BDC43353eB6112A",
       "type": "staking",
       "chainId": 206,
+      "deployBlock": 14,
       "description": "Validator info registry: a validator's address sets the config URL for its staker ID (updateInfo); getInfo reads it",
       "codeHash": "0xf3e1867d3e6e8e16196a59be838a510eabf05d5fe7081733d32fafc20171f9c5"
     },
@@ -58,6 +60,7 @@
       "address": "0x824B93dE7221cf8a35FBd29d5202f6eFa3A29C5D",
       "type": "staking",
       "chainId": 206,
+      "deployBlock": 320230,
       "generation": "legacy-2024-04",
       "description": "Legacy testnet Quota/Payback EIP-1967 proxy kept for historical transactions. PaybackV2 switched active quota accounting to the non-proxy QuotaContractV2 entry on 2026-05-16.",
       "codeHash": "0x1e71c4a5b01c61a4b1a4afa98257a085e472bfc63a362efa77be9a23e714cdc9",
@@ -68,6 +71,7 @@
       "address": "0x0c8735bD6b3E90eaD4cdAB917474Cc6e8E58ce82",
       "type": "staking",
       "chainId": 206,
+      "deployBlock": 320229,
       "generation": "legacy-2024-04",
       "description": "Historical verified pre-PaybackV2 Quota/Payback implementation behind the legacy testnet proxy. Active testnet payback now uses QuotaContractV2.",
       "codeHash": "0x73711ebcc33887dd6ce29edfb3e1eaa97e72e5abde5510685246083e337d3b8d"
@@ -77,8 +81,9 @@
       "address": "0x1c4269fBBD4a8254F69383eeF6aF720bCD0aCda6",
       "type": "staking",
       "chainId": 207,
+      "deployBlock": 763003,
       "generation": "legacy-2024-05",
-      "description": "Mainnet Quota/Payback V1 proxy (2024-05). Retired by site policy on 2026-08-29 (the app offers withdraw only), not by the contract: stake() still accepts deposits",
+      "description": "Mainnet Quota/Payback V1 proxy (2024-05). Retired by site policy (the app offers withdraw only), not by the contract: stake() still accepts deposits",
       "codeHash": "0x1e71c4a5b01c61a4b1a4afa98257a085e472bfc63a362efa77be9a23e714cdc9",
       "implCodeHash": "0x73711ebcc33887dd6ce29edfb3e1eaa97e72e5abde5510685246083e337d3b8d"
     },
@@ -87,6 +92,7 @@
       "address": "0x9D6Aa03a8D4AcF7b43c562f349Ee45b3214c3bbF",
       "type": "staking",
       "chainId": 207,
+      "deployBlock": 763001,
       "generation": "legacy-2024-05",
       "description": "Implementation behind the mainnet Quota/Payback V1 proxy 0x1c4269fb…0acda6; same code as the testnet legacy QuotaContract",
       "codeHash": "0x73711ebcc33887dd6ce29edfb3e1eaa97e72e5abde5510685246083e337d3b8d"
@@ -97,8 +103,9 @@
       "address": "0xdEA4687FDBA2528d1b30222e199c90b63AF8c850",
       "type": "staking",
       "chainId": 206,
+      "deployBlock": 1457620,
       "generation": "legacy-2026-05",
-      "description": "Superseded testnet PaybackV2 (2026-05-14), replaced two days later by 0x89D1cBD9…6829e4; lacks the funded-stake functions (unstakeFor, getFundedStake)",
+      "description": "Superseded testnet PaybackV2 (2026-05-14), replaced by 0x89D1cBD9…6829e4. Its stakeFor makes the receiver own the stake, so the funder cannot withdraw it: do not fund it",
       "codeHash": "0x6c287243413ca59c69323cc335a917edc0e08a1bb6f5d8c148dd64837e4eb537"
     },
     {
@@ -118,7 +125,7 @@
       "type": "staking",
       "chainId": 207,
       "deployBlock": 14616227,
-      "description": "Mainnet PaybackV2 non-proxy contract, deployed 2026-08-21. Replaces the Quota proxy 0x1c4269fb...0acda6 (ProxyAdmin key lost). Params mirror V1. Load-bearing only after the ELEMONT seal rebinds.",
+      "description": "Mainnet PaybackV2 non-proxy contract, deployed 2026-08-20. Replaces the Quota proxy 0x1c4269fb...0acda6 (ProxyAdmin key lost). Params mirror V1. Load-bearing only after the ELEMONT seal rebinds.",
       "codeHash": "0x6e8935d60f28814c2feff1b076d8225cde134bfd2ed7ac467b31e9a69838c649"
     },
     {
@@ -126,7 +133,7 @@
       "address": "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
       "type": "system",
       "chainId": 206,
-      "description": "ERC-4337 EntryPoint v0.7 at its canonical address (testnet only; no code at this address on mainnet)",
+      "description": "ERC-4337 EntryPoint v0.7 at its canonical address (testnet only; no code at this address on VinuChain mainnet, 207)",
       "codeHash": "0x8db5ff695839d655407cc8490bb7a5d82337a86a6b39c3f0258aa6c3b582fc58"
     }
   ],

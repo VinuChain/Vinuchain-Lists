@@ -29,7 +29,7 @@ describe('@vinu/registry package', function () {
   const model = loadRegistry(ROOT);
 
   describe('loader', () => {
-    it('lists the staking and chain rows the landing reads (#133)', () => {
+    it('lists the staking, payback and EntryPoint rows (#133)', () => {
       const rows = model.projects.vinuchain.contracts;
       const row = (name, chainId, generation = 'current') =>
         rows.filter(c => c.name === name && c.chainId === chainId && c.generation === generation);
@@ -46,12 +46,15 @@ describe('@vinu/registry package', function () {
       // Mainnet Quota V1: tagged by deployment month (its creation blocks are in 2024-05).
       const [proxy] = row('OptimizedTransparentUpgradeableProxy', 207, 'legacy-2024-05');
       expect(proxy.address).to.equal('0x1c4269fBBD4a8254F69383eeF6aF720bCD0aCda6');
-      expect(proxy.implCodeHash).to.equal(row('QuotaContract', 207, 'legacy-2024-05')[0].codeHash);
+      const [impl] = row('QuotaContract', 207, 'legacy-2024-05');
+      expect(impl.address).to.equal('0x9D6Aa03a8D4AcF7b43c562f349Ee45b3214c3bbF');
+      expect(proxy.implCodeHash).to.equal(impl.codeHash);
       // The superseded testnet PaybackV2 has its own artifact and generation.
       const [old] = row('QuotaContractV2', 206, 'legacy-2026-05');
       expect(old.artifact).to.equal('QuotaContractV2Legacy202605');
       expect(model.abis.vinuchain.QuotaContractV2Legacy202605.map(e => e.name)).to.not.include('unstakeFor');
-      expect(row('EntryPoint', 206)).to.have.length(1);
+      expect(old.address).to.equal('0xdEA4687FDBA2528d1b30222e199c90b63AF8c850');
+      expect(row('EntryPoint', 206).map(c => c.address)).to.deep.equal(['0x0000000071727De22E5E9d8BAf0edAc6f37da032']);
       expect(row('EntryPoint', 207)).to.have.length(0);
     });
 
@@ -61,6 +64,13 @@ describe('@vinu/registry package', function () {
         .filter(c => c.deployBlock !== undefined)
         .map(c => [c.name, c.chainId, c.deployBlock]);
       expect(withBlock).to.deep.equal([
+        ['StakerInfo', 207, 18],
+        ['StakerInfo', 206, 14],
+        ['OptimizedTransparentUpgradeableProxy', 206, 320230],
+        ['QuotaContract', 206, 320229],
+        ['OptimizedTransparentUpgradeableProxy', 207, 763003],
+        ['QuotaContract', 207, 763001],
+        ['QuotaContractV2', 206, 1457620],
         ['QuotaContractV2', 206, 1459977],
         ['QuotaContractV2', 207, 14616227],
       ]);
@@ -470,6 +480,17 @@ describe('@vinu/registry package', function () {
     }
     const row = (address, code, extra = {}) => ({
       name: 'X', artifact: 'X', chainId: 207, address, codeHash: keccak256(code), ...extra,
+    });
+
+    it('rejects a deployBlock after the chain head, and reads the head only when a row has one', async () => {
+      // The fake chain's head is block 1.
+      const code = codeWith(['a', 'b', 'c', 'd']);
+      const A = '0x' + '0a'.repeat(20);
+      const B = '0x' + '0b'.repeat(20);
+      const ok = await run([row(A, code, { deployBlock: 1 }), row(B, code)], { [A]: code, [B]: code });
+      expect(ok.errors).to.deep.equal([]);
+      const late = await run([row(A, code, { deployBlock: 2 })], { [A]: code });
+      expect(late.errors).to.deep.equal([`t/X ${A} (chain 207): deployBlock 2 is after the chain head 1`]);
     });
 
     it('probes every chain\'s RPCs against its own chain ID (Neon substitute R1 2)', async () => {
@@ -1160,9 +1181,10 @@ module.exports = fakeFetch;
     });
 
     it('keeps superseded deployments out of the current generation', () => {
-      // Testnet quota: only PaybackV2 is current; the 2024-04 proxy and implementation are legacy.
-      const currentTestnet = lib.getContracts('vinuchain', { chainId: 206, generation: 'current' }).map(c => c.name);
-      expect(currentTestnet.filter(n => /Quota|Payback/.test(n))).to.deep.equal(['QuotaContractV2']);
+      // Testnet: SFC, StakerInfo and EntryPoint are current, and of the quota rows only PaybackV2.
+      expect(lib.getContracts('vinuchain', { chainId: 206, generation: 'current' }).map(c => c.name)).to.deep.equal([
+        'SFC', 'StakerInfo', 'QuotaContractV2', 'EntryPoint',
+      ]);
       // The superseded 2026-05 testnet V2 stays out of the current generation.
       expect(lib.getContracts('vinuchain', { chainId: 206, generation: 'legacy-2026-05' }).map(c => c.name)).to.include(
         'QuotaContractV2'
