@@ -16,7 +16,7 @@
       "name": "VinuChain",
       "decimals": 18,
       "codeHash": "0x2a8a4557be3b826e3b25987782a963d613531c7370552a2542299814f16500a2",
-      "note": "VC on BNB Smart Chain, the token the VinuChain bridge pages and docs list as VC (BSC)."
+      "note": "VC on BNB Smart Chain, the token that VinuChain-Docs' cross-chain bridging pages list as VC (BSC)."
     },
     {
       "chainId": 56,

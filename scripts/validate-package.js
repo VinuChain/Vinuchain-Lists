@@ -5,8 +5,8 @@
  *
  *   node scripts/validate-package.js          off-chain: schemas, checksums, duplicates, ABIs,
  *                                             VinuSwap roles, explorer API bases, native logo, apps,
- *                                             labels, VinuSwap pools (CREATE2) and pool init code
- *                                             hashes
+ *                                             labels, VinuSwap pools (CREATE2), pool init code
+ *                                             hashes and tokens on other chains
  *   node scripts/validate-package.js --live   also checks live, read-only: probes every listed RPC
  *                                             of every chain for that chain's eth_chainId (a
  *                                             mainnet failure, a wrong chain or a malformed answer
@@ -47,7 +47,8 @@
  * Malformed data is a failed check (1) in a row's EIP-1967 proxy check (its slot or its
  * implementation's code), one read of a listed VinuSwap pool, the code of a labelled account or a
  * blacklisted address, and an explorer's answer; a null answer for a row's own code counts as no
- * code, also a failed check. An exception that stops the live run (a failed mainnet read, or
+ * code, also a failed check. For a token on another chain, an undecodable answer is a failed check
+ * (1), and a malformed RPC result hands over to the next RPC. An exception that stops the live run (a failed mainnet read, or
  * malformed data anywhere else, including an undecodable Multicall3 answer or completeness getPool
  * answer) is fatal (2), printed after every error found before it. A listed RPC that fails its
  * probe is an error or a warning, not an exception that stops the run.
@@ -72,7 +73,7 @@ async function main() {
     console.error(`\n${errors.length} off-chain package check(s) failed.`);
     process.exit(EXIT_CODES.VALIDATION_ERROR);
   }
-  console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles, explorer API bases, native logo, apps, labels, VinuSwap pools and init code hashes).');
+  console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles, explorer API bases, native logo, apps, labels, VinuSwap pools and init code hashes, tokens on other chains).');
 
   if (!live) return;
   console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207) and testnet (206):');

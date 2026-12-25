@@ -60,6 +60,10 @@ describe('registry/external-tokens.json (#136)', function () {
       expect(withSchemaChange(d => { d.tokens[1].codeHash = '0x1234'; })).to.match(/external-tokens\.json\/tokens\/1\/codeHash/);
       expect(withSchemaChange(d => { delete d.tokens[2].decimals; })).to.match(/external-tokens\.json\/tokens\/2.*decimals/);
       expect(withSchemaChange(d => { d.chains[0].explorer = 'https://bscscan.com/'; })).to.match(/external-tokens\.json\/chains\/0\/explorer/);
+      for (const bad of ['https://127.0.0.1', 'https://localhost', 'https://..', 'https://x.example:9999999']) {
+        expect(withSchemaChange(d => { d.chains[0].explorer = bad; }), bad).to.match(/external-tokens\.json\/chains\/0\/explorer/);
+        expect(withSchemaChange(d => { d.chains[0].rpcUrls = [`${bad}/rpc`]; }), bad).to.match(/external-tokens\.json\/chains\/0\/rpcUrls\/0/);
+      }
       expect(withSchemaChange(d => { d.chains[0].rpcUrls = ['http://bsc.example']; })).to.match(/external-tokens\.json\/chains\/0\/rpcUrls\/0/);
       expect(withSchemaChange(d => { d.tokens[0].website = 'https://x.example'; })).to.match(/external-tokens\.json\/tokens\/0.*additional/i);
       expect(withSchemaChange(d => { d.tokens[0].codeHash = d.tokens[0].codeHash.toUpperCase().replace('0X', '0x'); })).to.match(/external-tokens\.json\/tokens\/0\/codeHash/);
@@ -67,6 +71,16 @@ describe('registry/external-tokens.json (#136)', function () {
       expect(withSchemaChange(d => { d.tokens[0].implCodeHash = '0x' + 'AB'.repeat(32); })).to.match(/external-tokens\.json\/tokens\/0\/implCodeHash/);
       expect(withSchemaChange(d => { d.tokens[0].implCodeHash = '0x' + 'ab'.repeat(32); })).to.equal('');
       expect(withSchemaChange(() => {})).to.equal('');
+    });
+
+    it('rejects an RPC or explorer link that the schema lets through but apps should not open', () => {
+      const m = clone(model);
+      m.external.chains[0].rpcUrls[1] = 'https://metadata.google.internal';
+      m.external.chains[0].explorer = 'https://bscscan.com:8443';
+      const errors = pv.checkRegistry(m, ROOT);
+      expect(errors).to.have.length(2);
+      expect(errors[0]).to.match(/^external chain 56 rpcUrl https:\/\/metadata\.google\.internal hostname is blocked/);
+      expect(errors[1]).to.match(/^external chain 56 explorer https:\/\/bscscan\.com:8443 /);
     });
 
     it('rejects a repeated address or symbol, a chain the file does not describe, and a VinuChain network', () => {
@@ -120,7 +134,8 @@ describe('registry/external-tokens.json (#136)', function () {
   });
 
   // The CLI half: the real registry against a fake network. VinuChain RPCs answer code no row
-  // pins (errors, exit 1); BSC answers the registry's values except VC's symbol.
+  // pins (errors, exit 1); BSC answers the registry's symbols, names and
+  // decimals except VC's symbol, and one placeholder code, so every token's code hash is wrong too.
   describe('validate-package --live', () => {
     const { spawnSync } = require('child_process');
     const preloadSource = (extra = '') => `const { AbiCoder, id } = require(${JSON.stringify(require.resolve('ethers'))});
@@ -179,13 +194,19 @@ ${extra}`;
       expect(result.stderr).to.match(/FAIL .*pinned codeHash/);
     });
 
-    it('prints the VinuChain errors found before a failure in the external check, then the failure', () => {
+    it('prints the VinuChain and explorer errors found before a failure in the external check, then the failure', () => {
       const pvPath = JSON.stringify(require.resolve('../../scripts/validators/package-validator'));
-      const result = cli(`require(${pvPath}).checkExternalTokensLive = async () => { throw new Error('boom'); };`);
+      // The mainnet explorer redirects, so its error must be found first and survive the failure.
+      const result = cli(`require(${pvPath}).checkExternalTokensLive = async () => { throw new Error('boom'); };
+const answer = globalThis.fetch;
+globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuexplorer.org/'
+  ? { status: 301, headers: new Map([['location', 'https://example.org/']]), text: async () => '' } : answer(url, init));`);
       const lines = result.stderr.split(/\r?\n/);
       const fatal = lines.findIndex(l => l.startsWith('FATAL'));
       expect(result.status, result.stderr).to.equal(2);
-      expect(lines.slice(0, fatal).filter(l => l.startsWith('FAIL ')).length, result.stderr).to.be.greaterThan(0);
+      const found = lines.slice(0, fatal).join('\n');
+      expect(found).to.match(/FAIL .*pinned codeHash/);
+      expect(found).to.include('FAIL chain 207 explorer https://mainnet.vinuexplorer.org/: answered 301');
       expect(lines[fatal]).to.equal('FATAL while checking the external-chain tokens: boom');
       expect(lines[fatal + 1]).to.equal('The external-chain token check did not finish.');
     });
@@ -435,6 +456,8 @@ ${extra}`;
       ['"stack underflow"', { code: -32000, message: 'stack underflow (0 <=> 1)' }],
       ['"stack overflow"', { code: -32000, message: 'stack overflow (1024 <=> 1024)' }],
       ['"stack limit reached"', { code: -32000, message: 'stack limit reached 1024 (1023)' }],
+      ['"return data out of bounds"', { code: -32000, message: 'return data out of bounds' }],
+      ['"gas uint64 overflow"', { code: -32000, message: 'gas uint64 overflow' }],
       ['a revert named only in data', { code: -32000, message: 'VM execution error.', data: 'Reverted 0x' }],
     ]) {
       it(`reports a failed execution (${kind}) as an error on that token, without a handover`, async () => {
@@ -447,6 +470,19 @@ ${extra}`;
         expect(tokenReadsTo(calls, RPC2)).to.have.length(0);
       });
     }
+
+    it('reads an error that is not an object: its text is kept, and it is never a refusal', async () => {
+      const every = error => fakeFetch({ fail: () => [200, JSON.stringify({ error })] }).fetchImpl;
+      const limited = await run(fakeModel(), every('rate limit exceeded'));
+      expect(limited.errors).to.deep.equal([]);
+      expect(limited.warnings).to.deep.equal([...[RPC1, RPC2].map(u => `external chain 56 rpcUrl ${u} rate-limited: eth_chainId: RPC error rate limit exceeded`), NO_USABLE]);
+      const down = await run(fakeModel(), every(['backend', 'down']));
+      expect(down.errors).to.deep.equal([]);
+      expect(down.warnings[0]).to.equal(`external chain 56 rpcUrl ${RPC1} unreachable: eth_chainId: RPC error ["backend","down"]`);
+      const reverted = await run(fakeModel(), fakeFetch({ fail: (url, method, params) => (method === 'eth_call' && params[0].to === EXPECTED[1].address
+        ? [200, JSON.stringify({ error: 'execution reverted' })] : undefined) }).fetchImpl);
+      expect(reverted.errors).to.deep.equal([`external token VC ${EXPECTED[1].address} (chain 56): eth_call: RPC error execution reverted`]);
+    });
 
     it('reports a revert as an error even when its message mentions a limit', async () => {
       const r = await run(fakeModel(), fakeFetch({ fail: (url, method, params) => (method === 'eth_call' && params[0].to === EXPECTED[1].address

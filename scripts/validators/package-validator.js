@@ -240,6 +240,13 @@ function checkDuplicates(model) {
   return errors;
 }
 
+// The schema's patterns let some bad links through, such as an IP address or a port.
+function checkExternalUrls(model) {
+  return model.external.chains.flatMap(c => [...c.rpcUrls.map(url => ['rpcUrl', url]), ['explorer', c.explorer]]
+    .map(([field, url]) => validateURL(url, `external chain ${c.id} ${field} ${url}`))
+    .filter(r => !r.valid).map(r => r.error));
+}
+
 function checkAbis(model) {
   const errors = [];
   for (const [slug, abis] of Object.entries(model.abis)) {
@@ -531,6 +538,7 @@ function checkRegistry(model, root) {
     ...checkLabels(model),
     ...checkChecksums(model),
     ...checkDuplicates(model),
+    ...checkExternalUrls(model),
     ...checkAbis(model),
     ...checkVinuswap(model),
   ];
@@ -938,17 +946,19 @@ async function checkExplorersLive(model, options = {}) {
 
 // Read-only JSON-RPC to an external chain (validators/onchain-validator.js only talks to 206/207).
 // A failed execution (code 3 or -32015, or a message or string `data` saying it reverted, hit an
-// invalid opcode or jump, ran out of gas or broke the stack) is about the contract: a plain error.
+// invalid opcode or jump, ran out of gas, overflowed its gas count, broke the stack or read return
+// data that isn't there) is about the contract: a plain error.
 // "Out of gas" counts even when it is the node's own eth_call gas cap: symbol(), name() and
 // decimals() should never need more, so a token that does is reported. Anything else
 // that goes wrong is the RPC's and is tagged `transport`, so the caller can try another RPC:
 // unreachable, a timeout, a non-200 status, a body that is not a JSON-RPC object, a result that
 // is missing or not well-formed hex (32 bytes for a storage slot), or any other JSON-RPC error.
-// A JSON-RPC error that is not a rate limit is also tagged `nodeError`: when every RPC fails
+// An `error` that is not an object, such as a gateway's plain text, is read the same way, but is
+// never a refusal. A JSON-RPC error that is not a rate limit is also tagged `nodeError`: when every RPC fails
 // that way, the caller reports an error rather than an outage. A rate limit (HTTP 429, or a
 // JSON-RPC rate-limit error) is tagged `rateLimited`, for the log only.
 const RATE_LIMIT_RPC_ERROR = /rate.?limit|too many requests|limit exceeded|capacity exceeded/i;
-const EXECUTION_FAILED = /revert|invalid opcode|invalid jump|out of gas|stack (underflow|overflow)|stack limit reached/i;
+const EXECUTION_FAILED = /revert|invalid opcode|invalid jump|out of gas|stack (underflow|overflow)|stack limit reached|return data out of bounds|gas uint64 overflow/i;
 const RESULT_SHAPE = {
   eth_chainId: /^0x[0-9a-f]+$/i,
   eth_getStorageAt: /^0x[0-9a-f]{64}$/i,
@@ -978,13 +988,14 @@ async function externalRpc(url, method, params, fetchImpl, timeoutMs) {
   }
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw transport(`${method}: response is not a JSON-RPC object`);
   if (body.error) {
-    const { code, message: text2, data } = body.error;
-    const message = `${method}: RPC error ${code}: ${text2}${typeof data === 'string' && data ? ` (${data.slice(0, 120)})` : ''}`;
+    const standard = typeof body.error === 'object' && !Array.isArray(body.error);
+    const { code, message: text2, data } = standard ? body.error : { message: typeof body.error === 'string' ? body.error : JSON.stringify(body.error) };
+    const message = `${method}: RPC error ${standard ? `${code}: ` : ''}${standard ? text2 : String(text2).slice(0, 120)}${typeof data === 'string' && data ? ` (${data.slice(0, 120)})` : ''}`;
     if (code === 3 || code === -32015 || EXECUTION_FAILED.test(String(text2)) || (typeof data === 'string' && EXECUTION_FAILED.test(data))) {
       throw new Error(message);
     }
     const rateLimited = code === -32005 || code === 429 || RATE_LIMIT_RPC_ERROR.test(String(text2));
-    throw transport(message, rateLimited ? { rateLimited: true } : { nodeError: true });
+    throw transport(message, rateLimited ? { rateLimited: true } : standard ? { nodeError: true } : {});
   }
   const shape = RESULT_SHAPE[method] || HEX_DATA;
   if (typeof body.result !== 'string' || !shape.test(body.result)) {
@@ -1004,8 +1015,7 @@ const ERC20_READS = { symbol: '0x95d89b41', name: '0x06fdde03', decimals: '0x313
 // limit (an RPC that refuses is not an outage). For each token, its code hash, symbol(),
 // name() and decimals() must equal the row, and its EIP-1967 implementation slot must be zero
 // unless the row pins the implementation's code as implCodeHash. A mismatch, missing code, a
-// failed execution (a revert, an invalid opcode or jump, out of gas, a stack error) or an
-// undecodable answer is an error on that token.
+// failed execution (see externalRpc) or an undecodable answer is an error on that token.
 async function checkExternalTokensLive(model, options = {}) {
   const onchain = require('./onchain-validator');
   const { fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = options;

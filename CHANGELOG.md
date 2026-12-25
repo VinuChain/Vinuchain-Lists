@@ -54,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `0xbb4C…095c` on BNB Smart Chain (56), each with the symbol, name and decimals the contract
   reports and its code hash, plus the chain's RPCs and explorer. The package exports
   `externalChains`, `externalTokens`, `externalTokensBySymbol` and `getExternalToken` from
-  `@vinu/registry/tokens`. `validate:package` checks checksums, repeats, that each token's
+  `@vinu/registry/tokens`. `validate:package` checks checksums, links, repeats, that each token's
   chain is described and not a VinuChain network, and that each chain has tokens;
   `validate:package:live` checks that every listed RPC answers its chain's ID, then reads each
   token's code hash, `symbol()`, `name()`, `decimals()` and EIP-1967 slot (a proxy needs
