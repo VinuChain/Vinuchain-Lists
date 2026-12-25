@@ -45,6 +45,11 @@ jobs:
       - name: Run validation
         run: npm run validate
 
+      # The marketplace blocks in contracts/*/info.json: required fields, public HTTPS links,
+      # categories, known chains, and no id twice on one chain.
+      - name: Validate marketplace entries
+        run: npm run validate:marketplace
+
       # What the @vinu/registry package exports: schemas for registry/*.json and labels,
       # EIP-55 checksums, duplicate symbol/address pairs, strict ABI parsing,
       # each chain's explorer API bases and native logo, the apps list, address labels,
