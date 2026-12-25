@@ -54,6 +54,10 @@ const notEarn: FunctionName<typeof vinuEarnInitializableAbi> = 'getPoolInfo';
 const earnPool: '0x00257663EB5ed175603a20694bA6086f01e4D103' = vinuearnContracts[0].address;
 // requireContract is non-optional: no undefined check needed under strict.
 const controllerAddress: Address = requireContract('vinufinance', 'Controller').address;
+// deployBlock is optional: a number where recorded, otherwise absent.
+const paybackDeployBlock: number | undefined = requireContract('vinuchain', 'QuotaContractV2', { chainId: 207 }).deployBlock;
+// @ts-expect-error deployBlock is a number, not a string
+const deployBlockAsString: string | undefined = requireContract('vinuchain', 'QuotaContractV2', { chainId: 207 }).deployBlock;
 
 // Chain metadata is a literal, viem-shaped object.
 const chainId: 207 = vinuchain.id;
@@ -78,6 +82,6 @@ const legacySpacing: number | undefined = firstTier.tickSpacing['legacy-2024-06'
 const noCurrent: FeeTier = { fee: 1, label: 'x', tickSpacing: {} };
 
 export {
-  factory, asAddress, legacyController, legacyCreate, legacyNoDefault, legacyCreateArity, legacyCreateArity7, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, chainId, rpc, multicall,
+  factory, asAddress, legacyController, legacyCreate, legacyNoDefault, legacyCreateArity, legacyCreateArity7, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, paybackDeployBlock, deployBlockAsString, chainId, rpc, multicall,
   wvcDecimals, status, firstFee, spacing, tokenCount, currentSpacing, legacySpacing, noCurrent,
 };

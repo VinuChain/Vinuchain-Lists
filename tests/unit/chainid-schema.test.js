@@ -116,6 +116,17 @@ describe('chainId schema enforcement', () => {
         expect(validateContract(withGeneration(bad)), bad).to.be.false;
       }
     });
+
+    it('accepts deployBlock only as a whole number of blocks', () => {
+      const withBlock = deployBlock => ({
+        ...baseContract,
+        contracts: [{ ...baseContract.contracts[0], deployBlock }],
+      });
+      for (const ok of [1, 14616227]) expect(validateContract(withBlock(ok)), String(ok)).to.be.true;
+      for (const bad of [0, -1, 1.5, '14616227', '0xdf0763', null, true]) {
+        expect(validateContract(withBlock(bad)), JSON.stringify(bad)).to.be.false;
+      }
+    });
   });
 
   describe('real registry entries', () => {

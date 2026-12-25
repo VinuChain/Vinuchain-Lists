@@ -82,6 +82,11 @@
             "minLength": 1,
             "maxLength": 100
           },
+          "deployBlock": {
+            "type": "integer",
+            "description": "Optional block number, on chainId, of the transaction that created the contract (its receipt's contractAddress), so apps can start log scans there. Leave it out when unknown: block 0 has no transactions",
+            "minimum": 1
+          },
           "address": {
             "type": "string",
             "description": "EIP-55 checksummed contract address",

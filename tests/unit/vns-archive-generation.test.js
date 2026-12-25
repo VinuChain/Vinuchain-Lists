@@ -148,6 +148,16 @@ describe('VNS info.json row updates (Codex WH-AI R5-4)', () => {
     upsertInfoContract(info, 206, 'LegacyVNSRegistrarController', { artifact: 'ETHRegistrarController', address: B, codeHash: NEW_HASH });
     expect(info.contracts[0]).to.include({ artifact: 'ETHRegistrarController', address: B, codeHash: NEW_HASH });
   });
+
+  it('drops a deployBlock that belongs to the old address, and keeps it for the same one', () => {
+    const info = { contracts: [{ name: 'VinuUsdOracle', chainId: 206, address: A, codeHash: OLD_HASH, deployBlock: 5 }] };
+    upsertInfoContract(info, 206, 'VinuUsdOracle', { address: A, codeHash: OLD_HASH });
+    expect(info.contracts[0].deployBlock).to.equal(5);
+    upsertInfoContract(info, 206, 'VinuUsdOracle', { address: B, codeHash: NEW_HASH });
+    expect(info.contracts[0]).to.not.have.property('deployBlock');
+    upsertInfoContract(info, 206, 'VinuUsdOracle', { address: A, codeHash: OLD_HASH, deployBlock: 9 });
+    expect(info.contracts[0].deployBlock).to.equal(9);
+  });
 });
 
 describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH-AI round-6 F2)', () => {

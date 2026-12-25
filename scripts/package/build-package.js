@@ -95,6 +95,8 @@ export interface RegistryContract {
   readonly type: string;
   readonly codeHash: Hash;
   readonly implCodeHash?: Hash;
+  /** Block, on chainId, of the transaction that created the contract; set where recorded. */
+  readonly deployBlock?: number;
 }
 
 export interface FeeTier {

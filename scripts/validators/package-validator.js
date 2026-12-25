@@ -316,9 +316,9 @@ async function checkRegistryLive(model, options = {}) {
   // error found before it and what it was checking. Malformed data inside a row's EIP-1967 proxy
   // check (its slot or its implementation's code) is an error on that row and the run goes on
   // (exit 1). An exception that stops the run (a failed mainnet read, or malformed data anywhere
-  // else: code at a row's own address, an ABI that does not parse, an undecodable fee-tier
-  // answer) reaches that catch (the CLI exits 2). A listed RPC failing its probe is caught below
-  // and recorded, not an exception that stops the run.
+  // else: code at a row's own address, a chain head, an ABI that does not parse, an undecodable
+  // fee-tier answer) reaches that catch (the CLI exits 2). A listed RPC failing its probe is
+  // caught below and recorded, not an exception that stops the run.
   const errors = [];
   let checking = 'the live checks';
 
@@ -329,15 +329,15 @@ async function checkRegistryLive(model, options = {}) {
     const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
     // Every chain's exported RPCs must answer its own chain ID (Neon substitute R1 2: a testnet
     // URL pointing at mainnet). Any failure on mainnet is an error; on another chain an
-    // endpoint answering the wrong chain is an error and an unreachable one a warning (testnet
-    // outages are not registry errors).
+    // endpoint answering the wrong chain or a malformed value is an error and an unreachable one
+    // a warning (testnet outages are not registry errors).
     for (const chain of model.chains) {
       for (const rpc of chain.rpcUrls || []) {
         try {
           await onchain.probeEndpoint(rpc, chain.id, fetchImpl, timeoutMs);
           log(`ok   rpc ${rpc} (chain ${chain.id})`);
         } catch (e) {
-          if (chain.id === MAINNET || e.chainMismatch) errors.push(`chain ${chain.id} rpcUrl ${rpc}: ${e.message}`);
+          if (chain.id === MAINNET || e.badAnswer) errors.push(`chain ${chain.id} rpcUrl ${rpc}: ${e.message}`);
           else warn(`chain ${chain.id} rpcUrl ${rpc} unreachable: ${e.message}`);
         }
       }
@@ -352,15 +352,30 @@ async function checkRegistryLive(model, options = {}) {
       for (const [slug, p] of Object.entries(model.projects)) {
         for (const c of p.contracts) if (c.chainId === chain.id) rows.push({ slug, contract: c });
       }
+      // A deployBlock is where a consumer starts scanning the contract's logs. It can only be
+      // checked against the chain head here (a creation receipt needs the transaction hash,
+      // and the public RPC no longer serves old state); the creation evidence for each value
+      // is recorded next to the rows (contracts/vinuchain/README.md).
+      let head;
+      if (rows.some(r => r.contract.deployBlock !== undefined)) {
+        checking = `the chain ${chain.id} head block`;
+        await pace();
+        head = await onchain.blockNumber(rpcUrl, fetchImpl, timeoutMs);
+      }
       for (const { slug, contract } of rows) {
         checking = `${slug}/${contract.name} ${contract.address}`;
+        const beforeRow = errors.length;
+        if (contract.deployBlock !== undefined && !(contract.deployBlock <= head)) {
+          errors.push(`${slug}/${contract.name} ${contract.address} (chain ${chain.id}): deployBlock ${contract.deployBlock} is after the chain head ${head}`);
+        }
         await pace();
-        const before = errors.length;
+        // A bad deployBlock says nothing about the code, so the code and ABI are still checked.
+        const beforeCode = errors.length;
         const result = await onchain.checkContractCode(rpcUrl, contract, slug, fetchImpl, timeoutMs, { rethrowRpcFailures: true, errors });
-        const rowFailed = errors.length > before;
-        if (!rowFailed) log(`ok   ${slug}/${contract.name} ${contract.address} (chain ${chain.id})`);
+        const codeFailed = errors.length > beforeCode;
+        if (errors.length === beforeRow) log(`ok   ${slug}/${contract.name} ${contract.address} (chain ${chain.id})`);
         const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
-        if (!abi || rowFailed) continue;
+        if (!abi || codeFailed) continue;
         // A proxy row's ABI may describe the shell's own functions (admin, upgradeTo) or the
         // implementation's, so look in both codes. These are the bytes whose hashes
         // were just checked: fetching them again could analyse an implementation upgraded in
@@ -418,8 +433,8 @@ async function checkRegistryLive(model, options = {}) {
     // code, proxy slot or implementation code), the rows not yet checked are skipped with a
     // warning naming where it stopped, and errors already found stand. That is outage policy,
     // not error reporting: any other exception is handled as on mainnet (see the top). An RPC
-    // answering another chain's ID is an error. ONCHAIN_STRICT_TESTNET=1 makes an outage an
-    // error too, as it does for validate:onchain.
+    // answering another chain's ID or a malformed value is an error. ONCHAIN_STRICT_TESTNET=1
+    // makes an outage an error too, as it does for validate:onchain.
     const testnet = model.chains.find(c => c.id === TESTNET);
     const testnetRows = Object.values(model.projects).some(p => p.contracts.some(c => c.chainId === TESTNET));
     // As for mainnet above: rows on a chain the registry has no metadata for cannot be checked,
@@ -431,7 +446,7 @@ async function checkRegistryLive(model, options = {}) {
       try {
         testnetUrl = await onchain.resolveCheckedRpc(TESTNET, fetchImpl, timeoutMs);
       } catch (e) {
-        if (e.chainMismatch) errors.push(`chain ${TESTNET}: ${e.message}`);
+        if (e.badAnswer) errors.push(`chain ${TESTNET}: ${e.message}`);
         else outage(`chain ${TESTNET} contract rows not checked: ${e.message}`);
       }
       if (testnetUrl) {

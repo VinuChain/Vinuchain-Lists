@@ -15,11 +15,13 @@ describe('capture-codehashes RPC tolerance (Opus review of #131, R2 1)', () => {
     else process.env[ENV] = saved;
   });
 
-  // Answers chain 207 for any URL without "ok206" in it, chain 206 otherwise; "down" refuses.
+  // Answers chain 207 for any URL without "ok206" in it, chain 206 otherwise; "down" refuses, and
+  // "badid", "bigid" and "badblock" give a malformed or oversized answer.
   const fetchImpl = async (url, init) => {
     if (/down/.test(url)) throw new Error('ECONNREFUSED');
     const { method } = JSON.parse(init.body);
-    const result = method === 'eth_chainId' ? (/ok206/.test(url) ? '0xce' : '0xcf') : '0x1';
+    const id = /badid/.test(url) ? '0x' : /bigid/.test(url) ? '0x20000000000000' : /ok206|badblock/.test(url) ? '0xce' : '0xcf';
+    const result = method === 'eth_chainId' ? id : /badblock/.test(url) ? '0x' : '0x1';
     return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
   };
   const failureFor = async list => {
@@ -34,14 +36,32 @@ describe('capture-codehashes RPC tolerance (Opus review of #131, R2 1)', () => {
 
   it('fails the run on a misconfigured testnet list, even with a healthy fallback after the wrong-chain endpoint', async () => {
     const e = await failureFor('https://wrong.invalid,https://ok206.invalid');
-    expect(e.chainMismatch).to.equal(true);
+    expect(e.badAnswer).to.equal(true);
     expect(rpcFailureTolerated(206, e, false)).to.equal(false);
     expect(rpcFailureTolerated(206, await failureFor('https://wrong.invalid'), false)).to.equal(false);
   });
 
+  it('fails the run on a malformed or oversized probe answer, alone or before a healthy fallback', async () => {
+    for (const [host, message] of [
+      ['badid', 'eth_chainId: expected hex quantity, got "0x"'],
+      ['bigid', 'eth_chainId: expected hex quantity, got "0x20000000000000"'],
+      ['badblock', 'eth_blockNumber: expected hex quantity, got "0x"'],
+    ]) {
+      for (const list of [`https://${host}.invalid`, `https://${host}.invalid,https://ok206.invalid`]) {
+        const e = await failureFor(list);
+        expect(e.message, list).to.include(message);
+        expect(e.badAnswer, list).to.equal(true);
+        expect(rpcFailureTolerated(206, e, false), list).to.equal(false);
+      }
+    }
+    // A dead endpoint before a healthy one is still only an outage.
+    process.env[ENV] = 'https://down.invalid,https://ok206.invalid';
+    expect(await resolveCheckedRpc(206, fetchImpl, 1000)).to.equal('https://ok206.invalid');
+  });
+
   it('skips testnet on an outage, unless strict', async () => {
     const e = await failureFor('https://down.invalid');
-    expect(e.chainMismatch).to.not.equal(true);
+    expect(e.badAnswer).to.not.equal(true);
     expect(rpcFailureTolerated(206, e, false)).to.equal(true);
     expect(rpcFailureTolerated(206, e, true)).to.equal(false);
   });
