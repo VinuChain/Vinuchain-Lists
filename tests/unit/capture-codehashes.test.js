@@ -222,12 +222,20 @@ describe('capture-codehashes exit code', function () {
     }
   });
 
-  it('stops a chain at its first lasting rate limit', () => {
+  it('stops a chain at its first lasting RPC failure', () => {
     const LATER = `0x${'44'.repeat(20)}`;
-    const r = capture({ [`${TEST} eth_getCode`]: [429] }, { more: [[LATER, 206, {}]] });
-    expect(r.status, r.output).to.equal(1);
-    expect(r.output).to.match(new RegExp(`${LATER}.*\\[chain 206 skipped\\]`));
-    expect(r.main).to.deep.equal(pinned);
+    for (const [reply, status] of [[429, 1], ['drop', 0]]) {
+      const r = capture({ [`${TEST} eth_getCode`]: [reply] }, { more: [[LATER, 206, {}]] });
+      expect(r.status, r.output).to.equal(status);
+      expect(r.output).to.match(new RegExp(`${LATER}.*\\[chain 206 skipped\\]`));
+      expect(r.main).to.deep.equal(pinned);
+    }
+  });
+
+  it('captures after one dropped connection', () => {
+    const r = capture({ [`${TEST} eth_getCode`]: ['drop', 'ok'] });
+    expect(r.status, r.output).to.equal(0);
+    expect(r.test).to.deep.equal(pinned);
   });
 
   it('exits 1 when the testnet RPC refuses the probe or a code read with a JSON-RPC error', () => {

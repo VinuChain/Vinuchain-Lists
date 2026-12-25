@@ -194,24 +194,24 @@ ${extra}`;
       expect(result.stderr).to.match(/FAIL .*pinned codeHash/);
     });
 
-    it('compares the rows with EXTERNAL_TOKENS_BASE, and annotates what was not checked (review finding E)', () => {
+    it('compares the rows with REGISTRY_BASE, and annotates what was not checked (review finding E)', () => {
       const down = `const up = globalThis.fetch;
 globalThis.fetch = async (url, init) => { if (String(url).includes('bsc-dataseed')) throw new Error('ECONNREFUSED'); return up(url, init); };`;
-      const file = path.join(ROOT, 'registry', 'external-tokens.json');
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'external-base-'));
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-base-'));
       try {
-        const base = path.join(dir, 'base.json');
         const output = path.join(dir, 'output');
+        for (const name of ['tokens', 'contracts', 'registry']) fs.cpSync(path.join(ROOT, name), path.join(dir, name), { recursive: true });
+        const same = cli(down, { REGISTRY_BASE: dir });
+        expect(same.stderr).to.match(/^WARN external chain 56 .*4 token\(s\) not checked/m).and.not.include('this change adds');
+        const file = path.join(dir, 'registry', 'external-tokens.json');
         const contents = JSON.parse(fs.readFileSync(file, 'utf8'));
         contents.tokens = contents.tokens.filter(t => t.symbol !== 'VC');
-        fs.writeFileSync(base, JSON.stringify(contents));
-        const adds = cli(down, { EXTERNAL_TOKENS_BASE: base, GITHUB_ACTIONS: 'true', GITHUB_OUTPUT: output });
+        fs.writeFileSync(file, JSON.stringify(contents));
+        const adds = cli(down, { REGISTRY_BASE: dir, GITHUB_ACTIONS: 'true', GITHUB_OUTPUT: output });
         expect(adds.stderr).to.match(/^FAIL external chain 56 .*this change adds or edits VC, which could not be read/m);
         expect(adds.stderr).to.match(/^WARN external chain 56 .*4 token\(s\) not checked/m);
         expect(adds.stdout).to.match(/^::warning title=Not checked::external chain 56 .*4 token\(s\) not checked/m);
         expect(JSON.parse(fs.readFileSync(output, 'utf8').slice('unchecked='.length)).pop()).to.include('4 token(s) not checked');
-        const same = cli(down, { EXTERNAL_TOKENS_BASE: file });
-        expect(same.stderr).to.match(/^WARN external chain 56 .*4 token\(s\) not checked/m).and.not.include('this change adds');
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
@@ -383,7 +383,8 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
     // then on: with a 429 status whose body would otherwise read as "no code", a JSON-RPC error
     // that is not a revert, a body that is not a usable JSON-RPC answer, a malformed slot, or a
     // dropped connection. A failure that asking again can clear is retried three times first. The
-    // token is read again, and the rest too, from the second, which stays in use (the first is not asked again), and the handover is a warning.
+    // token is read again, and the rest too, from the second, which stays in use (the first is not
+    // asked again), and the handover is a warning.
     for (const [kind, answer] of [
       ['an HTTP 429', () => [429, JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x' })]],
       ['a JSON-RPC error with code 429', () => [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: 429, message: 'slow down' } })]],
@@ -408,7 +409,7 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
         expect(r.warnings[0].startsWith(`external chain 56 rpcUrl ${RPC1} failed reading USDT (`), r.warnings[0]).to.equal(true);
         expect(r.warnings[0].endsWith(`); continuing with ${RPC2}`), r.warnings[0]).to.equal(true);
         expect(r.oks).to.deep.equal(okLines);
-        const retried = /HTTP [45]|code 429|-32005|Too Many Requests|-32603|header not found|about execution|not JSON/.test(kind) ? 3 : 0;
+        const retried = /HTTP [45]|code 429|-32005|Too Many Requests|-32603|header not found|about execution|not JSON|dropped/.test(kind) ? 3 : 0;
         expect(r.retries).to.have.length(retried);
         expect(tokenReadsTo(calls, RPC1)).to.have.length(5 + retried);
         expect(tokenReadsTo(calls, RPC2)).to.have.length(4 * 5);
@@ -493,7 +494,6 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
     for (const [kind, answer] of [
       ['-32603 Internal error', () => [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'Internal error' } })]],
       ['-32000 header not found', () => [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'header not found' } })]],
-      ['HTTP 403', () => [403, '<html></html>']],
     ]) {
       it(`reports an error when every RPC refuses with ${kind}`, async () => {
         const r = await run(fakeModel(), everyRpc(answer));
@@ -502,6 +502,25 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
         expect(r.warnings).to.have.length(1);
       });
     }
+
+    // A firewall in front of another chain's public RPCs must not block every pull request.
+    it('warns when every RPC answers HTTP 403 without a JSON-RPC error, at the probe or partway (review finding M)', async () => {
+      const probe = await run(fakeModel(), fakeFetch({ fail: () => [403, '<html></html>'] }).fetchImpl);
+      expect(probe.errors).to.deep.equal([]);
+      expect(probe.warnings[2]).to.equal(noUsable('unreachable'));
+      expect(probe.retries).to.deep.equal([]);
+      const partway = await run(fakeModel(), everyRpc(() => [403, '<html></html>']));
+      expect(partway.errors).to.deep.equal([]);
+      expect(partway.warnings[1]).to.include('every RPC failed partway (unreachable), 4 token(s) not checked');
+    });
+
+    it('reads every token from the same RPC after one dropped connection (review finding L)', async () => {
+      let drops = 0;
+      const r = await run(fakeModel(), fakeFetch({ fail: (url, method) => { if (method === 'eth_getCode' && drops++ === 0) throw new Error('ECONNRESET'); } }).fetchImpl);
+      expect([r.errors, r.warnings]).to.deep.equal([[], []]);
+      expect(r.oks).to.deep.equal(okLines);
+      expect(r.retries).to.have.length(1);
+    });
 
     // Mixed failures: any outage on the chain (an HTTP error, a dropped probe) keeps it a warning.
     const REFUSE = [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'Internal error' } })];
@@ -530,33 +549,25 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
     // Review finding E: an unread row is a warning, unless the change being checked adds or edits it.
     it('fails when a row or RPC URL that the change adds or edits could not be read, and only then', async () => {
       const m = fakeModel();
-      const down = [() => { throw new Error('ECONNREFUSED'); }, () => [429, ''], () => [503, '']];
-      for (const fail of down) {
-        const same = await run(m, fakeFetch({ fail }).fetchImpl, { base: clone(m.external) });
-        expect(same.errors).to.deep.equal([]);
-      }
-      const edit = change => { const base = clone(m.external); change(base); return base; };
-      const VC = base => base.tokens.find(t => t.symbol === 'VC');
-      const added = edit(base => { base.tokens = base.tokens.filter(t => t.symbol !== 'VC'); });
-      const edited = edit(base => { VC(base).decimals = 9; });
+      const down = [() => { throw new Error('ECONNREFUSED'); }, () => [429, ''], () => [503, ''], () => [403, '']];
+      const VC = key => key === `56 VC ${EXPECTED[1].address.toLowerCase()}`;
+      for (const fail of down) expect((await run(m, fakeFetch({ fail }).fetchImpl)).errors).to.deep.equal([]);
       const unread = 'external chain 56 (BNB Smart Chain): this change adds or edits VC, which could not be read, and nothing else checks such a row on chain: re-run the check';
-      for (const base of [added, edited]) {
-        for (const fail of down) {
-          const r = await run(m, fakeFetch({ fail }).fetchImpl, { base });
-          expect(r.errors).to.deep.equal([unread]);
-          expect(r.warnings[2]).to.include('4 token(s) not checked (USDT, VC, VINU, WBNB)');
-        }
-        const partway = await run(m, fakeFetch({ fail: (url, method) => (method === 'eth_chainId' ? undefined : [503, '']) }).fetchImpl, { base });
-        expect(partway.errors).to.deep.equal([unread]);
-        // Read from the second RPC, it is checked after all.
-        expect((await run(m, fakeFetch({ fail: url => (url === RPC1 ? [503, ''] : undefined) }).fetchImpl, { base })).errors).to.deep.equal([]);
+      for (const fail of down) {
+        const r = await run(m, fakeFetch({ fail }).fetchImpl, { isNew: VC });
+        expect(r.errors).to.deep.equal([unread]);
+        expect(r.warnings[2]).to.include('4 token(s) not checked (USDT, VC, VINU, WBNB)');
       }
+      const partway = await run(m, fakeFetch({ fail: (url, method) => (method === 'eth_chainId' ? undefined : [503, '']) }).fetchImpl, { isNew: VC });
+      expect(partway.errors).to.deep.equal([unread]);
+      // Read from the second RPC, it is checked after all.
+      expect((await run(m, fakeFetch({ fail: url => (url === RPC1 ? [503, ''] : undefined) }).fetchImpl, { isNew: VC })).errors).to.deep.equal([]);
       // VC is read before the RPCs fail: only the later rows are unread, and the change does not touch those.
-      const later = await run(m, fakeFetch({ fail: (url, method, params, n) => (method !== 'eth_chainId' && (url === RPC2 || n >= 12) ? [503, ''] : undefined) }).fetchImpl, { base: added });
+      const later = await run(m, fakeFetch({ fail: (url, method, params, n) => (method !== 'eth_chainId' && (url === RPC2 || n >= 12) ? [503, ''] : undefined) }).fetchImpl, { isNew: VC });
       expect(later.errors).to.deep.equal([]);
       expect(later.warnings[1]).to.include('2 token(s) not checked (VINU, WBNB)');
 
-      const newUrl = await run(m, fakeFetch({ fail: url => (url === RPC2 ? [503, ''] : undefined) }).fetchImpl, { base: edit(base => { base.chains[0].rpcUrls = [RPC1]; }) });
+      const newUrl = await run(m, fakeFetch({ fail: url => (url === RPC2 ? [503, ''] : undefined) }).fetchImpl, { isNew: key => key === `56 ${RPC2} ` });
       expect(newUrl.errors).to.have.length(1);
       expect(newUrl.errors[0]).to.include(`rpcUrl ${RPC2} unreachable: eth_chainId: HTTP 503. This change adds this URL`);
       expect(newUrl.oks).to.deep.equal(okLines);

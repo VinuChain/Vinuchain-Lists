@@ -1203,7 +1203,12 @@ module.exports = fakeFetch;
           expect(run.status, run.stderr).to.equal(2);
           expect(fatal).to.be.greaterThan(0);
           expect(lines.slice(0, fatal).filter(l => l.startsWith('FAIL '))).to.deep.equal(expected.map(e => `FAIL ${e}`));
-          expect(lines[fatal]).to.match(/^FATAL while checking vinuswap fee \d+ tick spacing: .*ECONNRESET/);
+          expect(lines[fatal]).to.match(/^FATAL while checking vinuswap fee \d+ tick spacing: .*ECONNRESET.*not an error in the registry: re-run the check/);
+          // The mainnet probe failing says so too (review finding O).
+          fs.appendFileSync(preload, "\nif (process.env.VINU_FAKE_RPC_INSTALL === '1') globalThis.fetch = async () => { throw new Error('ECONNREFUSED'); };\n");
+          const down = spawnSync(process.execPath, ['-r', preload, path.join(ROOT, 'scripts', 'validate-package.js'), '--live'], { cwd: ROOT, encoding: 'utf8', env });
+          expect(down.status, down.stderr).to.equal(2);
+          expect(down.stderr).to.match(/^FATAL while checking the RPC for chain 207: .*ECONNREFUSED.*not an error in the registry: re-run the check/m);
           expect(lines[fatal + 1]).to.equal('Every live check after that one did not run, on either chain, and the external-chain tokens were not checked.');
         } finally {
           delete require.cache[require.resolve(preload)];
@@ -1411,6 +1416,36 @@ module.exports = fakeFetch;
             expect(retries, what).to.have.length(retried);
           }
         }
+      });
+
+      it('checks every testnet row after one dropped connection (review finding L)', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']), [U]: codeWith(['a']) };
+        let drops = 0;
+        const { errors, warnings, retries } = await runQuiet([testRow(T, test[T]), testRow(U, test[U])], { test, main: {} }, {
+          testnetReply: method => { if (method === 'eth_getCode' && drops++ === 0) throw new Error('ECONNRESET'); },
+        });
+        expect(warnings).to.deep.equal([]);
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.include(U).and.include('matches only 1/4');
+        expect(retries).to.have.length(1);
+      });
+
+      it('fails when an outage leaves unread a testnet row or RPC URL the change being checked adds (review finding N)', async () => {
+        const url = 'https://testnet-new.invalid';
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']), [U]: codeWith(['a', 'b', 'c', 'd']) };
+        const rows = [testRow(T, test[T]), testRow(U, test[U])];
+        const unread = 'chain 206: this change adds or edits t/X, which could not be read, and nothing else checks such a row on chain: re-run the check';
+        const run = (isNew, extra) => runBoth(rows, { test, main: {} }, { testnetRpcUrls: [url], extra: { isNew }, ...extra });
+        const down = await run(key => key === `206 t/X ${U}`, { testnetDown: true });
+        expect(down.errors).to.deep.equal([unread]);
+        expect(down.warnings).to.have.length(2);
+        const partway = await run(key => key === `206 t/X ${U}`, { testnetFailAt: U });
+        expect(partway.errors).to.deep.equal([unread]);
+        // T was read before the outage.
+        expect((await run(key => key === `206 t/X ${T}`, { testnetFailAt: U })).errors).to.deep.equal([]);
+        const newUrl = await run(key => key === `206 ${url} `, { testnetDown: true });
+        expect(newUrl.errors).to.have.length(1);
+        expect(newUrl.errors[0]).to.include(`chain 206 rpcUrl ${url}: `).and.include('ECONNREFUSED');
       });
 
       it('still warns on a testnet timeout, and on a 503 that outlasts the retries', async () => {

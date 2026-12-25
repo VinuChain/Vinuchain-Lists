@@ -374,6 +374,13 @@ globalThis.fetch = async (url, init) => {
       ]);
     });
 
+    it('fails when an outage leaves unread a testnet URL the change being checked adds (review finding N)', async () => {
+      const { fetchImpl } = fakeFetch({ [`${T}/`]: [503, ''], [`${T}/api/v2/stats`]: new Error('ECONNREFUSED') });
+      const { errors, warnings } = await run(fetchImpl, { isNew: key => key === `206 ${T}/api/v2 ` });
+      expect(errors).to.deep.equal([`chain 206 explorer ${T}/api/v2/stats: unreachable: ECONNREFUSED. If the URL is right, this is not an error in the registry: re-run the check.`]);
+      expect(warnings).to.deep.equal([`chain 206 explorer ${T}/: answered 503`]);
+    });
+
     it('retries a connection dropped while the body is read', async () => {
       const { fetchImpl, seen } = fakeFetch({ [`${M}/api/v2/stats`]: [{ bodyError: new TypeError('terminated') }, [200, '{}']] });
       const { errors, warnings } = await run(fetchImpl);
@@ -385,7 +392,7 @@ globalThis.fetch = async (url, init) => {
     it('makes exactly maxRetries retries of a connection that never recovers, then errors', async () => {
       const { fetchImpl, seen } = fakeFetch({ [`${M}/`]: new Error('ECONNRESET') });
       const { errors } = await run(fetchImpl, { maxRetries: 2 });
-      expect(errors).to.deep.equal([`chain 207 explorer ${M}/: unreachable: ECONNRESET`]);
+      expect(errors).to.deep.equal([`chain 207 explorer ${M}/: unreachable: ECONNRESET. If the URL is right, this is not an error in the registry: re-run the check.`]);
       expect(seen.filter(s => s.url === `${M}/`)).to.have.length(3);
     });
 
@@ -412,7 +419,7 @@ globalThis.fetch = async (url, init) => {
         const warnings = [];
         process.env.ONCHAIN_STRICT_TESTNET = '1';
         const strict = await pv.checkExplorersLive(model, { fetchImpl, warn: w => warnings.push(w), maxRetries: 0 });
-        expect(strict).to.deep.equal([`chain 206 explorer ${T}/: answered 503, expected 200 with no redirect`]);
+        expect(strict).to.deep.equal([`chain 206 explorer ${T}/: answered 503, expected 200 with no redirect. If the URL is right, this is not an error in the registry: re-run the check.`]);
         delete process.env.ONCHAIN_STRICT_TESTNET;
         const loose = await pv.checkExplorersLive(model, { fetchImpl, warn: w => warnings.push(w), maxRetries: 0 });
         expect(loose).to.deep.equal([]);
@@ -447,7 +454,7 @@ globalThis.fetch = async (url, init) => {
       const { errors, warnings } = await run(fetchImpl, { maxRetries: 2 });
       expect(errors).to.deep.equal([
         `chain 207 explorer ${M}/: still answered 429 after 2 retries, so this URL was not checked. This is not an error in the registry: re-run the check.`,
-        `chain 207 explorer ${M}/api/v2/stats: answered 503, expected 200 with no redirect`,
+        `chain 207 explorer ${M}/api/v2/stats: answered 503, expected 200 with no redirect. If the URL is right, this is not an error in the registry: re-run the check.`,
         `chain 206 explorer ${T}/api/v2/stats: still answered 429 after 2 retries, so this URL was not checked. This is not an error in the registry: re-run the check.`,
       ]);
       expect(warnings).to.deep.equal([`chain 206 explorer ${T}/: answered 503`]);
@@ -481,7 +488,7 @@ globalThis.fetch = async (url, init) => {
         [`${M}/api/v2/stats`]: new Error('ETIMEDOUT'),
       };
       const loose = await run(fakeFetch(overrides).fetchImpl);
-      expect(loose.errors).to.deep.equal([`chain 207 explorer ${M}/api/v2/stats: unreachable: ETIMEDOUT`]);
+      expect(loose.errors).to.deep.equal([`chain 207 explorer ${M}/api/v2/stats: unreachable: ETIMEDOUT. If the URL is right, this is not an error in the registry: re-run the check.`]);
       expect(loose.warnings).to.deep.equal([
         `chain 206 explorer ${T}/: unreachable: ECONNREFUSED`,
         `chain 206 explorer ${T}/api?module=stats&action=coinsupply: answered 503`,

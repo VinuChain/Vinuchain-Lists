@@ -18,6 +18,7 @@ const {
   parseEip1967Slot,
   DEFAULT_RETRY_BASE_MS,
 } = require('../../scripts/validators/onchain-validator');
+const { recordWaits } = require('../helpers/retries');
 const { RPC_URLS_BY_CHAIN_ID } = require('../../scripts/utils/constants');
 
 // keccak256 of a piece of deployed bytecode — the value a real codeHash pin holds.
@@ -176,7 +177,7 @@ describe('on-chain validator', () => {
     it('passes (with not-pinned warning) when code, decimals, and symbol all match', async () => {
       const fetchImpl = makeFetch({
         chainId: 207,
-        accounts: { [token.address]: { code: '0x6080', decimals: 6, symbol: 'USDT' } },
+        accounts: { [token.address]: { code: '0x6080', decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain' } },
       });
       const r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog });
       expect(r.errors).to.equal(0);
@@ -187,7 +188,7 @@ describe('on-chain validator', () => {
     it('passes with ZERO warnings when codeHash matches and symbol matches', async () => {
       const fetchImpl = makeFetch({
         chainId: 207,
-        accounts: { [pinnedToken.address]: { code: '0x6080', decimals: 6, symbol: 'USDT' } },
+        accounts: { [pinnedToken.address]: { code: '0x6080', decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain' } },
       });
       const r = await runOnchainChecks({ tokens: [pinnedToken], fetchImpl, log: silentLog });
       expect(r.errors).to.equal(0);
@@ -221,7 +222,7 @@ describe('on-chain validator', () => {
     it('HARD-ERRORS when on-chain codeHash mismatches the pin (wrong contract type)', async () => {
       const fetchImpl = makeFetch({
         chainId: 207,
-        accounts: { [pinnedToken.address]: { code: '0xdeadbeef', decimals: 6, symbol: 'USDT' } },
+        accounts: { [pinnedToken.address]: { code: '0xdeadbeef', decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain' } },
       });
       const r = await runOnchainChecks({ tokens: [pinnedToken], fetchImpl, log: silentLog });
       expect(r.errors).to.be.greaterThan(0);
@@ -299,8 +300,8 @@ describe('on-chain validator', () => {
       const fetchImpl = makeFetch({
         chainId: 207,
         accounts: {
-          [btc.address]:  { code: sharedCode, decimals: 8, symbol: 'BTC' },
-          [usdt.address]: { code: sharedCode, decimals: 6, symbol: 'USDT' },
+          [btc.address]:  { code: sharedCode, decimals: 8, symbol: 'BTC', name: 'BTC@VinuChain' },
+          [usdt.address]: { code: sharedCode, decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain' },
         },
       });
       const r = await runOnchainChecks({ tokens: [btc, usdt], fetchImpl, log: silentLog });
@@ -319,7 +320,7 @@ describe('on-chain validator', () => {
       const fetchImpl = makeFetch({
         chainId: 207,
         accounts: {
-          [btc.address]: { code: sharedCode, decimals: 6, symbol: 'USDT' }, // wrong!
+          [btc.address]: { code: sharedCode, decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain' }, // wrong!
         },
       });
       const r = await runOnchainChecks({ tokens: [btc], fetchImpl, log: silentLog });
@@ -341,7 +342,7 @@ describe('on-chain validator', () => {
         const fetchImpl = makeFetch({
           chainId: 207,
           accounts: {
-            [TOKEN_ADDR]: { code: '0x6001', decimals: 6, symbol: 'USDT', implSlot: IMPL_ADDR },
+            [TOKEN_ADDR]: { code: '0x6001', decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain', implSlot: IMPL_ADDR },
             [IMPL_ADDR]:  { code: '0x6002' },
           },
         });
@@ -357,7 +358,7 @@ describe('on-chain validator', () => {
         const fetchImpl = makeFetch({
           chainId: 207,
           accounts: {
-            [TOKEN_ADDR]: { code: '0x6001', decimals: 6, symbol: 'USDT', implSlot: IMPL_ADDR },
+            [TOKEN_ADDR]: { code: '0x6001', decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain', implSlot: IMPL_ADDR },
             [IMPL_ADDR]:  { code: '0x6002' },
           },
         });
@@ -371,7 +372,7 @@ describe('on-chain validator', () => {
         const fetchImpl = makeFetch({
           chainId: 207,
           accounts: {
-            [TOKEN_ADDR]: { code: '0x6001', decimals: 6, symbol: 'USDT' }, // no implSlot
+            [TOKEN_ADDR]: { code: '0x6001', decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain' }, // no implSlot
           },
         });
         const r = await runOnchainChecks({ tokens: [plain], fetchImpl, log: silentLog });
@@ -385,7 +386,7 @@ describe('on-chain validator', () => {
         const fetchImpl = makeFetch({
           chainId: 207,
           accounts: {
-            [TOKEN_ADDR]: { code: '0x6001', decimals: 6, symbol: 'USDT' }, // no implSlot
+            [TOKEN_ADDR]: { code: '0x6001', decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain' }, // no implSlot
           },
         });
         const r = await runOnchainChecks({ tokens: [baseToken], fetchImpl, log: silentLog });
@@ -700,7 +701,7 @@ describe('on-chain validator', () => {
       const key = 'k'.repeat(20);
       process.env.VINUCHAIN_TESTNET_RPC_URL = `https://rpc.invalid/v1/${key}`; // restored by afterEach
       const token = { ...testnetToken, codeHash: hashOf('0x6001') };
-      const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T' } } });
+      const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
       let calls = 0;
       const fetchImpl = async (url, init) => (++calls === 1 ? refuse(429, 'Too Many Requests') : healthy(url, init));
       let r;
@@ -818,7 +819,7 @@ describe('on-chain validator', () => {
 
     it('passes after one JSON-RPC rate limit', async () => {
       const token = { ...testnetToken, codeHash: hashOf('0x6001') };
-      const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T' } } });
+      const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
       let calls = 0;
       const fetchImpl = async (url, init) => (++calls === 1 ? rpcError(-32005, 'limit exceeded') : healthy(url, init));
       let r;
@@ -828,7 +829,7 @@ describe('on-chain validator', () => {
     });
 
     it('uses a healthy fallback after a rate-limited endpoint, and fails when the other endpoints are down', async () => {
-      const healthy = makeFetch({ chainId: 206, accounts: { [testnetToken.address]: { code: '0x6001', decimals: 18, symbol: 'T' } } });
+      const healthy = makeFetch({ chainId: 206, accounts: { [testnetToken.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
       const fetchImpl = async (url, init) => {
         if (url.includes('limited')) return refuse(429, 'Too Many Requests');
         if (url.includes('down')) throw new Error('ECONNREFUSED');
@@ -886,7 +887,7 @@ describe('on-chain validator', () => {
       ['gets a null result', json({ result: null }), FAILED],
       ['gets a result that is not hex', json({ result: 'T' }), FAILED],
     ]) {
-      it(`does not fall back to name() when symbol() ${what}`, async () => {
+      it(`does not pass a token on name() when symbol() ${what}`, async () => {
         for (const [chainId, expected] of [[207, FAILED], [206, testnet]]) {
           const { r, output } = await runWith(chainId, (m, p) => isSymbol(m, p) && reply, { extra: { timeoutMs: 50 } });
           expect(r, `chain ${chainId}: ${output}`).to.deep.equal(expected);
@@ -995,17 +996,82 @@ describe('on-chain validator', () => {
       }
     });
 
-    it('waits before a retry when the server gives no Retry-After (review finding I)', async () => {
-      const at = [];
-      const { r } = await runWith(207, method => {
-        if (method !== 'eth_chainId') return undefined;
-        at.push(Date.now());
-        return at.length === 1 && { ...refuse(429, 'Too Many Requests'), headers: { get: () => null } };
-      });
-      expect(r).to.deep.equal({ errors: 0, warnings: 0, skippedChains: [] });
-      expect(at).to.have.length(2);
-      expect(at[1] - at[0]).to.be.at.least(DEFAULT_RETRY_BASE_MS - 5); // timers can fire a little early
-      expect(DEFAULT_RETRY_BASE_MS).to.be.at.least(100);
+    it('retries a dropped connection or a timeout, then checks every entry (review finding L)', async () => {
+      const drop = () => { throw new Error('ECONNRESET'); };
+      for (const chainId of [206, 207]) {
+        for (const [reply, reason] of [[drop, 'ECONNRESET'], [hang, 'eth_getCode timed out after 50ms']]) {
+          for (const wrong of [false, true]) {
+            const rows = three(chainId);
+            // An error after the drop must still be found.
+            if (wrong) rows.contracts[0].contract.codeHash = hashOf('0x6002');
+            let drops = 0;
+            const { r, output, retries } = await runWith(chainId, (method, params) => method === 'eth_getCode' && params[0] === rows.tokens[1].address && drops++ === 0 && reply, { ...rows, extra: { timeoutMs: 50 } });
+            expect(r, output).to.deep.equal({ errors: wrong ? 1 : 0, warnings: 0, skippedChains: [] });
+            expect(output).to.include('✓ T (').and.include('✓ U (').and.include(wrong ? 'pinned codeHash' : '✓ demo/C');
+            expect(retries).to.have.length(1);
+            expect(retries[0]).to.match(/^RETRY 1\/3 eth_getCode at /).and.include(`: ${reason}, waiting`);
+          }
+        }
+      }
+    });
+
+    it('keeps the RPC URL out of the RETRY line of a dropped connection', async () => {
+      const key = 'k'.repeat(20);
+      process.env.VINUCHAIN_TESTNET_RPC_URL = `https://rpc.invalid/v1/${key}`; // restored by afterEach
+      const { retries } = await runWith(206, () => () => { throw new Error(`connect failed: https://rpc.invalid/v1/${key}`); });
+      expect(retries).to.have.length(3);
+      for (const line of retries) expect(line).to.include('connect failed').and.not.include(key);
+    });
+
+    it('fails when an outage leaves unread a row the change being checked adds or edits (review finding N)', async () => {
+      const down = method => method === 'eth_chainId' && (() => { throw new Error('ECONNREFUSED'); });
+      const rows = three(206);
+      const isNew = key => key === `206 demo/C 0x${'3'.repeat(40)}`;
+      const lines = [];
+      const { r, output } = await runWith(206, down, { ...rows, extra: { isNew, unchecked: line => lines.push(line) } });
+      expect(r).to.deep.equal({ errors: 1, warnings: 1, skippedChains: [206] });
+      expect(lines).to.have.length(1);
+      expect(output).to.include('Chain 206: this change adds or edits demo/C, which could not be read');
+      // The new row was read before the outage: only rows the change does not touch are left.
+      const last = (method, params) => method === 'eth_getCode' && params[0] === rows.contracts[0].contract.address && (() => { throw new Error('ECONNRESET'); });
+      const read = await runWith(206, last, { ...rows, extra: { isNew: key => key.startsWith('206 U ') } });
+      expect(read.r).to.deep.equal(SKIPPED);
+    });
+
+    it('follows Retry-After up to 30 seconds, and backs off without it (review findings I and Q)', async () => {
+      const base = DEFAULT_RETRY_BASE_MS;
+      for (const [retryAfter, expected] of [
+        ['12', [12_000, 12_000, 12_000]],
+        ['600', [30_000, 30_000, 30_000]],
+        [null, [base, 2 * base, 4 * base]],
+      ]) {
+        const reply = { ...refuse(429, 'Too Many Requests'), headers: { get: () => retryAfter } };
+        let r;
+        const waits = await recordWaits(async () => { ({ r } = await runWith(207, method => method === 'eth_chainId' && reply)); });
+        expect(r).to.deep.equal(FAILED);
+        expect(waits, `Retry-After ${retryAfter}`).to.deep.equal(expected);
+      }
+    });
+
+    it('reports a token accepted on only one of symbol() and name() as not fully checked (review finding R)', async () => {
+      const isName = (method, params) => method === 'eth_call' && params[0].data === SELECTOR_NAME;
+      for (const [without, line] of [
+        [isSymbol, 'accepted on name() alone, because symbol() has no value on chain to compare'],
+        [isName, 'accepted on symbol() alone, because name() has no value on chain to compare'],
+      ]) {
+        const lines = [];
+        const { r } = await runWith(207, (m, p) => without(m, p) && rpcError(3, 'execution reverted'), { extra: { unchecked: l => lines.push(l) } });
+        expect(r).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [] });
+        expect(lines).to.deep.equal([`T (${testnetToken.address}): ${line}`]);
+      }
+    });
+
+    it('fails when name() differs, even if symbol() matches, or could not be read (review finding S)', async () => {
+      const wrong = await runWith(207, () => false, { account: { name: 'Other' } });
+      expect(wrong.r).to.deep.equal(FAILED);
+      expect(wrong.output).to.include('on-chain name "Other" != declared "T"').and.not.include('✓');
+      const unread = await runWith(207, (m, p) => m === 'eth_call' && p[0].data === SELECTOR_NAME && refuse(429, 'Too Many Requests'));
+      expect(unread.r).to.deep.equal(FAILED);
     });
 
     it('rejects a retry setting that is not a whole number (review finding H)', () => {

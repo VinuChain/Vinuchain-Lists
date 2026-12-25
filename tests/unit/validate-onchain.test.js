@@ -6,7 +6,7 @@ const { expect } = require('chai');
 const { keccak256 } = require('ethers');
 const { loadTokens, loadContracts } = require('../../scripts/validate-onchain');
 
-describe('validate-onchain loaders', () => {
+describe('registry row loaders', () => {
   let dir;
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onchain-')); });
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -38,6 +38,7 @@ describe('validate-onchain exit code', function () {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'onchain-cli-'));
     fs.cpSync(path.join(repo, 'scripts'), path.join(root, 'scripts'), { recursive: true });
     fs.mkdirSync(path.join(root, 'contracts'));
+    fs.cpSync(path.join(repo, 'registry'), path.join(root, 'registry'), { recursive: true });
     for (const [chainId, address, symbol] of TOKENS) {
       fs.mkdirSync(path.join(root, 'tokens', address), { recursive: true });
       fs.writeFileSync(path.join(root, 'tokens', address, `${address}.json`), JSON.stringify({ symbol, name: symbol, address, chainId, decimals: 18, codeHash: keccak256('0x6001') }));
@@ -106,6 +107,25 @@ describe('validate-onchain exit code', function () {
       const [line] = JSON.parse(actions.output.slice('unchecked='.length));
       expect(line).to.include('1 of 1 entries not checked (TEST)').and.include('100%\nsecond line');
     }
+  });
+
+  it('exits 1 on a testnet outage when REGISTRY_BASE lacks or differs in the unread token (review finding N)', () => {
+    const base = path.join(root, 'base');
+    for (const name of ['tokens', 'contracts', 'registry']) fs.cpSync(path.join(root, name), path.join(base, name), { recursive: true });
+    const same = run('206 eth_chainId drop', { REGISTRY_BASE: base });
+    expect(same.status, same.all).to.equal(0);
+    const [, address] = TOKENS[1];
+    const file = path.join(base, 'tokens', address, `${address}.json`);
+    const token = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.writeFileSync(file, JSON.stringify({ ...token, decimals: 9 }));
+    const edited = run('206 eth_chainId drop', { REGISTRY_BASE: base });
+    fs.rmSync(path.dirname(file), { recursive: true });
+    const added = run('206 eth_chainId drop', { REGISTRY_BASE: base });
+    for (const r of [edited, added]) {
+      expect(r.status, r.all).to.equal(1);
+      expect(r.all).to.include('this change adds or edits TEST, which could not be read');
+    }
+    expect(run('', { REGISTRY_BASE: base }).status).to.equal(0);
   });
 
   it('exits 1 on a mainnet outage', () => {

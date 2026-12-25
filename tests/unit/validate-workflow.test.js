@@ -39,6 +39,12 @@ describe('validate workflow', () => {
     expect(body).to.include('\n\n    2 entries (U, C): down @someone <b>x</b>\n    4 token(s) not checked (USDT)\n\n');
   });
 
+  it('comments after a job that hit its time limit, but not for a superseded run (review finding T)', () => {
+    const job = read('validate.yml').split('\n  comment:\n')[1];
+    expect(job).to.match(/ if: >-\n\s+!cancelled\(\)\n/);
+    expect(job).to.include("if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')");
+  });
+
   it('gives every job of the workflows that run the live checks a time limit', () => {
     for (const name of ['validate.yml', 'release.yml', 'publish-npm.yml']) {
       const text = read(name);
