@@ -33,7 +33,7 @@ body:
     id: name
     attributes:
       label: Project Name
-      description: Full project name
+      description: Full project name (max 100 characters)
       placeholder: "My DeFi Project"
     validations:
       required: true
@@ -78,7 +78,7 @@ body:
     attributes:
       label: Contract List
       description: |
-        Provide contract details in this format (one per line):
+        Provide contract details in this format (one per line, max 50 contracts):
         Name | Address | Type | ChainId | Description
         ChainId is REQUIRED per contract: 207 = mainnet, 206 = testnet. A single
         project may mix chains (e.g. mainnet core contracts + testnet-only deployments).
@@ -116,14 +116,14 @@ body:
     id: telegram
     attributes:
       label: Telegram
-      description: Telegram group or channel URL
+      description: Public Telegram link, such as https://t.me/name (private invite links are not accepted)
       placeholder: "https://t.me/myproject"
 
   - type: input
     id: discord
     attributes:
       label: Discord
-      description: Discord server invite URL
+      description: Discord invite URL (the invite code can only have letters and digits)
       placeholder: "https://discord.gg/myproject"
 
   - type: markdown

@@ -134,14 +134,14 @@ body:
     id: telegram
     attributes:
       label: Telegram
-      description: Telegram group or channel URL
+      description: Public Telegram link, such as https://t.me/name (private invite links are not accepted)
       placeholder: "https://t.me/myproject"
 
   - type: input
     id: discord
     attributes:
       label: Discord
-      description: Discord server invite URL
+      description: Discord invite URL (the invite code can only have letters and digits)
       placeholder: "https://discord.gg/myproject"
 
   - type: input

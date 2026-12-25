@@ -267,6 +267,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The submission forms state the rules the checks enforce: contract types and names, character
   limits, and the dApp's need for a contract and a network. The token logo has an upload field, and
   the forms no longer ask for labels that do not exist (#184).
+- The README lists every contract type, says that the automatic checks run on the pull request and
+  not on the issue, and no longer links to Discussions, which are off (#184).
 
 ### Removed
 
