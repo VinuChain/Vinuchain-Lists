@@ -1,7 +1,6 @@
 name: Contract Project Submission
 description: Submit a new contract project to VinuChain Lists
 title: "[Contract] "
-labels: ["submission", "contract"]
 body:
   - type: markdown
     attributes:
@@ -84,6 +83,7 @@ body:
         ChainId is REQUIRED per contract: 207 = mainnet, 206 = testnet. A single
         project may mix chains (e.g. mainnet core contracts + testnet-only deployments).
         Name must be PascalCase letters and digits, such as FeeCollector.
+        Description has at most 200 characters.
         Type is one of: token, factory, router, controller, manager, quoter, helper, oracle,
         vault, staking, governance, bridge, nft, pair, pool, lending, core, periphery, utility,
         system, other.

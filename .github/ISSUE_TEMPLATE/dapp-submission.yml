@@ -1,7 +1,6 @@
 name: Submit a dApp
 description: List your dApp in the VinuExplorer marketplace directory
 title: "[dApp] "
-labels: ["submission", "marketplace"]
 body:
   - type: markdown
     attributes:
@@ -13,7 +12,7 @@ body:
         **How it works:**
         - Approved submissions are added to `contracts/{slug}/info.json` in this repository
         - The marketplace directory is automatically generated from these entries and consumed by [VinuExplorer](https://mainnet.vinuexplorer.org)
-        - The project needs at least one contract in this repository. If it has none yet, also submit it through the contract form
+        - The project needs at least one contract in this repository. If it has none yet, also submit it through the [contract form](https://github.com/VinuChain/Vinuchain-Lists/issues/new?template=contract-submission.yml) with the same project slug
         - Please ensure all URLs are publicly accessible and the project is deployed on VinuChain
 
   - type: markdown
@@ -25,7 +24,7 @@ body:
     id: project_slug
     attributes:
       label: Project Slug
-      description: URL-safe identifier for your dApp (lowercase letters, digits, and hyphens only, e.g. "my-dapp")
+      description: URL-safe identifier for your dApp (lowercase letters, digits, and hyphens only, max 64 characters, e.g. "my-dapp"). If your project is already listed, use its folder name in `contracts/`
       placeholder: "my-dapp"
     validations:
       required: true
@@ -34,7 +33,7 @@ body:
     id: title
     attributes:
       label: dApp Title
-      description: Full display name shown in the marketplace
+      description: Full display name shown in the marketplace (max 100 characters)
       placeholder: "My dApp"
     validations:
       required: true
@@ -97,7 +96,7 @@ body:
     id: author
     attributes:
       label: Author / Organisation
-      description: Team or organisation name to display in the marketplace
+      description: Team or organisation name to display in the marketplace (max 100 characters)
       placeholder: "My Team"
     validations:
       required: true

@@ -1,7 +1,6 @@
 name: Token Submission
 description: Submit a new token to VinuChain Lists
 title: "[Token] "
-labels: ["submission", "token"]
 body:
   - type: markdown
     attributes:
@@ -19,7 +18,7 @@ body:
     id: symbol
     attributes:
       label: Token Symbol
-      description: Token ticker/symbol (uppercase, 1-20 characters)
+      description: Token ticker/symbol (A-Z and 0-9 only, 1-20 characters)
       placeholder: "MYTOKEN"
     validations:
       required: true
