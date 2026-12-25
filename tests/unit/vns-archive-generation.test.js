@@ -236,7 +236,7 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
 
   it('a second redeploy keeps the contracts and transactions that it replaces', () => {
     const info = realInfo();
-    const { contracts } = JSON.parse(fs.readFileSync(path.join(__dirname, '../../contracts/vns/deployment-testnet.json'), 'utf8'));
+    const { contracts, transactions, oracleStack } = JSON.parse(fs.readFileSync(path.join(__dirname, '../../contracts/vns/deployment-testnet.json'), 'utf8'));
     const names = ['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'VNSRegistrarController', 'VNSBulkRenewal'];
     const records = names.map((name) => contracts[`Previous${name}`]);
     const rows = names.map((name) => info.contracts.find((row) => row.chainId === 206 && row.name === `Previous${name}`));
@@ -254,10 +254,33 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
     expect(info.contracts.find((row) => row.name === 'RetiredVNSRegistrarController').address).to.equal(taken);
     expect(rows.map(({ name, ...row }) => row)).to.deep.equal(facts);
     expect(info.contracts.length).to.equal(size);
+    assertValid(info);
+    expect(() => retirePreviousContracts(contracts, info, undefined)).to.throw('chainId');
 
-    const transactions = { 'a.deploy': { hash: '0x1' }, other: { hash: '0x2' } };
-    archiveTransactions(transactions, ['a.deploy', 'b.deploy'], '2026-05-18T15:59:54.738Z');
-    expect(transactions).to.deep.equal({ 'a.deploy': { hash: '0x1' }, other: { hash: '0x2' }, 'a.deploy_2026_05_18': { hash: '0x1' } });
+    // All 12 transactions of the stack move, those of the bootstrap stay.
+    const before = { ...transactions };
+    archiveTransactions(transactions, oracleStack.switchedAt);
+    const moved = Object.keys(before).filter((key) => !transactions[key]);
+    expect(moved).to.have.length(12);
+    for (const key of moved) expect(transactions[`${key}_2026_05_18`]).to.equal(before[key]);
+    expect(Object.keys(transactions).length).to.equal(Object.keys(before).length);
+  });
+
+  it('keeps the transactions of each redeploy apart, also on the same day or without a date', () => {
+    const [deploy, remove] = ['vnsOracleStack.deploy.VinuUsdOracle', 'baseRegistrar.removeController(oldController)'];
+    const transactions = {};
+    transactions[deploy] = 'run 1'; // this run kept the old controller
+    archiveTransactions(transactions, '2026-05-18T14:08:35Z');
+    Object.assign(transactions, { [deploy]: 'run 2', [remove]: 'run 2' });
+    archiveTransactions(transactions, '2026-05-18T15:58:12Z');
+    transactions[deploy] = 'run 3';
+    archiveTransactions(transactions, undefined);
+    expect(transactions).to.deep.equal({
+      [`${deploy}_2026_05_18`]: 'run 1',
+      [`${deploy}_2026_05_18_2`]: 'run 2',
+      [`${remove}_2026_05_18_2`]: 'run 2',
+      [`${deploy}_undated`]: 'run 3',
+    });
   });
 
   describe('archivedArtifact (Opus review of #131, finding 1)', () => {

@@ -198,6 +198,7 @@ function archivePreviousActiveContract(contracts, previousKey, record) {
  * or Retired<name>2 and so on when that is taken, in the record and in info.json.
  */
 function retirePreviousContracts(contracts, info, chainId) {
+  assertChainId(chainId, 'retirePreviousContracts');
   const rows = info.contracts.filter((row) => row.chainId === chainId);
   for (const name of ['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'VNSRegistrarController', 'VNSBulkRenewal']) {
     const previous = `Previous${name}`;
@@ -212,11 +213,36 @@ function retirePreviousContracts(contracts, info, chainId) {
   }
 }
 
-/** Keeps the transactions of the stack that is being replaced, under names with its date. */
-function archiveTransactions(transactions, keys, switchedAt) {
-  const date = String(switchedAt).slice(0, 10).replaceAll('-', '_');
-  for (const key of keys) {
-    if (transactions[key]) transactions[`${key}_${date}`] = transactions[key];
+// Every name that a run can record a transaction under. A run that finds a permission in place, or
+// keeps the old controller, has no entry for it.
+const STACK_TRANSACTIONS = [
+  'vnsOracleStack.deploy.VinuUsdOracle',
+  'vnsOracleStack.deploy.ExponentialPremiumPriceOracle',
+  'vnsOracleStack.deploy.ETHRegistrarController',
+  'vnsOracleStack.deploy.StaticBulkRenewal',
+  'baseRegistrar.addController(newController)',
+  'nameWrapper.setController(newController)',
+  'reverseRegistrar.setController(newController)',
+  'defaultReverseRegistrar.setController(newController)',
+  'baseRegistrar.removeController(oldController)',
+  'nameWrapper.removeController(oldController)',
+  'reverseRegistrar.removeController(oldController)',
+  'defaultReverseRegistrar.removeController(oldController)',
+];
+
+/**
+ * Moves the transactions of the stack that is being replaced to names with its date, or with
+ * its date and _2, _3 and so on when an earlier stack of that day has them.
+ */
+function archiveTransactions(transactions, switchedAt) {
+  const date = /^\d{4}-\d{2}-\d{2}/.exec(switchedAt)?.[0].replaceAll('-', '_') ?? 'undated';
+  let suffix = date;
+  for (let n = 2; STACK_TRANSACTIONS.some((key) => transactions[`${key}_${suffix}`]); n += 1) suffix = `${date}_${n}`;
+  for (const key of STACK_TRANSACTIONS) {
+    if (transactions[key]) {
+      transactions[`${key}_${suffix}`] = transactions[key];
+      delete transactions[key];
+    }
   }
 }
 
@@ -938,15 +964,7 @@ async function main() {
   );
 
   const transactions = deployment.transactions || {};
-  archiveTransactions(
-    transactions,
-    [
-      ...['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'ETHRegistrarController', 'StaticBulkRenewal']
-        .map((name) => `vnsOracleStack.deploy.${name}`),
-      ...Object.keys(permissionTransactions),
-    ],
-    deployment.oracleStack?.switchedAt,
-  );
+  archiveTransactions(transactions, deployment.oracleStack?.switchedAt);
   transactions['vnsOracleStack.deploy.VinuUsdOracle'] = {
     hash: oracleDeployment.transactionHash,
     blockNumber: oracleDeployment.blockNumber,

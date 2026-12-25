@@ -274,8 +274,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   summary (#161).
 - `scripts/deploy-vns-oracle-stack.js` keeps the contracts and transactions that a further redeploy
   replaces: the `Previous*` rows move to `Retired*` names, and the old transactions to dated ones.
-- The hashes in `contracts/vns/build-provenance.json` match the committed artifacts again, and a test
-  checks them. 15 of 17 were those of the artifacts before the refresh of 21 May 2026.
+- The hashes in `contracts/vns/build-provenance.json` and `artifacts-manifest.json` match the
+  committed artifacts again, and a test checks them. Most were those of the artifacts before the
+  refresh of 21 May 2026. The ABI copy of `LinearPremiumPriceOracle`, which isn't deployed, was from
+  before it too.
 - The example in `scripts/transfer-vns-ownership.js` no longer gives `ExponentialPremiumPriceOracle` to
   the oracle updater, which never needs it.
 - The VNS scripts that read a private key from the environment no longer repeat a malformed key in
