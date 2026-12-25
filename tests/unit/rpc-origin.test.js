@@ -28,6 +28,17 @@ describe('hideRpcUrl', () => {
     }
   });
 
+  it('hides a long key in another case, decoded, or in a URL without a scheme', () => {
+    const key = 'Secret%2BKey0123456789';
+    for (const url of [`https://RPC.example/v1/${key}`, `rpc.example/v1/${key}`, `rpc.example:8545/v1/${key}`]) {
+      for (const form of [url, key, decodeURIComponent(key)]) {
+        for (const text of [form, form.toLowerCase()]) {
+          expect(hideRpcUrl(`unsupported protocol ${text}`, url), url).to.not.match(/secret|0123456789/i);
+        }
+      }
+    }
+  });
+
   it('gives no origin for a URL without a scheme', () => {
     expect(rpcOrigin('localhost:8545')).to.equal('<invalid RPC URL>');
   });
