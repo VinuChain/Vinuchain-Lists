@@ -1,17 +1,27 @@
 #!/usr/bin/env node
 
+const fs = require('fs');
 const { Contract, formatUnits, isCallException } = require('ethers');
 const {
-  describeRpcUrl,
   logger,
   readRecordedOracleMaxAgeSeconds,
   resolveCheckedProvider,
   rpcUrlsWithFallback,
   sanitizeRpcError,
+  sleep,
+  writeRunSummary,
 } = require('./update-vns-oracle');
+const { rpcOrigin } = require('./utils/rpc-origin');
 
-const DEFAULT_TESTNET_ORACLE = '0x9cBc3aFC0a2429b55355bb0902D8b51348f715B5';
+// From the deployment record, so that a redeploy moves the check (and the watch)
+// to the new oracle.
+const DEFAULT_TESTNET_ORACLE =
+  require('../contracts/vns/deployment-testnet.json').oracleStack.newUsdOracle;
 const TESTNET_CHAIN_ID = 206;
+
+// Used by vns-oracle-watch.yml: also fail once half of the price's lifetime has
+// passed without an update, while there is time left to act.
+const WATCH = process.argv.includes('--watch');
 
 // Public RPC used when no VNS_ORACLE_RPC_URL(S) / VINUCHAIN_RPC_URL is set, so
 // VNS_ORACLE_CHAIN_ID=207 alone reaches mainnet instead of failing the
@@ -46,6 +56,7 @@ function evaluateOracleHealth({
   source,
   nowSeconds = Math.floor(Date.now() / 1000),
   recordedMaxAgeSeconds = null,
+  watch = false,
 }) {
   // latestAnswer() reverts StaleAnswer(updatedAt, maxAge) once stale, so a
   // revert is reported alongside the freshness math rather than aborting it.
@@ -87,6 +98,10 @@ function evaluateOracleHealth({
   if (updatedAtNum > 0 && maxAgeNum > 0 && !isFresh) {
     errors.push(
       `oracle answer is stale: age ${ageSeconds}s > maxAge ${maxAgeNum}s`,
+    );
+  } else if (watch && ageSeconds * 2 >= maxAgeNum) {
+    errors.push(
+      `no update for ${(ageSeconds / 3600).toFixed(1)} h: the price expires in ${(remainingSeconds / 3600).toFixed(1)} h`,
     );
   }
   if (
@@ -173,8 +188,13 @@ function safeErrorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function checkOracleHealth() {
-  const { expectedChainId, oracleAddress, rpcUrls } = resolveCheckConfig(process.env);
+// `attempt` counts from 0. Each one starts with the next RPC, so that a retry
+// isn't stuck with an endpoint that passes the probe and then fails the reads.
+async function checkOracleHealth(attempt = 0) {
+  const config = resolveCheckConfig(process.env);
+  const { expectedChainId, oracleAddress } = config;
+  const first = attempt % config.rpcUrls.length;
+  const rpcUrls = [...config.rpcUrls.slice(first), ...config.rpcUrls.slice(0, first)];
 
   const { provider, chainId, blockNumber, rpcUrl } = await resolveCheckedProvider(
     rpcUrls,
@@ -223,13 +243,14 @@ async function checkOracleHealth() {
       decimals,
       source,
       recordedMaxAgeSeconds,
+      watch: WATCH,
     });
 
     return {
       oracleAddress,
       chainId,
       blockNumber,
-      rpcEndpoint: describeRpcUrl(rpcUrl),
+      rpcEndpoint: rpcOrigin(rpcUrl),
       ...report,
     };
   } catch (error) {
@@ -241,22 +262,50 @@ async function checkOracleHealth() {
   }
 }
 
+// A short RPC failure must not alert anyone, so the watch tries 4 times over 3
+// minutes before it says that the oracle can't be read.
+async function checkWithRetries({ check = checkOracleHealth, wait = () => sleep(60_000) } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await check(attempt);
+    } catch (error) {
+      if (attempt === 3) throw error;
+      logger.warn('could not read the oracle, trying again in a minute', { error: error.message });
+      await wait();
+    }
+  }
+}
+
+// Which of the alert's reasons (vns-oracle-alert.js) applies to a failed report.
+function alertReason({ isFresh, ageSeconds, maxAgeSeconds }) {
+  if (!isFresh) return 'expired';
+  return ageSeconds * 2 >= maxAgeSeconds ? 'overdue' : 'invalid';
+}
+
 async function main() {
-  const report = await checkOracleHealth();
+  const report = await (WATCH ? checkWithRetries() : checkOracleHealth());
   if (report.ok) {
     logger.info('oracle health check passed', report);
   } else {
     logger.error('oracle health check failed', report);
+    writeRunSummary(`### The oracle needs attention\n\n${report.errors.join('\n\n')}`);
+    if (WATCH && process.env.GITHUB_OUTPUT) {
+      fs.appendFileSync(process.env.GITHUB_OUTPUT, `reason=${alertReason(report)}\n`);
+    }
     process.exitCode = 1;
   }
 }
 
 if (require.main === module) {
   main().catch((error) => {
-    logger.error('oracle health check errored', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    const message = error instanceof Error ? error.message : String(error);
+    logger.error('oracle health check errored', { error: message });
+    writeRunSummary(`### The oracle could not be checked\n\n${message}`);
     process.exitCode = 1;
+  }).finally(() => {
+    // As in update-vns-oracle.js: don't let an RPC that stopped answering keep a
+    // finished check alive.
+    setTimeout(() => process.exit(), 1000).unref();
   });
 }
 
@@ -264,7 +313,9 @@ module.exports = {
   DEFAULT_RPC_BY_CHAIN,
   DEFAULT_TESTNET_ORACLE,
   ORACLE_HEALTH_ABI,
+  alertReason,
   checkOracleHealth,
+  checkWithRetries,
   describeConfirmedRevert,
   evaluateOracleHealth,
   resolveCheckConfig,

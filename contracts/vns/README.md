@@ -216,13 +216,39 @@ repository and assigns it to the account in the repository variable
 `VNS_ORACLE_ALERT_ASSIGNEE`, which GitHub then notifies. If the variable is
 empty or the account can't be assigned, the issue is still opened and the run's
 summary says that nobody was assigned. While updates keep failing, the issue
-gets a reminder after 12 quiet hours, and each failed run tries again to assign
-someone if nobody is. The next successful update closes it. The assignee's name
-is public. Choose an account with write access or a member of the organization;
-GitHub may not be able to assign others. A failed manual dry run opens no issue.
+gets a comment only for a new reason or after 12 quiet hours, and each failed
+run tries again to assign someone if nobody is. The next successful update
+closes it. The assignee's name is public. Choose an account with write access or
+a member of the organization; GitHub may not be able to assign others. A failed
+manual dry run opens no issue.
 
-To test this, run the workflow by hand with `test_alert`. It fails before
-anything is sent.
+**When no update runs at all.** GitHub can skip scheduled runs, and then nothing
+fails. `.github/workflows/vns-oracle-watch.yml` is scheduled every hour and
+raises the same alert once half of the price's lifetime has passed without an
+update. If the issue says so, check that the updater's workflow is enabled, then
+run it by hand with `mode: send` (the default sends nothing), after the checks
+at the end of this section. If the watch can't read the oracle, it tries 4 times
+over 3 minutes, on each configured RPC in turn. Only then does it raise the
+alert, and the issue says that the price may or may not be up to date.
+
+**Known limits.** GitHub skips many of the watch's own runs too
+([#158](https://github.com/VinuChain/Vinuchain-Lists/issues/158)), so the alert
+can come hours late, even after the price has expired. And neither workflow can
+tell anyone about:
+
+* a GitHub outage that holds up both;
+* the 60-day shutdown: GitHub turns off all scheduled workflows of a public
+  repository after 60 days without activity in it. To turn them on again, open
+  each workflow in the Actions tab and choose **Enable workflow**, or run
+  `gh workflow enable vns-oracle-update.yml` and
+  `gh workflow enable vns-oracle-watch.yml`. Then run the updater by hand once
+  with `mode: send`, after the checks below.
+
+A check from outside GitHub would catch all of these; see
+[#166](https://github.com/VinuChain/Vinuchain-Lists/issues/166).
+
+To test the alert, run `vns-oracle-update.yml` by hand with `test_alert`. It
+fails before anything is sent.
 
 **What to check before sending an update by hand:**
 
