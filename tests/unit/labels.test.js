@@ -1,7 +1,7 @@
 /**
- * labels/labels.json: names for VinuChain addresses that are not tokens or contract rows, such as
- * a project's wallet (issue #139). Validated by `npm run validate` and validate:package, never
- * built into the package.
+ * labels/labels.json: names for VinuChain addresses that are not tokens, contract rows or VinuSwap
+ * pools, such as a project's wallet (issue #139). Validated by `npm run validate` and
+ * validate:package, never built into the package.
  */
 const fs = require('fs');
 const os = require('os');
@@ -60,10 +60,13 @@ describe('labels/labels.json (#139)', function () {
     m.labels.push({ ...m.labels[0] });
     m.labels.push({ ...m.labels[0], chainId: 207, address: WALLET.toLowerCase(), name: 'lower' });
     m.labels.push({ ...m.labels[0], address: token.address, name: 'a token' });
+    const pool = m.vinuswap.pools[0];
+    m.labels.push({ ...m.labels[0], chainId: 207, address: pool.address, name: 'a pool' });
     const errors = pv.checkLabels(m).join('\n');
     expect(errors).to.include(`label VIR Ecosystem Wallet ${WALLET} (chain 207): labelled twice on chain 207`);
     expect(errors).to.include(`label lower ${WALLET.toLowerCase()} (chain 207): not EIP-55 checksummed (expected ${WALLET})`);
     expect(errors).to.include(`label a token ${token.address} (chain 207): already in the registry on that chain as token ${token.symbol}`);
+    expect(errors).to.include(`label a pool ${pool.address} (chain 207): already in the registry on that chain as vinuswap pool ${pool.address} (${pool.generation})`);
     // checkRegistry runs the same check, so the build refuses the same labels.
     expect(pv.checkRegistry(m, ROOT)).to.include.members(pv.checkLabels(m));
   });
@@ -195,7 +198,7 @@ describe('labels/labels.json (#139)', function () {
     });
 
     it('fails on an answer that is not code, rather than reading it as no code', async () => {
-      for (const answer of [null, '', '0xzz', 7]) {
+      for (const answer of [null, '', '0xzz', '0x600', 7]) {
         const { errors, logs } = await run(answer);
         expect(errors, String(answer)).to.deep.equal([`label VIR Ecosystem Wallet ${WALLET}: unexpected eth_getCode answer on chain 207: ${JSON.stringify(answer)}`]);
         expect(logs.join('\n')).to.not.include('(no code)');

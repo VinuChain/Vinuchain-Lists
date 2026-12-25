@@ -13,7 +13,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { pathToFileURL } = require('url');
 const { expect } = require('chai');
-const { AbiCoder, getCreate2Address, keccak256 } = require('ethers');
+const { AbiCoder, getCreate2Address, keccak256, getAddress } = require('ethers');
 
 const { loadRegistry, coingeckoIdFromUrl, ROOT } = require('../../scripts/package/load-registry');
 const { bindingProblems, buildPackage, generateSources, lowerCamel } = require('../../scripts/package/build-package');
@@ -324,6 +324,190 @@ describe('@vinu/registry package', function () {
       const pool = getCreate2Address(model.vinuswap.deployments.current.factory, salt, model.vinuswap.poolInitCodeHash);
       expect(pool).to.equal('0x2a37AD012f5B6638f58445CA596d778cE4d1bc6F');
     });
+
+    describe('VinuSwap pools (#114)', () => {
+      const VINU = '0x00c1E515EA9579856304198EFb15f525A0bb50f6';
+      const WVC = '0xEd8c5530a0A086a12f57275728128a60DFf04230';
+      const USDT = '0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41';
+      const ETH = '0xDd4b9b3Ce03faAbA4a3839c8B5023b7792be6e2C';
+      const create2 = (factory, t0, t1, fee, hash) =>
+        getCreate2Address(factory, keccak256(AbiCoder.defaultAbiCoder().encode(['address', 'address', 'uint24'], [t0, t1, fee])), hash);
+      // Every pool the two legacy factories created (their PoolCreated events), all pairing
+      // registry tokens.
+      const LEGACY = [
+        ['legacy-2024-06', '0xd50ee26F62B1825d14e22e23747939D96746434c', VINU, WVC, 2500],
+        ['legacy-2024-06', '0x8d713bC2d35327B536A8B2CCec9392e57C0D04B4', ETH, WVC, 2500],
+        ['legacy-2024-06', '0xfD763943f628e125CEE3D8d85DC0fc7098355d16', VINU, ETH, 2500],
+        ['legacy-2024-06', '0xa97FA6E9A764306107F2103a2024Cfe660c5dA33', USDT, WVC, 2500],
+        ['legacy-2024-06', '0x3AefC7Ff49ad0CB62A71BFF3DA8444BA1eA7b9EA', VINU, USDT, 2500],
+        ['legacy-2024-09', '0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5', VINU, USDT, 2500],
+      ];
+
+      it('derives each legacy pool from its own factory and init code hash (CREATE2 fixtures)', () => {
+        const v = model.vinuswap;
+        expect(v.poolInitCodeHashes.current).to.equal(v.poolInitCodeHash);
+        for (const [generation, address, a, b, fee] of LEGACY) {
+          const [t0, t1] = a.toLowerCase() < b.toLowerCase() ? [a, b] : [b, a];
+          expect(create2(v.deployments[generation].factory, t0, t1, fee, v.poolInitCodeHashes[generation]), address).to.equal(address);
+          // The current factory's hash derives none of them.
+          expect(create2(v.deployments[generation].factory, t0, t1, fee, v.poolInitCodeHash)).to.not.equal(address);
+        }
+        expect(v.deployments['legacy-2024-06'].factory).to.equal('0x822F75e07E54C7168C7b962fC5155c77A91b5939');
+        expect(v.deployments['legacy-2024-09'].factory).to.equal('0x9070A6cf592C2602A5d1DA35fc656577f42454C5');
+      });
+
+      it('lists all six legacy pools and 37 current ones, each pairing two registry tokens', () => {
+        const pools = model.vinuswap.pools;
+        expect(pools).to.have.length(43);
+        expect(pools.filter(p => p.generation === 'current')).to.have.length(37);
+        expect(pools.filter(p => p.generation !== 'current').map(p => [p.generation, p.address]))
+          .to.have.deep.members(LEGACY.map(([g, a]) => [g, a]));
+        const registry = new Set(model.tokens.map(t => t.address.toLowerCase()));
+        for (const p of pools) {
+          expect(registry.has(p.token0.toLowerCase()) && registry.has(p.token1.toLowerCase()), p.address).to.equal(true);
+          expect(p.token0.toLowerCase() < p.token1.toLowerCase(), p.address).to.equal(true);
+        }
+      });
+
+      it('leaves out the pools that pair a blacklisted or unlisted token', () => {
+        const listed = new Set(model.vinuswap.pools.map(p => p.address.toLowerCase()));
+        for (const address of [
+          '0x8CaDD87154b69DE759D9Ac8C5294206a82E4E393', // TEST (blacklisted test token) / WVC
+          '0xe4311250c2f8d334D32cd091B6e83AbEa11816c4', // TT (blacklisted test token) / WVC
+          '0x2a37AD012f5B6638f58445CA596d778cE4d1bc6F', // counterfeit VIR / WVC, also a blacklisted pool
+          '0x37505732b9d5Caf6462f2Dd514d69d89E505297D', // counterfeit WVC 0xb764…767b / USDT
+          '0x6F69De499d58b283598761c522E9a6Ab372B5B7a', // counterfeit WVC / USDT
+          '0x41435d7218B8e0eDF86571aEf4502B043e6aF581', // counterfeit WVC / USDT
+          '0x5b557400486209765ef1Ac09e85e05149CB341B2', // VINU / counterfeit WVC
+          '0xa4C37205203e77744D206D0950895e56A1C72901', // VINU / counterfeit WVC
+          '0xb7Fe447b8e6a27F1CE529D62E071B72caB7155be', // VINU / counterfeit WVC
+          '0x46178e48752c5498dF3B3491085e22012cabB82F', // VINU / ORE (not a registry token)
+        ]) {
+          expect(listed.has(address.toLowerCase()), address).to.equal(false);
+        }
+      });
+
+      it('rejects a pool row its factory would not create, or one with an unlisted token', () => {
+        const withPool = patch => {
+          const m = loadRegistry(ROOT);
+          m.vinuswap.pools = [{ ...m.vinuswap.pools[0], ...patch }];
+          return pv.checkVinuswap(m).join('\n');
+        };
+        expect(withPool({})).to.equal('');
+        const otherFee = model.vinuswap.pools[0].fee === 500 ? 3000 : 500;
+        expect(withPool({ fee: otherFee })).to.match(/derives 0x[0-9a-fA-F]{40} .* not 0x/);
+        expect(withPool({ generation: 'legacy-2024-06' })).to.match(/legacy-2024-06 factory .* derives/);
+        expect(withPool({ token0: '0x6BC30Ebb0A095A590D6d351C4065A922e0214d00' })).to.match(/token0 0x6BC30Ebb.* is not a registry token/);
+        const first = model.vinuswap.pools[0];
+        expect(withPool({ token0: first.token1, token1: first.token0 })).to.match(/token0 must be the lower address/);
+        expect(withPool({ fee: 123 })).to.match(/fee 123 is not a recorded fee tier/);
+        const m = loadRegistry(ROOT);
+        m.vinuswap.poolInitCodeHashes = { ...m.vinuswap.poolInitCodeHashes, current: '0x' + '00'.repeat(32) };
+        expect(pv.checkVinuswap(m).join('\n')).to.match(/poolInitCodeHashes.current .* differs from poolInitCodeHash/);
+      });
+
+      it('rejects a hash without a factory, a factory without a hash, and pools it cannot derive', () => {
+        const fresh = () => loadRegistry(ROOT);
+        const first = model.vinuswap.pools[0];
+        // A hash for a generation with no factory.
+        let m = fresh();
+        m.vinuswap.poolInitCodeHashes = { ...m.vinuswap.poolInitCodeHashes, 'legacy-1999-01': '0x' + '11'.repeat(32) };
+        expect(pv.checkVinuswap(m)).to.include('vinuswap poolInitCodeHashes.legacy-1999-01: generation legacy-1999-01 has no factory');
+        // A factory with no hash (here the legacy-2024-09 pool is removed too, so only the hash is
+        // missing).
+        m = fresh();
+        delete m.vinuswap.poolInitCodeHashes['legacy-2024-09'];
+        m.vinuswap.pools = m.vinuswap.pools.filter(p => p.generation !== 'legacy-2024-09');
+        expect(pv.checkVinuswap(m)).to.deep.equal(['vinuswap generation legacy-2024-09 has a factory but no poolInitCodeHashes entry']);
+        // A pool on another chain.
+        m = fresh();
+        m.vinuswap.pools = [{ ...first, chainId: 206 }];
+        expect(pv.checkVinuswap(m).join('\n')).to.include(`vinuswap pool ${first.address} (${first.generation}): chain 206, but VinuSwap is on 207`);
+        // A pool whose generation has no hash, or no factory.
+        m = fresh();
+        delete m.vinuswap.poolInitCodeHashes['legacy-2024-09'];
+        const legacy = m.vinuswap.pools.find(p => p.generation === 'legacy-2024-09');
+        m.vinuswap.pools = [legacy];
+        expect(pv.checkVinuswap(m)).to.include(`vinuswap pool ${legacy.address} (legacy-2024-09): generation legacy-2024-09 has no pool init code hash`);
+        m = fresh();
+        m.vinuswap.pools = [{ ...first, generation: 'legacy-1999-01' }];
+        expect(pv.checkVinuswap(m)).to.include(`vinuswap pool ${first.address} (legacy-1999-01): generation legacy-1999-01 has no factory`);
+        // A row whose address cannot be derived (a malformed hash) is an error, not a crash.
+        m = fresh();
+        m.vinuswap.poolInitCodeHashes = { ...m.vinuswap.poolInitCodeHashes, 'legacy-2024-09': '0x1234' };
+        m.vinuswap.pools = [legacy];
+        expect(pv.checkVinuswap(m).join('\n')).to.match(new RegExp(`vinuswap pool ${legacy.address} \\(legacy-2024-09\\): cannot derive its address: `));
+      });
+
+      it('VinuswapGeneration lists only the generations with a factory', () => {
+        const m = loadRegistry(ROOT);
+        expect(generateSources(m)['types.mts']).to.include("export type VinuswapGeneration = 'current' | 'legacy-2024-09' | 'legacy-2024-06';");
+        delete m.vinuswap.deployments['legacy-2024-09'].factory;
+        expect(generateSources(m)['types.mts']).to.include("export type VinuswapGeneration = 'current' | 'legacy-2024-06';");
+      });
+
+      it('schema: rejects a bad pool row and a missing or partial poolInitCodeHashes', () => {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-pools-'));
+        try {
+          for (const dir of new Set(['schemas', ...pv.SOURCES.map(([source]) => source.split('/')[0])])) {
+            fs.cpSync(path.join(ROOT, dir), path.join(tmp, dir), { recursive: true });
+          }
+          const errorsWith = (name, change) => {
+            const file = path.join(tmp, 'registry', name);
+            const text = fs.readFileSync(file, 'utf8');
+            const data = JSON.parse(text);
+            change(data);
+            fs.writeFileSync(file, JSON.stringify(data));
+            const errors = pv.checkSchemas(tmp, { sourcesOnly: true }).join('\n');
+            fs.writeFileSync(file, text);
+            return errors;
+          };
+          const pool = change => errorsWith('vinuswap-pools.json', d => change(d.pools[0]));
+          const at = 'registry/vinuswap-pools.json/pools/0';
+          expect(pool(() => {})).to.equal('');
+          expect(pool(p => { p.tickSpacing = -7; })).to.equal(`${at}/tickSpacing: must be >= 1`);
+          expect(pool(p => { p.fee = 0; })).to.equal(`${at}/fee: must be >= 1`);
+          expect(pool(p => { p.generation = 'old'; })).to.match(new RegExp(`^${at}/generation: must match pattern`));
+          expect(pool(p => { p.token0 = '0x1234'; })).to.match(new RegExp(`^${at}/token0: must match pattern`));
+          expect(pool(p => { delete p.token1; })).to.equal(`${at}: must have required property 'token1'`);
+          expect(pool(p => { p.liquidity = 1; })).to.equal(`${at}: must NOT have additional properties`);
+          const facts = change => errorsWith('vinuswap.json', change);
+          expect(facts(d => { delete d.poolInitCodeHashes; })).to.equal("registry/vinuswap.json: must have required property 'poolInitCodeHashes'");
+          expect(facts(d => { delete d.poolInitCodeHashes.current; })).to.equal("registry/vinuswap.json/poolInitCodeHashes: must have required property 'current'");
+        } finally {
+          fs.rmSync(tmp, { recursive: true, force: true });
+        }
+      });
+
+      it('rejects a pool address, token0 or token1 that is not checksummed', () => {
+        const first = model.vinuswap.pools[0];
+        for (const [field, label] of [
+          ['address', `vinuswap pool ${first.address.toLowerCase()} (${first.generation})`],
+          ['token0', `vinuswap pool ${first.address} token0`],
+          ['token1', `vinuswap pool ${first.address} token1`],
+        ]) {
+          const m = loadRegistry(ROOT);
+          m.vinuswap.pools = [{ ...first, [field]: first[field].toLowerCase() }];
+          expect(pv.checkChecksums(m), field).to.deep.equal([`${label}: ${first[field].toLowerCase()} is not EIP-55 checksummed (expected ${first[field]})`]);
+        }
+      });
+
+      it('rejects a listed pool that is also a contract row', () => {
+        const m = loadRegistry(ROOT);
+        const row = m.projects.vinuswap.contracts.find(c => c.chainId === 207);
+        m.vinuswap.pools = [{ ...m.vinuswap.pools[0], address: row.address }];
+        expect(pv.checkDuplicates(m).join('\n')).to.include(`vinuswap pool ${row.address} is a registry contract`);
+      });
+
+      it('rejects a listed pool that is blacklisted or repeated', () => {
+        const m = loadRegistry(ROOT);
+        m.vinuswap.pools = [...m.vinuswap.pools, m.vinuswap.pools[0]];
+        expect(pv.checkDuplicates(m).join('\n')).to.match(/vinuswap pool 0x[0-9a-fA-F]{40} duplicates/);
+        const b = loadRegistry(ROOT);
+        b.vinuswap.poolBlacklist = [...b.vinuswap.poolBlacklist, { chainId: 207, address: b.vinuswap.pools[0].address, reason: 'other' }];
+        expect(pv.checkDuplicates(b).join('\n')).to.match(/is blacklisted/);
+      });
+    });
   });
 
   // A tiny assembler for bytecode fixtures: parts are hex strings, { label } marks a
@@ -533,6 +717,224 @@ describe('@vinu/registry package', function () {
       expect(early.message).to.match(/failed health checks: .*expected hex quantity, got "0x"/);
     });
 
+    // A fake mainnet RPC for the pool checks. Multicall3 aggregate3 calls are unpacked: a
+    // getPool(a, b, fee) is answered from `pools` (zero when absent); any other inner call from
+    // `answers`, keyed `${to}:${selector}`, where a missing key answers nothing (no code) and null
+    // fails the call (with return data that would decode, so a check that ignores success would
+    // read it). A getPool set to null in `pools` fails the same way. Every inner call is recorded
+    // in `calls` as { to, selector, key, allowFailure }, and each aggregate3 call's size in
+    // `batches`.
+    const poolRpc = ({ MC, answers = {}, pools = {}, calls = [], batches = [] }) => {
+      const { id: sigId } = require('ethers');
+      const coder = AbiCoder.defaultAbiCoder();
+      const sel = sig => sigId(sig).slice(0, 10);
+      const getPoolSel = sel('getPool(address,address,uint24)');
+      return async (url, init) => {
+        const { method, params } = JSON.parse(init.body);
+        let result;
+        if (method === 'eth_chainId') result = '0xcf';
+        else if (method === 'eth_blockNumber') result = '0x1';
+        else if (method === 'eth_getCode') result = '0x6000';
+        else if (method === 'eth_getStorageAt') result = '0x' + '0'.repeat(64); // not a proxy
+        else if (method === 'eth_call' && params[0].to.toLowerCase() === MC.toLowerCase()) {
+          expect(params[0].data.slice(0, 10)).to.equal(sel('aggregate3((address,bool,bytes)[])'));
+          const [inner] = coder.decode(['(address,bool,bytes)[]'], '0x' + params[0].data.slice(10));
+          batches.push(inner.length);
+          result = coder.encode(['(bool,bytes)[]'], [inner.map(([to, allowFailure, data]) => {
+            const selector = data.slice(0, 10);
+            let key = `${to.toLowerCase()}:${selector}`;
+            let answer;
+            if (selector === getPoolSel) {
+              const [a, b, fee] = coder.decode(['address', 'address', 'uint24'], '0x' + data.slice(10));
+              key = `${to.toLowerCase()}:${a.toLowerCase()}:${b.toLowerCase()}:${fee}`;
+              answer = pools[key] === null ? null : coder.encode(['address'], [pools[key] || '0x' + '0'.repeat(40)]);
+            } else answer = answers[key];
+            calls.push({ to: to.toLowerCase(), selector, key, allowFailure });
+            if (answer === null) return [false, '0x' + '0'.repeat(62) + '2a'];
+            return [true, answer === undefined ? '0x' : answer];
+          })]);
+        }
+        if (result === undefined) throw new Error(`unexpected ${method} ${JSON.stringify(params)}`);
+        return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+      };
+    };
+
+    it('reads each listed pool on chain through Multicall3: factory, tokens, fee, tick spacing and getPool (#114)', async () => {
+      const { id: sigId } = require('ethers');
+      const coder = AbiCoder.defaultAbiCoder();
+      const MC = '0x' + 'cc'.repeat(20);
+      const F = '0x' + 'f1'.repeat(20);
+      const P = '0x' + 'a1'.repeat(20);
+      const T0 = '0x' + '01'.repeat(20);
+      const T1 = '0x' + '02'.repeat(20);
+      const sel = sig => sigId(sig).slice(0, 10);
+      const pool = { chainId: 207, address: P, generation: 'current', token0: T0, token1: T1, fee: 500, tickSpacing: 10 };
+      const check = async (live, extra = {}) => {
+        const enc = (type, v) => (v === undefined || v === null ? v : coder.encode([type], [v]));
+        const answers = {
+          [`${P}:${sel('factory()')}`]: enc('address', live.factory),
+          [`${P}:${sel('token0()')}`]: enc('address', live.token0),
+          [`${P}:${sel('token1()')}`]: enc('address', live.token1),
+          [`${P}:${sel('fee()')}`]: enc('uint24', live.fee),
+          [`${P}:${sel('tickSpacing()')}`]: enc('int24', live.tickSpacing),
+          ...(extra.raw || {}),
+        };
+        const calls = [];
+        const batches = [];
+        const logs = [];
+        const errors = await pv.checkRegistryLive({
+          chains: [{ id: 207, rpcUrls: ['https://fake.invalid'], contracts: { multicall3: { address: MC, codeHash: keccak256('0x6000') } } }],
+          projects: {}, abis: {}, blacklistedTokens: [],
+          vinuswap: { chainId: 0, poolBlacklist: [], pools: extra.only || [pool, ...(extra.pools || [])], deployments: { current: { factory: F } } },
+        }, { fetchImpl: poolRpc({ MC, answers, pools: { [`${F}:${T0}:${T1}:500`]: live.getPool }, calls, batches }), paceMs: 0, warn() {}, log: l => logs.push(l) });
+        return { errors, calls, batches, logs };
+      };
+      const good = { factory: F, token0: T0, token1: T1, fee: 500, tickSpacing: 10, getPool: P };
+      const ok = await check(good);
+      expect(ok.errors).to.deep.equal([]);
+      expect(ok.logs).to.include(`ok   vinuswap pool ${P} (current)`);
+      // Six reads per pool, all in one aggregate3 call, each allowed to fail.
+      expect(ok.calls.map(c => [c.to, c.selector, c.allowFailure])).to.deep.equal([
+        [P, sel('factory()'), true], [P, sel('token0()'), true], [P, sel('token1()'), true],
+        [P, sel('fee()'), true], [P, sel('tickSpacing()'), true], [F, sel('getPool(address,address,uint24)'), true],
+      ]);
+      const label = `vinuswap pool ${P} (current)`;
+      const wrongFactory = await check({ ...good, factory: T0 });
+      expect(wrongFactory.errors).to.deep.equal([`${label}: factory() is ${getAddress(T0)}, not the current factory ${F}`]);
+      // A pool with an error gets no ok line.
+      expect(wrongFactory.logs.filter(l => l.includes(P))).to.deep.equal([]);
+      expect((await check({ ...good, token0: T1 })).errors).to.deep.equal([`${label}: token0() is ${getAddress(T1)}, registry says ${T0}`]);
+      expect((await check({ ...good, token1: T0 })).errors).to.deep.equal([`${label}: token1() is ${getAddress(T0)}, registry says ${T1}`]);
+      expect((await check({ ...good, fee: 3000 })).errors).to.deep.equal([`${label}: fee() is 3000, registry says 500`]);
+      expect((await check({ ...good, tickSpacing: 60 })).errors).to.deep.equal([`${label}: tickSpacing() is 60, registry says 10`]);
+      expect((await check({ ...good, getPool: T1 })).errors).to.deep.equal([`${label}: the factory's getPool returns ${getAddress(T1)}`]);
+      expect((await check({ ...good, getPool: undefined })).errors).to.deep.equal([`${label}: the factory's getPool returns 0x0000000000000000000000000000000000000000`]);
+      // A read that reverts is an error on that pool, and the run goes on. The failed call's data
+      // would decode as 42, so this also shows success is checked.
+      expect((await check({ ...good, fee: null })).errors).to.deep.equal([`${label}: fee() reverted or returned no valid data`]);
+      expect((await check({ ...good, getPool: null })).errors).to.deep.equal([`${label}: the current factory's getPool reverted or returned no valid data`]);
+      // A read that succeeds with data that does not decode is an error on that pool too, not a
+      // crash: the next pool is still checked.
+      const Q2 = '0x' + 'a3'.repeat(20);
+      const undecodable = await check(good, { pools: [{ ...pool, address: Q2 }], raw: { [`${P}:${sel('fee()')}`]: '0x1234' } });
+      expect(undecodable.errors).to.include(`${label}: fee() reverted or returned no valid data`);
+      expect(undecodable.errors).to.include(`vinuswap pool ${Q2} (current): no pool at this address on chain 207`);
+      // 50 pools per aggregate3 call: 51 pools take two calls (300 and 6 reads).
+      const many = Array.from({ length: 51 }, (_, n) => ({ ...pool, address: '0x' + (n + 1).toString(16).padStart(40, '0') }));
+      const big = await check(good, { only: many });
+      expect(big.batches).to.deep.equal([300, 6]);
+      expect(big.errors).to.have.length(51);
+      // An address with no code answers nothing to every read: one error, and the run goes on to
+      // the next pool.
+      const Q = '0x' + 'a2'.repeat(20);
+      const gone = await check({}, { pools: [{ ...pool, address: Q, fee: 3000 }] });
+      expect(gone.errors).to.deep.equal([
+        `${label}: no pool at this address on chain 207`,
+        `vinuswap pool ${Q} (current): no pool at this address on chain 207`,
+      ]);
+    });
+
+    it('warns about a pool between two listed tokens that is neither listed nor blacklisted (#114)', async () => {
+      const MC = '0x' + 'cc'.repeat(20);
+      const F = '0x' + 'f1'.repeat(20);
+      const G = '0x' + 'f2'.repeat(20);
+      const [A, B, C] = ['0x' + '01'.repeat(20), '0x' + '02'.repeat(20), '0x' + '03'.repeat(20)];
+      const BLACK = '0x' + 'b1'.repeat(20);
+      const NEW = '0x' + 'c1'.repeat(20);
+      const model = (multicall3 = { address: MC, codeHash: keccak256('0x6000') }) => ({
+        chains: [{ id: 207, rpcUrls: ['https://fake.invalid'], contracts: multicall3 ? { multicall3 } : {} }],
+        projects: {}, abis: {}, blacklistedTokens: [],
+        // C is a chain 206 token, so it is not paired; generation "none" has no factory.
+        tokens: [{ chainId: 207, address: B }, { chainId: 206, address: C }, { chainId: 207, address: A }],
+        vinuswap: {
+          chainId: 0,
+          pools: [],
+          poolBlacklist: [{ chainId: 207, address: BLACK }],
+          feeTiers: [{ fee: 500 }, { fee: 3000 }],
+          deployments: { current: { factory: F }, 'legacy-2024-06': { factory: G }, none: {} },
+        },
+      });
+      const run = async (pools) => {
+        const calls = [];
+        const warnings = [];
+        const logs = [];
+        const errors = await pv.checkRegistryLive(model(), {
+          fetchImpl: poolRpc({ MC, pools, calls }), paceMs: 0, warn: w => warnings.push(w), log: l => logs.push(l),
+        });
+        return { errors, warnings, calls, summary: logs.filter(l => /pools of two listed tokens/.test(l)) };
+      };
+      const k = (f, fee) => `${f}:${A}:${B}:${fee}`;
+      // Nothing on chain: one read per factory and fee tier, tokens in address order, no warning.
+      // These calls must not fail, so allowFailure is false.
+      const none = await run({});
+      expect(none.errors).to.deep.equal([]);
+      expect(none.warnings).to.deep.equal([]);
+      expect(none.calls.map(c => [c.key, c.allowFailure])).to.deep.equal([[k(F, 500), false], [k(F, 3000), false], [k(G, 500), false], [k(G, 3000), false]]);
+      expect(none.summary).to.deep.equal(['ok   vinuswap pools of two listed tokens: 4 getPool reads, 0 not listed']);
+      // A blacklisted pool is known; an unknown one is a warning, not an error.
+      const found = await run({ [k(F, 500)]: BLACK, [k(G, 3000)]: NEW });
+      expect(found.errors).to.deep.equal([]);
+      expect(found.warnings).to.deep.equal([
+        `vinuswap pool ${getAddress(NEW)} (legacy-2024-06 ${A}/${B} fee 3000) is not in registry/vinuswap-pools.json: add it, or add it to poolBlacklist`,
+      ]);
+      expect(found.summary).to.deep.equal(['WARN vinuswap pools of two listed tokens: 4 getPool reads, 1 not listed']);
+      // Without a multicall3 the run fails rather than skipping the check.
+      let thrown;
+      try {
+        await pv.checkRegistryLive(model(null), { fetchImpl: poolRpc({ MC }), paceMs: 0, warn() {} });
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown && thrown.message).to.equal('chain 207 has no multicall3, so the VinuSwap pools cannot be checked');
+      expect(thrown.checking).to.equal('the VinuSwap pools');
+      // A Multicall3 answer with the wrong number of results ends the run.
+      const short = async (url, init) => {
+        const { method, params } = JSON.parse(init.body);
+        if (method === 'eth_call' && params[0].to.toLowerCase() === MC.toLowerCase()) {
+          const result = AbiCoder.defaultAbiCoder().encode(['(bool,bytes)[]'], [[[true, '0x' + '0'.repeat(64)]]]);
+          return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+        }
+        return poolRpc({ MC })(url, init);
+      };
+      thrown = undefined;
+      try {
+        await pv.checkRegistryLive(model(), { fetchImpl: short, paceMs: 0, warn() {} });
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown && thrown.message).to.equal('Multicall3 returned 1 results for 2 calls');
+    });
+
+    it('a listed pool is not reported as unlisted (#114)', async () => {
+      const { id: sigId } = require('ethers');
+      const coder = AbiCoder.defaultAbiCoder();
+      const MC = '0x' + 'cc'.repeat(20);
+      const F = '0x' + 'f1'.repeat(20);
+      const P = '0x' + 'a1'.repeat(20);
+      const [A, B] = ['0x' + '01'.repeat(20), '0x' + '02'.repeat(20)];
+      const sel = sig => sigId(sig).slice(0, 10);
+      const answers = {
+        [`${P}:${sel('factory()')}`]: coder.encode(['address'], [F]),
+        [`${P}:${sel('token0()')}`]: coder.encode(['address'], [A]),
+        [`${P}:${sel('token1()')}`]: coder.encode(['address'], [B]),
+        [`${P}:${sel('fee()')}`]: coder.encode(['uint24'], [500]),
+        [`${P}:${sel('tickSpacing()')}`]: coder.encode(['int24'], [10]),
+      };
+      const pools = { [`${F}:${A}:${B}:500`]: P };
+      const warnings = [];
+      const errors = await pv.checkRegistryLive({
+        chains: [{ id: 207, rpcUrls: ['https://fake.invalid'], contracts: { multicall3: { address: MC, codeHash: keccak256('0x6000') } } }],
+        projects: {}, abis: {}, blacklistedTokens: [],
+        tokens: [{ chainId: 207, address: A }, { chainId: 207, address: B }],
+        vinuswap: {
+          chainId: 0, poolBlacklist: [], feeTiers: [{ fee: 500 }], deployments: { current: { factory: F } },
+          pools: [{ chainId: 207, address: P, generation: 'current', token0: A, token1: B, fee: 500, tickSpacing: 10 }],
+        },
+      }, { fetchImpl: poolRpc({ MC, answers, pools }), paceMs: 0, warn: w => warnings.push(w) });
+      expect(errors).to.deep.equal([]);
+      expect(warnings).to.deep.equal([]);
+    });
+
     it('probes every chain\'s RPCs against its own chain ID (Neon substitute R1 2)', async () => {
       // A testnet URL answering mainnet's chain ID is an error; an unreachable testnet URL a warning.
       const answers = { 'https://rpc.vinuchain.org': '0xcf', 'https://testnet-rpc.vinuchain.org': '0xce', 'https://main.invalid': '0xcf', 'https://test-points-at-main.invalid': '0xcf', 'https://test.invalid': '0xce' };
@@ -634,16 +1036,17 @@ describe('@vinu/registry package', function () {
       };
       const TOKEN = '0x8888888888888888888888888888888888888888';
       const CONTROLLER = '0x9999999999999999999999999999999999999999';
-      function runFailing({ failMethod = 'none', failAt = P, badAbi = false, extras = false, badImpl = false, slot } = {}) {
-        const codes = { [A]: codeWith(['a', 'b', 'c', 'd']), [A2]: codeWith(['a', 'b', 'c', 'd']), [P]: '0x6000', [I]: badImpl ? '0x0' : implCode, [TOKEN]: '0x6000', [B]: codeWith(['a', 'b', 'c', 'd']) };
+      function runFailing({ failMethod = 'none', failAt = P, badAbi = false, extras = false, badImpl = false, slot, tokenCode = '0x6000' } = {}) {
+        const codes = { [A]: codeWith(['a', 'b', 'c', 'd']), [A2]: codeWith(['a', 'b', 'c', 'd']), [P]: '0x6000', [I]: badImpl ? '0x0' : implCode, [TOKEN]: tokenCode, [B]: codeWith(['a', 'b', 'c', 'd']) };
         const fetchImpl = async (url, init) => {
           const { method, params } = JSON.parse(init.body);
           const target = method === 'eth_call' ? params[0].to : params[0];
+          if (tokenCode !== '0x6000' && target === CONTROLLER) return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x' + 'a'.padStart(64, '0') }) };
           if (method === failMethod && (failAt === '*' || String(target).toLowerCase() === failAt)) throw new Error('ECONNRESET');
           let result;
           if (method === 'eth_chainId') result = '0xcf';
           else if (method === 'eth_blockNumber') result = '0x1';
-          else if (method === 'eth_getCode') result = codes[params[0].toLowerCase()] || '0x';
+          else if (method === 'eth_getCode') result = params[0].toLowerCase() in codes ? codes[params[0].toLowerCase()] : '0x';
           else if (method === 'eth_getStorageAt') result = params[0].toLowerCase() === P ? (slot ?? '0x' + I.slice(2).padStart(64, '0')) : '0x' + '0'.repeat(64);
           else throw new Error(`unexpected ${method}`);
           return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
@@ -705,6 +1108,21 @@ describe('@vinu/registry package', function () {
         expectEarlier(thrown.collectedErrors);
       });
 
+      it('passes a blacklisted address only on real code, and goes on after a missing or malformed answer', async () => {
+        for (const [tokenCode, problem] of [
+          ['0x', 'no code on chain 207'],
+          [null, 'unexpected eth_getCode answer on chain 207: null'],
+          ['0xzz', 'unexpected eth_getCode answer on chain 207: "0xzz"'],
+          ['0x600', 'unexpected eth_getCode answer on chain 207: "0x600"'],
+          [{}, 'unexpected eth_getCode answer on chain 207: {}'],
+          ['0x6001', undefined],
+        ]) {
+          const { errors } = await runFailing({ extras: true, tokenCode });
+          expectEarlier(errors.slice(0, 2));
+          expect(errors.slice(2), JSON.stringify(tokenCode)).to.deep.equal(problem ? [`blacklisted token FAKE ${TOKEN}: ${problem}`] : []);
+        }
+      });
+
       // Malformed data inside a row's EIP-1967 proxy check is not a failure to read: it is an error
       // on that row, the later rows are still checked, and the run returns its errors (exit 1).
       it('records malformed implementation code as an error on the proxy row and checks the later rows', async () => {
@@ -755,9 +1173,21 @@ module.exports = fakeFetch;
           // returns all its errors. Those found before the first fee-tier error are the ones the CLI
           // must print, in order, before the failure.
           const fakeFetch = require(preload);
-          const answersZero = async (url, init) => (JSON.parse(init.body).method === 'eth_call'
-            ? { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x' + '0'.repeat(64) }) }
-            : fakeFetch(url, init));
+          // A Multicall3 aggregate3 call (the pool-list completeness check) gets one empty getPool
+          // answer per inner call; every other call answers 0.
+          const coder = AbiCoder.defaultAbiCoder();
+          const aggregate3 = require('ethers').id('aggregate3((address,bool,bytes)[])').slice(0, 10);
+          const zeroWord = '0x' + '0'.repeat(64);
+          const answersZero = async (url, init) => {
+            const { method, params } = JSON.parse(init.body);
+            if (method !== 'eth_call') return fakeFetch(url, init);
+            let result = zeroWord;
+            if (params[0].data.startsWith(aggregate3)) {
+              const [inner] = coder.decode(['(address,bool,bytes)[]'], '0x' + params[0].data.slice(10));
+              result = coder.encode(['(bool,bytes)[]'], [inner.map(() => [true, zeroWord])]);
+            }
+            return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
+          };
           const all = await pv.checkRegistryLive(loadRegistry(ROOT), { fetchImpl: answersZero, paceMs: 0, warn() {} });
           const firstFee = all.findIndex(e => e.startsWith('vinuswap fee '));
           expect(firstFee, 'the fee-tier check must run after other errors').to.be.greaterThan(1);
@@ -1266,6 +1696,24 @@ module.exports = fakeFetch;
       ]);
       expect(lib.isBlacklistedPool('0x2a37ad012f5b6638f58445ca596d778ce4d1bc6f')).to.equal(true);
       expect(lib.isBlacklistedPool('0x2a37ad012f5b6638f58445ca596d778ce4d1bc6f', 206)).to.equal(false);
+    });
+
+    it('answers VinuSwap pool lookups (#114)', () => {
+      const VINU = '0x00c1E515EA9579856304198EFb15f525A0bb50f6';
+      const USDT = '0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41';
+      expect(lib.vinuswapPools).to.have.length(43);
+      expect(lib.poolInitCodeHashes.current).to.equal(lib.poolInitCodeHash);
+      // Either token order, any case; the generation defaults to current.
+      const legacy = lib.getPool(USDT.toLowerCase(), VINU, 2500, 'legacy-2024-09');
+      expect(legacy.address).to.equal('0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5');
+      expect(lib.getPool(VINU, USDT, 2500, 'legacy-2024-06').address).to.equal('0x3AefC7Ff49ad0CB62A71BFF3DA8444BA1eA7b9EA');
+      expect(lib.getPool(VINU, USDT, 2500)).to.equal(undefined);
+      const current = lib.getPool(USDT, VINU, 500);
+      expect(current.generation).to.equal('current');
+      expect(current.address).to.equal('0x4B9570E80cC1b08089D50E4EF946E6fE7c7f070d');
+      expect(current).to.include({ fee: 500, tickSpacing: 10, chainId: 207 });
+      // A pool pairing a counterfeit token is not listed.
+      expect(lib.getPool('0xb764fA935368e692f3090d0aa289A6aE99D3767b', USDT, 500)).to.equal(undefined);
     });
 
     it('keeps superseded deployments out of the current generation', () => {

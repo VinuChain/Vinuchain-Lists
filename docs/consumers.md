@@ -19,7 +19,8 @@ VinuNFT) should import these facts instead of keeping its own copy.
 | VinuSwap addresses by role, current and legacy | `contracts/vinuswap/info.json` + `registry/vinuswap.json` `contractRoles` | `vinuswapAddresses`, `vinuswapDeployments` from `@vinu/registry/vinuswap` |
 | VinuSwap fee tiers and tick spacings per generation | `registry/vinuswap.json` `feeTiers` | `feeTiers`, `getFeeTiers`, `getTickSpacing`: the recorded `Controller.defaultTickSpacing`, the spacing `createStandardPool` uses for a new pool. A positive number is that default (standard creation also needs the Controller's default fee manager set); `0` means no default, so `createStandardPool` reverts at that fee (the owner-only `createPool` takes an explicit spacing); `undefined` means not recorded, which is the case for every legacy generation |
 | VinuSwap pool blacklist | `registry/vinuswap.json` `poolBlacklist` | `poolBlacklist`, `isBlacklistedPool` |
-| VinuSwap pool init code hash (CREATE2) | `registry/vinuswap.json` | `poolInitCodeHash` |
+| VinuSwap pool init code hash (CREATE2), current and per generation | `registry/vinuswap.json` | `poolInitCodeHash` (current factory), `poolInitCodeHashes[generation]`: a pool's CREATE2 address needs the hash of the factory that created it |
+| VinuSwap pools whose two tokens are both registry tokens, every generation | `registry/vinuswap-pools.json` | `vinuswapPools`, `getPool(tokenA, tokenB, fee, generation = 'current')` (either token order; `undefined` when not listed). Each pool carries its `generation`, so use that generation's router and position manager. `generation` is a `VinuswapGeneration`, so `poolInitCodeHashes[pool.generation]` and `vinuswapDeployments[pool.generation]` type-check under `strict` |
 | VinuChain apps (id, name, url, logo, chainIds; VNS is testnet only) | `registry/apps.json` | raw JSON, `@vinu/registry/registry/apps.json`. A `logo` is a path in this repository (`assets/…`); it is not in the package or the release archive, so load it from `https://raw.githubusercontent.com/VinuChain/vinuchain-lists/<ref>/<logo>`, where `<ref>` is the commit your package was built from, or a release tag that has `registry/apps.json`. Show logos on a light background: VinuNFT's is transparent |
 | ABIs, as `const` (viem/wagmi infer function names and argument types) | `contracts/*/*_abi.json` | `@vinu/registry/abis/<project>`, e.g. `vinuSwapPoolAbi` from `@vinu/registry/abis/vinuswap` |
 
@@ -125,6 +126,11 @@ by kind of data:
   `router`, `positionDescriptor`, `positionManager` and `quoter`. Use
   `vinuswapDeployments[generation]` for the legacy routers, position managers and
   quoters that existing pools and positions still need.
+- **VinuSwap pools.** `vinuswapPools` and `getPool(tokenA, tokenB, fee, generation)` replace
+  hand-kept pool addresses for pools whose two tokens are both registry tokens. Each pool
+  carries its `generation`, so use that generation's router and position manager. Keep
+  interface settings such as a minimum-liquidity warning threshold in the app, and keep
+  on-chain discovery for pools that pair an unlisted token.
 - **Fee tiers and tick spacing.** `getFeeTiers()` is the default list for a new pool.
   An app that reads `defaultTickSpacing` and the default fee manager live should keep
   doing so: those track Controller changes before the next package release. Existing

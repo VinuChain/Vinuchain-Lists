@@ -13,8 +13,9 @@
  *   registry/chains.json              chain metadata
  *   registry/token-blacklist.json     tokens every app must hide
  *   registry/vinuswap.json            VinuSwap fee tiers, tick spacings, roles, pool blacklist
- *   labels/labels.json                names for addresses that are not tokens or contract rows
- *                                     (validated, never built into the package)
+ *   registry/vinuswap-pools.json      VinuSwap pools whose two tokens are registry tokens
+ *   labels/labels.json                names for addresses that are not tokens, contract rows or
+ *                                     VinuSwap pools (validated, never built into the package)
  */
 
 const fs = require('fs');
@@ -127,6 +128,12 @@ function feeLabel(fee) {
   return `${(fee / 10000).toFixed(4).replace(/0{1,2}$/, '')}%`;
 }
 
+// registry/vinuswap-pools.json, each pool with the file's chainId.
+function loadPools(root) {
+  const src = safeReadJSON(path.join(root, 'registry', 'vinuswap-pools.json'));
+  return src.pools.map(p => ({ chainId: src.chainId, ...p }));
+}
+
 // Resolves the role map (factory, router, ...) against contracts/vinuswap for
 // every generation, so apps import `vinuswapDeployments.current.factory`
 // instead of hardcoding addresses. A legacy generation only lists the roles it
@@ -158,6 +165,7 @@ function buildVinuswap(root, projects) {
     chainId: src.chainId,
     contractRoles: src.contractRoles,
     poolInitCodeHash: src.poolInitCodeHash,
+    poolInitCodeHashes: src.poolInitCodeHashes,
     deployments,
     feeTiers: src.feeTiers.map(t => ({
       fee: t.fee,
@@ -165,6 +173,7 @@ function buildVinuswap(root, projects) {
       tickSpacing: t.tickSpacing,
     })),
     poolBlacklist: src.poolBlacklist.map(p => ({ chainId: src.chainId, ...p })),
+    pools: loadPools(root),
   };
 }
 
