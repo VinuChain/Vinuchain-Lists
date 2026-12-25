@@ -20,7 +20,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { Contract, JsonRpcProvider, Wallet } = require('ethers');
+const { Contract, JsonRpcProvider } = require('ethers');
+const { walletFromKey } = require('./utils/wallet-from-key');
 
 const RPC_URL =
   process.env.VNS_ORACLE_RPC_URL ||
@@ -102,7 +103,7 @@ async function main() {
       hint: 'pass --send AND set LOCK_VINU_CONFIRM=YES to broadcast',
     });
     if (!PRIVATE_KEY) return;
-    const signer = new Wallet(PRIVATE_KEY, provider);
+    const signer = walletFromKey('VNS_ORACLE_PRIVATE_KEY', PRIVATE_KEY, provider);
     if (
       signer.address.toLowerCase() !== String(currentOwner).toLowerCase()
     ) {
@@ -126,7 +127,7 @@ async function main() {
   if (!PRIVATE_KEY) {
     throw new Error('VNS_ORACLE_PRIVATE_KEY required to broadcast');
   }
-  const signer = new Wallet(PRIVATE_KEY, provider);
+  const signer = walletFromKey('VNS_ORACLE_PRIVATE_KEY', PRIVATE_KEY, provider);
   if (signer.address.toLowerCase() !== String(currentOwner).toLowerCase()) {
     throw new Error(
       `signer ${signer.address} != Root.owner() ${currentOwner}`,

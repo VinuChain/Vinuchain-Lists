@@ -2,7 +2,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { Contract, JsonRpcProvider, Wallet } = require('ethers');
+const { Contract, JsonRpcProvider } = require('ethers');
+const { walletFromKey } = require('./utils/wallet-from-key');
 
 // The deployment record is per network. This used to be hardcoded to testnet,
 // which meant a mainnet run would read testnet's oracleStack — and the value it
@@ -766,7 +767,9 @@ async function resolveVnsOraclePrice(targetChainId = EXPECTED_TARGET_CHAIN_ID) {
     coingeckoError:
       coingeckoResult.status === 'rejected' ? coingeckoResult.reason?.message : null,
     poolError:
-      poolResult.status === 'rejected' ? hideRpcUrls(poolResult.reason) : null,
+      poolResult.status === 'rejected'
+        ? sanitizeRpcError(poolResult.reason, PRICE_RPC_URLS)
+        : null,
     requirePoolGuard: REQUIRE_POOL_GUARD,
     allowSingleSource: ALLOW_SINGLE_SOURCE,
     maxDeviationBps: MAX_DEVIATION_BPS,
@@ -1107,6 +1110,9 @@ async function broadcastWithRetries(provider, signer, oracle, answer, sourceTag)
 }
 
 async function main() {
+  // First, so that a malformed key stops the run before anything else happens.
+  const wallet =
+    SHOULD_SEND && PRIVATE_KEY ? walletFromKey('VNS_ORACLE_PRIVATE_KEY', PRIVATE_KEY) : null;
   const {
     provider: targetProvider,
     chainId: targetChainId,
@@ -1150,7 +1156,7 @@ async function main() {
         '.github/workflows/vns-oracle-update.yml — verify the value is non-empty.',
     );
   }
-  if (!PRIVATE_KEY) {
+  if (!wallet) {
     throw new Error(
       'VNS_ORACLE_PRIVATE_KEY is not set. The send path needs the oracle-owner ' +
         'private key. In CI, set it via: ' +
@@ -1162,7 +1168,7 @@ async function main() {
     );
   }
 
-  const signer = new Wallet(PRIVATE_KEY, targetProvider);
+  const signer = wallet.connect(targetProvider);
   const oracle = new Contract(ORACLE_ADDRESS, ORACLE_ABI, signer);
   const { previousAnswer, steps } = await verifyOracleForUpdate(targetProvider, signer, oracle, answer, {
     stepRecovery: STEP_RECOVERY,
@@ -1210,7 +1216,6 @@ module.exports = {
   KNOWN_VINUCHAIN_CHAIN_IDS,
   assertChain,
   assertNoStuckPendingTx,
-  assertWithinDailyMove,
   broadcastWithRetries,
   computeSteppedAnswers,
   describeRpcUrl,
@@ -1222,7 +1227,6 @@ module.exports = {
   parseRpcUrls,
   probeRpcEndpoint,
   rawJsonRpc,
-  readDailyAnswers,
   readRecordedOracleMaxAgeSeconds,
   resolveCheckedProvider,
   rpcUrlsWithFallback,

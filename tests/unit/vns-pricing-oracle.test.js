@@ -1,5 +1,7 @@
 const { expect } = require('chai');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const root = path.join(__dirname, '../..');
@@ -497,6 +499,60 @@ describe('scheduled updates after a large price move (#161)', () => {
     expect(read('.github/workflows/vns-oracle-update.yml')).to.include(
       "VNS_ORACLE_SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '0' }}",
     );
+  });
+});
+
+describe('a malformed private key', () => {
+  const key = '1234567890abcdef'.repeat(4);
+  const malformed = [`${key} `, `${key.slice(0, -1)}g`, key.slice(1), `0x${key}\n`, 'not a key'];
+
+  // Any 8 characters in a row count as showing the key.
+  function expectHidden(output, value) {
+    for (let i = 0; i + 8 <= value.length; i++) {
+      expect(output).to.not.include(value.slice(i, i + 8));
+    }
+  }
+
+  it('is never part of the error, its stack or its cause', () => {
+    const { walletFromKey } = require('../../scripts/utils/wallet-from-key');
+    expect(walletFromKey('KEY', key).address).to.match(/^0x[0-9a-fA-F]{40}$/);
+    for (const value of malformed) {
+      let error;
+      try {
+        walletFromKey('KEY', value);
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error.message).to.match(/^KEY is not a valid private key/);
+      expect(error.cause).to.equal(undefined);
+      expectHidden(error.stack, value);
+    }
+  });
+
+  it('is never printed by the updater, and stops it before it reads an RPC', function () {
+    this.timeout(20_000);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vns-key-'));
+    try {
+      const summary = path.join(dir, 'summary.md');
+      const run = spawnSync(process.execPath, ['scripts/update-vns-oracle.js', '--send'], {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 15_000,
+        env: {
+          ...process.env,
+          GITHUB_STEP_SUMMARY: summary,
+          VNS_ORACLE_PRIVATE_KEY: malformed[1],
+          VNS_ORACLE_RPC_URLS: 'http://127.0.0.1:1',
+          VNS_PRICE_RPC_URLS: 'http://127.0.0.1:1',
+        },
+      });
+      const output = [run.stdout, run.stderr, fs.readFileSync(summary, 'utf8')];
+      expect(run.status).to.equal(1);
+      expect(output[2]).to.include('VNS_ORACLE_PRIVATE_KEY is not a valid private key');
+      for (const text of output) expectHidden(text, malformed[1]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

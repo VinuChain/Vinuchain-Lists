@@ -87,6 +87,9 @@ jobs:
       # whether a real TWAP exists, so growing a pool's observation buffer
       # re-arms it automatically. See vns-oracle-update-mainnet.yml.
       VNS_ORACLE_ALLOW_SINGLE_SOURCE: ${{ (github.event_name == 'schedule' || inputs.allow_single_source == true) && '1' || '0' }}
+      # Scheduled runs move at most one step of 20% per run, and at most 2x in
+      # 24 hours; past that the run fails and waits for a person (#161).
+      VNS_ORACLE_SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '0' }}
       # Source-disagreement cap. Default 500 bps (5%) is the steady-state
       # operating ceiling; expose as a `vars.VNS_ORACLE_MAX_DEVIATION_BPS`
       # repo variable so operators can widen it during thin-pool TWAP
@@ -133,9 +136,6 @@ jobs:
         timeout-minutes: 9
         env:
           VNS_ORACLE_PRIVATE_KEY: ${{ secrets.VNS_ORACLE_PRIVATE_KEY }}
-          # Scheduled runs move at most one step of 20% per run, and at most 2x in
-          # 24 hours; past that the run fails and waits for a person (#161).
-          VNS_ORACLE_SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '0' }}
           VNS_ORACLE_STEP_RECOVERY: ${{ github.event_name == 'workflow_dispatch' && inputs.step_recovery == true && '1' || '0' }}
         run: npm run vns:oracle:update
 

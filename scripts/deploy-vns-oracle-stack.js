@@ -19,6 +19,7 @@ const {
   toOracleAnswer,
   toOracleSourceTag,
 } = require('./update-vns-oracle');
+const { walletFromKey } = require('./utils/wallet-from-key');
 const { legacyGeneration } = require('./package/load-registry');
 
 const DEPLOYMENT_PATH = path.join(__dirname, '../contracts/vns/deployment-testnet.json');
@@ -622,7 +623,9 @@ async function main() {
     throw new Error('Set VNS_DEPLOYER_PRIVATE_KEY, VNS_ORACLE_PRIVATE_KEY, or PRIVATE_TEST');
   }
 
-  const signer = PRIVATE_KEY ? new Wallet(PRIVATE_KEY, provider) : Wallet.createRandom();
+  const signer = PRIVATE_KEY
+    ? walletFromKey('The deployer key', PRIVATE_KEY, provider)
+    : Wallet.createRandom();
   const deployer = await signer.getAddress();
   const balance = PRIVATE_KEY ? await provider.getBalance(deployer) : 0n;
 

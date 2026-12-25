@@ -218,6 +218,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When testnet VNS oracle updates fail, the workflow opens one issue per outage, assigns it to the
   account in the `VNS_ORACLE_ALERT_ASSIGNEE` repository variable, and closes it after the next
   successful update. It used to add a comment to a single unassigned issue on every failure (#161).
+- On both networks, a VNS oracle update that has finished now exits even if an RPC has stopped
+  answering, RPC URLs are hidden in its errors, and a failed update writes its error to the run
+  summary (#161).
+- The VNS scripts that read a private key from the environment no longer repeat a malformed key in
+  their error.
 
 ### Removed
 
