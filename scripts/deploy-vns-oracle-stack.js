@@ -1032,5 +1032,11 @@ module.exports = {
   mergeInfoContract,
   upsertInfoContract,
   renameInfoContract,
+  factory,
   vinuUsdOracleArgs,
+  RENT_PRICES,
+  START_PREMIUM,
+  PREMIUM_DAYS,
+  MIN_COMMITMENT_AGE,
+  MAX_COMMITMENT_AGE,
 };

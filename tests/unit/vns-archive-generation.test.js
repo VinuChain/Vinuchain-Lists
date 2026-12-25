@@ -248,6 +248,8 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
       const info = realInfo();
       const row = name => info.contracts.find(c => c.chainId === 206 && c.name === name);
       const runs = name => row(name).artifact || row(name).name;
+      // Start from the oracle with the pre-ceiling artifact, the row this case was written for.
+      Object.assign(row('VinuUsdOracle'), { address: OLD_ORACLE, artifact: 'VinuUsdOraclePreCeiling' });
       const before = {};
       for (const name of ['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'VNSRegistrarController', 'VNSBulkRenewal',
         'LegacyDummyOracle', 'LegacyExponentialPremiumPriceOracle', 'LegacyVNSRegistrarController', 'LegacyVNSBulkRenewal']) {

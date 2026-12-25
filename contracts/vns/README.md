@@ -42,10 +42,10 @@ apart from the trailing metadata hash, which covers the source text. The
 controller file was checked by selectors only: all 21 functions in its ABI are
 in the three controllers' code (`npm run validate:package:live`).
 `npm run validate:package:live` compares every row's ABI with its deployed code
-on both chains. `VinuUsdOracle.sol`, with the setter ceilings, is the source for
-the next oracle deploy; no deployed oracle runs it yet.
+on both chains. The active testnet oracle runs `VinuUsdOracle.sol`, with the
+setter ceilings (`docs/vns-oracle-redeploy.md` has the run that deployed it).
 
-The active `ExponentialPremiumPriceOracle` (`0xf165…`) matches a build of
+The previous `ExponentialPremiumPriceOracle` (`0xf165…`) matches a build of
 `ExponentialPremiumPriceOracle.sol` from the committed build-info apart from
 the immutables its constructor sets and the trailing metadata hash, so no
 committed build reproduces it byte for byte. The code and ABI are right, but
@@ -62,9 +62,8 @@ transaction. Deploying a new controller, as `scripts/deploy-vns-oracle-stack.js`
 does, does not change this; the script warns about it.
 
 `VinuUsdOracle.sol` is the source of the VinuChain-specific VC/USD conversion
-oracle; the active testnet VNS pricing stack runs its version from before the
-setter ceilings, `VinuUsdOraclePreCeiling.sol`, and what follows holds for
-both. It exposes the `latestAnswer()` interface
+oracle. The two earlier testnet oracles run its version from before the setter
+ceilings, `VinuUsdOraclePreCeiling.sol`, and what follows holds for both. It exposes the `latestAnswer()` interface
 expected by `StablePriceOracle`, stores VC/USD with 8 decimals, enforces
 configured answer bounds and max-change limits, and reverts when the answer is
 stale. The registrar controller does not update this feed; it reads the active

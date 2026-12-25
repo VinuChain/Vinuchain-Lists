@@ -75,11 +75,11 @@
     },
     {
       "name": "ExponentialPremiumPriceOracle",
-      "address": "0xf165a2a7858C6E215e56B27a3Bf4565Bcf16e226",
+      "address": "0x5fbF391bA9Cb5E856137a1A287CCFF4828FfB921",
       "type": "oracle",
       "chainId": 206,
       "description": "Active ENS exponential premium price oracle for VNS testnet registrations. It converts the owner-governed USD rent curve into the enforced VC payment amount using VinuUsdOracle at quote time.",
-      "codeHash": "0x835a452717a00588777f21379b8174ac864a68d0c65e2c3a9414c0230e4ac853"
+      "codeHash": "0x00f32029f301b3e56bdd2e3beaea52ed191cea25a3bd93f07e27fa078849cc4b"
     },
     {
       "name": "StaticMetadataService",
@@ -100,19 +100,19 @@
     {
       "name": "VNSRegistrarController",
       "artifact": "ETHRegistrarController",
-      "address": "0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695",
+      "address": "0x3Ab5bfC6486395Ee144b8014da6590DF5b760aC6",
       "type": "controller",
       "chainId": 206,
-      "description": "Active pause-enabled ENS registrar controller (F3 swap, 2026-05-21) that registers .vinu names, reads the VinuUsdOracle-backed price oracle, and writes VNS reverse records.",
-      "codeHash": "0xa4f6646b8042ad3009e765efa340211318fab7a52a532de6b28d6c9acd5c74cf"
+      "description": "Active patched ENS registrar controller that registers .vinu names, reads the real VinuUsdOracle-backed price oracle, and writes VNS reverse records.",
+      "codeHash": "0x8989079db868a0237ce692386ab624e2d064cbd92443006ea5e61334099cb895"
     },
     {
       "name": "VNSBulkRenewal",
       "artifact": "StaticBulkRenewal",
-      "address": "0xAF71860B1f2a7702b25A1d9E6C1E2cE4008aFf5C",
+      "address": "0xD67cB7047542E0EC3ea8c33463E13894e7e82670",
       "type": "helper",
       "chainId": 206,
-      "description": "Bulk renewal helper bound to the live pause-enabled registrar controller. Redeployed 2026-08-21; the prior deployment bound the controller retired in the 2026-05-21 pause swap, so renewAll() reverted.",
+      "description": "Bulk renewal helper for .vinu names that targets the active real-oracle VNS registrar controller.",
       "codeHash": "0x56c7c79aab3f9bfcb58ed47c1d86e06dfd02ae52fd452bcf8a767b902a1b0a4f"
     },
     {
@@ -142,12 +142,11 @@
     },
     {
       "name": "VinuUsdOracle",
-      "artifact": "VinuUsdOraclePreCeiling",
-      "address": "0xde7931dCA452Be9647e4AF13C92edCFac1f26d52",
+      "address": "0x9cBc3aFC0a2429b55355bb0902D8b51348f715B5",
       "type": "oracle",
       "chainId": 206,
       "description": "Automated VC/USD conversion oracle used by the active VNS price oracle to enforce current VC name costs. Scheduled updates are sourced from CoinGecko and guarded by VinuSwap V3 TWAP fallback pricing.",
-      "codeHash": "0x5a2fa7e7d3b5c0b67b06fc0236107922dd8b1e86ce2eaa95aa02c209344d1024"
+      "codeHash": "0x9174e281adf6e7bff276e52d62c1aeded8f419c4de12ce5506b94295549d57ae"
     },
     {
       "name": "LegacyExponentialPremiumPriceOracle",
@@ -183,7 +182,7 @@
       "name": "PreviousVinuUsdOracle",
       "artifact": "VinuUsdOraclePreCeiling",
       "generation": "legacy-2026-05",
-      "address": "0x02387e01050340d51d328Bb8cC088f9488C2c5Ff",
+      "address": "0xde7931dCA452Be9647e4AF13C92edCFac1f26d52",
       "type": "oracle",
       "chainId": 206,
       "description": "Previous active VC/USD conversion oracle retained after the mutable USD-curve stack redeploy.",
@@ -191,33 +190,33 @@
     },
     {
       "name": "PreviousExponentialPremiumPriceOracle",
-      "artifact": "ExponentialPremiumPriceOraclePreOwnable",
+      "artifact": "ExponentialPremiumPriceOracle",
       "generation": "legacy-2026-05",
-      "address": "0x46f987cb963122BdF172Af1CA81AC7dF0616d11F",
+      "address": "0xf165a2a7858C6E215e56B27a3Bf4565Bcf16e226",
       "type": "oracle",
       "chainId": 206,
       "description": "Previous active VNS price oracle retained after the mutable USD-curve stack redeploy.",
-      "codeHash": "0xd9a675ca9dcd824c6155027a4d25ccca0929a0c468f97e447d7c03e68e44f194"
+      "codeHash": "0x835a452717a00588777f21379b8174ac864a68d0c65e2c3a9414c0230e4ac853"
     },
     {
       "name": "PreviousVNSRegistrarController",
       "generation": "legacy-2026-05",
-      "artifact": "ETHRegistrarControllerPrePause",
-      "address": "0xe793903D6C81ED9E907f3B8EaD820deBEDf63C21",
+      "artifact": "ETHRegistrarController",
+      "address": "0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695",
       "type": "controller",
       "chainId": 206,
       "description": "Previous active VNS registrar controller retained after the mutable USD-curve stack redeploy.",
-      "codeHash": "0x70293265d8c6d2199ccf98572ccdb479ab75d99728bc8e0557c044864a8876e0"
+      "codeHash": "0xa4f6646b8042ad3009e765efa340211318fab7a52a532de6b28d6c9acd5c74cf"
     },
     {
       "name": "PreviousVNSBulkRenewal",
-      "generation": "legacy-2026-05",
+      "generation": "legacy-2026-08",
       "artifact": "StaticBulkRenewal",
-      "address": "0x810e4C552Db16c83009a03F135A646BeBeEcc20b",
+      "address": "0xAF71860B1f2a7702b25A1d9E6C1E2cE4008aFf5C",
       "type": "helper",
       "chainId": 206,
       "description": "Previous active VNS bulk renewal helper retained after the mutable USD-curve stack redeploy.",
-      "codeHash": "0xc0c39a55b32a477578c648eb4324ea3a0c008cf938cf97e5cfe804d5637908b5"
+      "codeHash": "0x56c7c79aab3f9bfcb58ed47c1d86e06dfd02ae52fd452bcf8a767b902a1b0a4f"
     },
     {
       "name": "RetiredVNSRegistrarController",
@@ -228,6 +227,46 @@
       "generation": "legacy-2026-05",
       "description": "Pre-F3 VNS registrar controller without pause(), retired 2026-05-21 and de-authorised on the base registrar; kept for provenance.",
       "codeHash": "0xabbcf8fdcfbd7bd195f909a627c0d6a7b2d98cc0a6b8855b4b9f276bd75e031f"
+    },
+    {
+      "name": "RetiredVinuUsdOracle",
+      "artifact": "VinuUsdOraclePreCeiling",
+      "generation": "legacy-2026-05",
+      "address": "0x02387e01050340d51d328Bb8cC088f9488C2c5Ff",
+      "type": "oracle",
+      "chainId": 206,
+      "description": "Previous active VC/USD conversion oracle retained after the mutable USD-curve stack redeploy.",
+      "codeHash": "0x5a2fa7e7d3b5c0b67b06fc0236107922dd8b1e86ce2eaa95aa02c209344d1024"
+    },
+    {
+      "name": "RetiredExponentialPremiumPriceOracle",
+      "artifact": "ExponentialPremiumPriceOraclePreOwnable",
+      "generation": "legacy-2026-05",
+      "address": "0x46f987cb963122BdF172Af1CA81AC7dF0616d11F",
+      "type": "oracle",
+      "chainId": 206,
+      "description": "Previous active VNS price oracle retained after the mutable USD-curve stack redeploy.",
+      "codeHash": "0xd9a675ca9dcd824c6155027a4d25ccca0929a0c468f97e447d7c03e68e44f194"
+    },
+    {
+      "name": "RetiredPrePauseVNSRegistrarController",
+      "generation": "legacy-2026-05",
+      "artifact": "ETHRegistrarControllerPrePause",
+      "address": "0xe793903D6C81ED9E907f3B8EaD820deBEDf63C21",
+      "type": "controller",
+      "chainId": 206,
+      "description": "Previous active VNS registrar controller retained after the mutable USD-curve stack redeploy.",
+      "codeHash": "0x70293265d8c6d2199ccf98572ccdb479ab75d99728bc8e0557c044864a8876e0"
+    },
+    {
+      "name": "RetiredVNSBulkRenewal",
+      "generation": "legacy-2026-05",
+      "artifact": "StaticBulkRenewal",
+      "address": "0x810e4C552Db16c83009a03F135A646BeBeEcc20b",
+      "type": "helper",
+      "chainId": 206,
+      "description": "Previous active VNS bulk renewal helper retained after the mutable USD-curve stack redeploy.",
+      "codeHash": "0xc0c39a55b32a477578c648eb4324ea3a0c008cf938cf97e5cfe804d5637908b5"
     }
   ],
   "social": {

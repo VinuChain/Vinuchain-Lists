@@ -10,7 +10,7 @@ const {
   sanitizeRpcError,
 } = require('./update-vns-oracle');
 
-const DEFAULT_TESTNET_ORACLE = '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52';
+const DEFAULT_TESTNET_ORACLE = '0x9cBc3aFC0a2429b55355bb0902D8b51348f715B5';
 const TESTNET_CHAIN_ID = 206;
 
 // Public RPC used when no VNS_ORACLE_RPC_URL(S) / VINUCHAIN_RPC_URL is set, so

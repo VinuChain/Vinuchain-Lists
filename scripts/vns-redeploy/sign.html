@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'">
+<title>VNS oracle redeploy: sign the packet (chain 206)</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+  code { font-size: .85em; overflow-wrap: anywhere; }
+  li { margin: .4rem 0; } li[aria-current] { font-weight: 600; }
+  button { font: inherit; padding: .5rem 1rem; }
+  #status { border: 1px solid; border-radius: .4rem; padding: .75rem 1rem; white-space: pre-wrap; }
+</style>
+<h1>VNS oracle redeploy, chain 206</h1>
+<p>This page asks your wallet to sign one transaction at a time. It never sees your key. Stop if anything in the wallet differs from what is shown here.</p>
+<p id="status" role="status">Loading the packet…</p>
+<p><label id="gate" hidden><input type="checkbox"> <span></span></label></p>
+<p><button id="go" disabled>Connect wallet</button></p>
+<ol id="steps"></ol>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const say = (text) => { $('status').textContent = text; };
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+const wallet = window.ethereum;
+const rpc = (method, params = []) => wallet.request({ method, params });
+const packet = await (await fetch('/packet.json')).json();
+const { steps, admin } = packet;
+
+$('steps').append(...steps.map((s) => {
+  const li = document.createElement('li');
+  const to = document.createElement('code');
+  to.textContent = s.creates ? `new contract, expected at ${s.creates}` : `to ${s.to}`;
+  li.append(`${s.title} (nonce ${s.nonce}) `, to);
+  return li;
+}));
+
+// The chain is the only record of progress, so reloading the page is always safe.
+async function verify(step) {
+  if (step.creates) {
+    if ((await rpc('eth_getCode', [step.creates, 'latest'])) === '0x') throw new Error(`Step ${step.step}: no contract at ${step.creates}`);
+    return;
+  }
+  const got = await rpc('eth_call', [{ to: step.check.to, data: step.check.data }, 'latest']);
+  if (!same(got, step.check.expect)) throw new Error(`Step ${step.step} did not take effect: read ${got}, expected ${step.check.expect}`);
+}
+
+async function currentStep() {
+  const [account] = await rpc('eth_requestAccounts');
+  if (!same(account, admin)) throw new Error(`Switch the wallet to ${admin}; it is on ${account}`);
+  const chain = Number(await rpc('eth_chainId'));
+  if (chain !== packet.chainId) throw new Error(`Switch the wallet to chain ${packet.chainId}; it is on ${chain}`);
+  const [latest, pending] = (await Promise.all(['latest', 'pending'].map((t) => rpc('eth_getTransactionCount', [admin, t])))).map(Number);
+  if (pending !== latest) throw new Error('A transaction is still pending. Wait for it, then reload this page');
+  const done = latest - steps[0].nonce;
+  if (done < 0 || done > steps.length) throw new Error(`The admin's nonce is ${latest}, outside this packet. Build a new packet`);
+  for (const step of steps.slice(0, done)) await verify(step);
+  return done;
+}
+
+async function updaterHasWritten() {
+  const logs = await rpc('eth_getLogs', [{
+    address: packet.addresses.oracle, topics: [packet.answerUpdatedTopic], fromBlock: `0x${packet.block.toString(16)}`, toBlock: 'latest',
+  }]);
+  return logs.length > 1; // the first is the constructor's
+}
+
+let shown = -1;
+function show(done) {
+  shown = done;
+  [...$('steps').children].forEach((li, i) => {
+    li.toggleAttribute('aria-current', i === done);
+    li.style.opacity = i < done ? 0.6 : 1;
+  });
+  const next = steps[done];
+  $('gate').hidden = !next?.gate;
+  $('gate').firstElementChild.checked = false;
+  $('gate').lastElementChild.textContent = next?.gate ?? '';
+  $('go').disabled = !next;
+  $('go').textContent = next ? `Sign step ${next.step} of ${steps.length}` : 'Done';
+  say(next ? `${done} of ${steps.length} steps done and checked.\nNext: ${next.title}` : 'All steps are done and checked on chain.');
+}
+
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    const done = await currentStep();
+    if (done !== shown) return show(done); // sign only the step that is on screen
+    const next = steps[done];
+    if (next.gate) {
+      if (!$('gate').firstElementChild.checked) throw new Error('Tick the box first');
+      if (!(await updaterHasWritten())) throw new Error('The updater has not written to the new oracle yet');
+    }
+    say(`Check step ${next.step} in your wallet, then confirm it.`);
+    const { to, data, value } = next;
+    const hash = await rpc('eth_sendTransaction', [{ from: admin, to, data, value }]);
+    say(`Sent ${hash}\nWaiting for it to be mined…`);
+    let receipt;
+    while (!(receipt = await rpc('eth_getTransactionReceipt', [hash]))) await new Promise((r) => setTimeout(r, 2000));
+    if (Number(receipt.status) !== 1) throw new Error(`Step ${next.step} reverted: ${hash}`);
+    show(await currentStep());
+  } catch (error) {
+    shown = -1;
+    say(`Stopped: ${error.message}`);
+    $('go').textContent = 'Check again';
+    $('go').disabled = false;
+  }
+};
+
+if (!wallet) say('No wallet found. Open this page in the browser that has your wallet extension.');
+else { $('go').disabled = false; say(`Packet built ${packet.builtAt} at block ${packet.block}. Connect ${admin} on chain ${packet.chainId}.`); }
+</script>
+</html>
