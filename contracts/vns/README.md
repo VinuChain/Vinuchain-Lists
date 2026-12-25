@@ -173,6 +173,34 @@ by CoinGecko also fails, by hand too, until CoinGecko is back.
 An update sent by hand is stored with `+manual` in `source`, and the limit
 starts again from it. On mainnet, any move over 20% stops the update.
 
+#### When an update fails
+
+**Who is told.** The first failed testnet run opens a GitHub issue in this
+repository and assigns it to the account in the repository variable
+`VNS_ORACLE_ALERT_ASSIGNEE`, which GitHub then notifies. If the variable is
+empty or the account can't be assigned, the issue is still opened and the run's
+summary says that nobody was assigned. While updates keep failing, the issue
+gets a reminder after 12 quiet hours. The next successful update closes it. The
+assignee's name is public, and only accounts with access to the repository can
+be assigned.
+
+To test this, run the workflow by hand with `test_alert`. It fails before
+anything is sent.
+
+**What to check before sending an update by hand:**
+
+1. Read the error in the failed run's summary. If CoinGecko or an RPC is down,
+   wait: the next scheduled run tries again.
+2. If the run stopped at the 24-hour limit, compare CoinGecko's VC price with at
+   least one other source, such as an exchange. A large move should have an
+   explanation.
+3. If the price is wrong, send nothing. The oracle's price expires at
+   `updatedAt() + maxAge()`, and registrations and renewals then stop until a
+   good update. That is safer than registering names at a wrong price.
+4. If the price is right, run the workflow with `mode: send` and
+   `step_recovery: true`. The 24-hour limit then starts again from that update,
+   so check the price first.
+
 The VNS port patch is recorded in `vns-port.patch`. It changes the ENS `.eth`
 constants, DNS wire-name helpers, and price-oracle USD-curve labels in:
 

@@ -26,6 +26,11 @@ on:
         required: false
         default: false
         type: boolean
+      test_alert:
+        description: 'Fail on purpose before anything is sent, to test the failure alert'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: vns-oracle-update
@@ -106,11 +111,21 @@ jobs:
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
 
+      - name: Fail on purpose (alert test)
+        if: inputs.test_alert == true
+        run: |
+          echo 'This run failed on purpose, to test the failure alert. Nothing was sent.' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      # The step timeouts are below the job's, because a job timeout would skip
+      # the alert.
       - name: Dry-run price resolution
+        timeout-minutes: 2
         run: npm run vns:oracle:dry-run
 
       - name: Submit oracle update
         if: github.event_name == 'schedule' || inputs.mode == 'send'
+        timeout-minutes: 9
         env:
           VNS_ORACLE_PRIVATE_KEY: ${{ secrets.VNS_ORACLE_PRIVATE_KEY }}
           # Scheduled runs move at most one step of 20% per run, and at most 2x in
@@ -119,23 +134,21 @@ jobs:
           VNS_ORACLE_STEP_RECOVERY: ${{ github.event_name == 'workflow_dispatch' && inputs.step_recovery == true && '1' || '0' }}
         run: npm run vns:oracle:update
 
-      - name: Report failure (deduped GH issue)
+      # continue-on-error: a problem with the alert must not change the result of
+      # the run. The script reports it in the run summary.
+      - name: Alert a person after a failure
         if: failure()
+        continue-on-error: true
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          # Dedup: if there's already an open issue with the same label, just
-          # comment on it instead of creating a new one. Three consecutive
-          # failures will accumulate three comments on the same issue, which
-          # gives operators a single page to track the incident.
-          LABEL='oracle-cron-failure'
-          gh label create "$LABEL" --color B60205 --description 'VNS oracle update workflow failed' --force >/dev/null 2>&1 || true
-          OPEN_ISSUE=$(gh issue list --state open --label "$LABEL" --limit 1 --json number --jq '.[0].number' || echo '')
-          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          BODY=$(printf 'Workflow run failed at %s.\n\n- Run: %s\n- Trigger: %s\n- Attempt: %s\n\nThe runbook is in VinuChain-Docs/technical-docs/smart-contracts/vinuchain-name-service.md "Oracle refresh runbook".' \
-                       "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$RUN_URL" "${{ github.event_name }}" "${{ github.run_attempt }}")
-          if [ -n "$OPEN_ISSUE" ]; then
-            gh issue comment "$OPEN_ISSUE" --body "$BODY"
-          else
-            gh issue create --title 'VNS oracle update workflow failed' --label "$LABEL" --body "$BODY"
-          fi
+          VNS_ORACLE_ALERT_ASSIGNEE: ${{ vars.VNS_ORACLE_ALERT_ASSIGNEE }}
+        run: node scripts/vns-oracle-alert.js failure
+
+      - name: Close the alert after a successful update
+        if: success() && (github.event_name == 'schedule' || inputs.mode == 'send')
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/vns-oracle-alert.js success

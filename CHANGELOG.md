@@ -212,8 +212,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On testnet, a scheduled VNS oracle update no longer fails when the price has moved more than 20%:
   it takes one step of at most 20% towards the CoinGecko price, and the next run continues.
   Scheduled updates can at most double or halve the price in 24 hours; past that the run fails and
-  waits for a person. Updates sent by hand carry `+manual` in the oracle's `source`. Mainnet still
+  waits for a person. Updates sent by hand carry `+manual` in the oracle's `source`, and
+  can no longer move the price more than 20% on the pool price alone. Mainnet still
   stops at 20% (#161).
+- When testnet VNS oracle updates fail, the workflow opens one issue per outage, assigns it to the
+  account in the `VNS_ORACLE_ALERT_ASSIGNEE` repository variable, and closes it after the next
+  successful update. It used to add a comment to a single unassigned issue on every failure (#161).
 
 ### Removed
 

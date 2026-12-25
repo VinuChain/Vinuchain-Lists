@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+
+// Tells a person when testnet oracle updates fail. Called by
+// .github/workflows/vns-oracle-update.yml with `failure` or `success`:
+//
+// - The first failed run opens an issue and assigns it to the login in the
+//   VNS_ORACLE_ALERT_ASSIGNEE repository variable.
+// - Later failures add a reminder only after 12 quiet hours.
+// - The next successful update closes the issue, so every outage gets its own.
+//
+// Only issues opened by the workflow itself are ever touched. Uses no
+// dependencies, so it also works when `npm ci` is what failed.
+
+const fs = require('fs');
+
+const BOT = 'github-actions[bot]';
+const LABEL = 'oracle-cron-failure';
+const MARKER = '<!-- vns-oracle-alert chain=206 -->';
+const REMINDER_MS = 12 * 60 * 60 * 1000;
+
+async function openAlerts(api) {
+  const issues = await api('GET', `/issues?state=open&creator=${encodeURIComponent(BOT)}&per_page=100`);
+  return issues.filter(
+    (issue) => !issue.pull_request && issue.user?.login === BOT && issue.body?.includes(MARKER),
+  );
+}
+
+// Returns why nobody was assigned, or null.
+async function assign(api, issue, login) {
+  if (issue.assignees?.length) return null;
+  if (!login) return 'the repository variable `VNS_ORACLE_ALERT_ASSIGNEE` is not set';
+  try {
+    // GitHub ignores a login that can't be assigned, so check the answer.
+    const updated = await api('POST', `/issues/${issue.number}/assignees`, { assignees: [login] });
+    if (updated.assignees.some((user) => user.login.toLowerCase() === login.toLowerCase())) return null;
+  } catch {
+    // Reported below: the issue itself is open.
+  }
+  return "GitHub can't assign the login in the repository variable `VNS_ORACLE_ALERT_ASSIGNEE`";
+}
+
+async function reportFailure({ api, assignee, runUrl, now = Date.now() }) {
+  const [open] = await openAlerts(api);
+  if (open && now - Date.parse(open.updated_at) < REMINDER_MS) {
+    return `Issue #${open.number} is already open for this outage.${
+      open.assignees?.length ? '' : ' **Nobody is assigned to it.**'
+    }`;
+  }
+
+  let issue = open;
+  if (open) {
+    await api('POST', `/issues/${open.number}/comments`, {
+      body: `Updates are still failing. Latest run: ${runUrl}`,
+    });
+  } else {
+    issue = await api('POST', '/issues', {
+      title: 'Testnet VNS price updates are failing',
+      labels: [LABEL],
+      body: `${MARKER}
+An update of the testnet VC/USD oracle failed. If updates keep failing, the price expires and \`.vinu\` registrations and renewals on testnet stop.
+
+- **Run:** ${runUrl}. Its summary gives the error and, for some errors, what to do.
+- **Before you send an update by hand:** follow "When an update fails" in \`contracts/vns/README.md\`.
+
+This issue closes by itself after the next successful update.`,
+    });
+  }
+  const problem = await assign(api, issue, assignee);
+  return `Issue #${issue.number} ${open ? 'got a reminder' : 'was opened'}.${
+    problem ? ` **Nobody was assigned:** ${problem}.` : ' A person is assigned to it.'
+  }`;
+}
+
+async function reportSuccess({ api, runUrl }) {
+  const open = await openAlerts(api);
+  for (const { number } of open) {
+    await api('POST', `/issues/${number}/comments`, { body: `Updates work again: ${runUrl}` });
+    await api('PATCH', `/issues/${number}`, { state: 'closed', state_reason: 'completed' });
+  }
+  return open.length ? `Closed ${open.map(({ number }) => `#${number}`).join(', ')}.` : null;
+}
+
+function githubApi({ GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN }) {
+  return async (method, path, body) => {
+    const response = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${GH_TOKEN}`, accept: 'application/vnd.github+json' },
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error(`GitHub answered ${response.status} to ${method} ${path}`);
+    return response.json();
+  };
+}
+
+async function main() {
+  const { env } = process;
+  const report = { failure: reportFailure, success: reportSuccess }[process.argv[2]];
+  let text;
+  try {
+    text = await report({
+      api: githubApi(env),
+      assignee: env.VNS_ORACLE_ALERT_ASSIGNEE,
+      runUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
+    });
+  } catch (error) {
+    text = `**The alert itself failed, so maybe nobody was told:** ${error.message}`;
+    process.exitCode = 1;
+  }
+  if (!text) return;
+  console.log(text);
+  if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `### Alert\n\n${text}\n`);
+}
+
+if (require.main === module) main();
+
+module.exports = { MARKER, reportFailure, reportSuccess };

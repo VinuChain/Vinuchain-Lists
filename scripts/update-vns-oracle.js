@@ -1187,9 +1187,11 @@ async function main() {
 
 if (require.main === module) {
   main().catch((error) => {
-    logger.error('oracle update failed', { error: errorMessage(error) });
+    // Both are public, and an ethers error can quote the full RPC URL.
+    const message = sanitizeRpcError(error, [...TARGET_RPC_URLS, ...PRICE_RPC_URLS]);
+    logger.error('oracle update failed', { error: message });
     writeRunSummary(
-      `### Oracle update failed\n\n${[errorMessage(error), error?.advice].filter(Boolean).join('\n\n')}`,
+      `### Oracle update failed\n\n${[message, error?.advice].filter(Boolean).join('\n\n')}`,
     );
     process.exitCode = 1;
   });
