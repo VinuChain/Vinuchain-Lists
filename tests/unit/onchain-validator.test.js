@@ -750,16 +750,14 @@ describe('on-chain validator', () => {
       for (const chainId of [206, 207]) {
         const token = { ...testnetToken, chainId, codeHash: hashOf('0x6001') };
         const healthy = makeFetch({ chainId, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
-        // name() is only read when symbol() gives nothing, so there symbol() reverts.
-        for (const [what, isLimited, symbolReverts] of [
+        for (const [what, isLimited] of [
           ['code', method => method === 'eth_getCode'],
           ['symbol()', (method, params) => method === 'eth_call' && params[0].data === SELECTOR_SYMBOL],
-          ['name()', (method, params) => method === 'eth_call' && params[0].data === SELECTOR_NAME, true],
+          ['name()', (method, params) => method === 'eth_call' && params[0].data === SELECTOR_NAME],
         ]) {
           const fetchImpl = async (url, init) => {
             const { method, params } = JSON.parse(init.body);
             if (isLimited(method, params)) return rpcError(-32005, 'limit exceeded');
-            if (symbolReverts && method === 'eth_call' && params[0].data === SELECTOR_SYMBOL) return rpcError(3, 'execution reverted');
             return healthy(url, init);
           };
           let r;

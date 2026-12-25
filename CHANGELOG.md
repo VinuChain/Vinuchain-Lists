@@ -211,6 +211,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `validate:onchain` falls back from `symbol()` to `name()` only when `symbol()` fails on chain or
   returns nothing, always with a warning. A `symbol()` that could not be read used to fall back too,
   and an empty one did so silently.
+- `validate:onchain` also compares `name()` when `symbol()` matches, and a mismatch is an error (issue
+  #197). A listed name may be the on-chain name plus exactly ` (Legacy)`. A token whose `name()` fails
+  on chain or returns nothing is accepted on `symbol()`, with a warning.
 - An outage that leaves a row, RPC URL or explorer URL unread is an error when the pull request adds
   or edits it, on every chain. Otherwise a token on another chain that could not be read is still a
   warning, which now says why. What was left unchecked is now a warning annotation on the run, and
