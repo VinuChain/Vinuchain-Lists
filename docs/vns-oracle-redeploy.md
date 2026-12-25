@@ -140,7 +140,7 @@ Also add each new contract's creation block to its row in `contracts/vns/info.js
 
 After the merge, everything on `main` works on the new oracle: the hourly updates, the health check and the watch. Without it, the hourly runs would go on updating the old oracle, and every update of the new one would have to be sent by hand from a branch.
 
-**What the watch does from then on:** it raises an alert once the new oracle's last update is 6 hours old, and the deployment counts as the first update. The next successful update closes the alert. Expect one in two cases:
+**What the watch does from then on:** it raises an alert once the new oracle's last update is 6 hours old, and the deployment counts as the first update. The next successful update closes the alert. It can happen in these situations:
 
 - **Step 1 was confirmed early by mistake:** the alert can come right after the merge. It says that the price has expired and that registrations don't work. The first part is true, but the old controller still works, and the update by hand fixes the price.
 - **Only the update by hand has arrived:** the alert comes from about T + 6 h 45 min. It is right: no update has come by itself yet. See the decision point.
