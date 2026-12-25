@@ -115,4 +115,12 @@ The deploy ran on a local fork of chain 206 at block 1,766,547, with the admin a
 
 - With revoking and with keeping, every transaction succeeded and all four addresses matched the nonces.
 - `update-vns-oracle.js --send`, run as the updater, wrote a price to the new oracle one hour later.
-- That rehearsal used the deploy script's order, which revokes before the ownership transfer, and it also moved the premium oracle. **This packet's own order and the signing page still have to be rehearsed on a fork before the owner signs.**
+- That rehearsal used the deploy script's order, which revokes before the ownership transfer, and it also moved the premium oracle.
+
+**This packet, in its own order and through the signing page,** ran on a fork at block 1,766,747 in [GitHub Actions](https://github.com/VinuChain/Vinuchain-Lists/actions/runs/51771158246), at c2f7800. A stand-in wallet passed the page's requests to the fork.
+
+- All 13 steps succeeded in order. The page refused a wrong account, chain or nonce, and it refused step 10 until the updater had written.
+- The real update script wrote to the new oracle after step 9, and a test name was registered on the new controller.
+- Rollback A, rollback B, and B followed by A each left the right controllers working.
+
+**Rehearse again after any change to `packet.js`, `sign.html` or the packet. The run on the pull request's final version is the one that counts.** A stand-in wallet can't show how a real one behaves, so the owner's wallet check above is still needed.

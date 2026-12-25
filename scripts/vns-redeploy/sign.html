@@ -93,7 +93,10 @@ $('go').onclick = async () => {
     }
     say(`Check step ${next.step} in your wallet, then confirm it.`);
     const { to, data, value } = next;
-    const hash = await rpc('eth_sendTransaction', [{ from: admin, to, data, value }]);
+    const tx = { from: admin, to, data, value };
+    // 25% above the estimate: the exact figure can be too low, and unused gas isn't charged.
+    tx.gas = `0x${Math.ceil(Number(await rpc('eth_estimateGas', [tx])) * 1.25).toString(16)}`;
+    const hash = await rpc('eth_sendTransaction', [tx]);
     say(`Sent ${hash}\nWaiting for it to be mined…`);
     let receipt;
     while (!(receipt = await rpc('eth_getTransactionReceipt', [hash]))) await new Promise((r) => setTimeout(r, 2000));
