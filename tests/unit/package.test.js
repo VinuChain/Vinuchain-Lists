@@ -29,6 +29,55 @@ describe('@vinu/registry package', function () {
   const model = loadRegistry(ROOT);
 
   describe('loader', () => {
+    it('lists the staking, payback and EntryPoint rows (#133)', () => {
+      const rows = model.projects.vinuchain.contracts;
+      const row = (name, chainId, generation = 'current') =>
+        rows.filter(c => c.name === name && c.chainId === chainId && c.generation === generation);
+      for (const [chainId, address] of [
+        [207, '0xb914a0b16111BaB228ae6214e6E1FD4a5EaE877C'],
+        [206, '0x6b39bcd174DddF5A17d065822BDC43353eB6112A'],
+      ]) {
+        const [info] = row('StakerInfo', chainId);
+        expect(info.address).to.equal(address);
+        expect(info.codeHash).to.equal('0xf3e1867d3e6e8e16196a59be838a510eabf05d5fe7081733d32fafc20171f9c5');
+      }
+      // SFC: the same cycle-165 code on both chains.
+      expect(row('SFC', 206)[0].codeHash).to.equal(row('SFC', 207)[0].codeHash);
+      // Mainnet Quota V1: tagged by deployment month (its creation blocks are in 2024-05).
+      const [proxy] = row('OptimizedTransparentUpgradeableProxy', 207, 'legacy-2024-05');
+      expect(proxy.address).to.equal('0x1c4269fBBD4a8254F69383eeF6aF720bCD0aCda6');
+      const [impl] = row('QuotaContract', 207, 'legacy-2024-05');
+      expect(impl.address).to.equal('0x9D6Aa03a8D4AcF7b43c562f349Ee45b3214c3bbF');
+      expect(proxy.implCodeHash).to.equal(impl.codeHash);
+      // The superseded testnet PaybackV2 has its own artifact and generation.
+      const [old] = row('QuotaContractV2', 206, 'legacy-2026-05');
+      expect(old.artifact).to.equal('QuotaContractV2Legacy202605');
+      expect(model.abis.vinuchain.QuotaContractV2Legacy202605.map(e => e.name)).to.not.include('unstakeFor');
+      expect(old.address).to.equal('0xdEA4687FDBA2528d1b30222e199c90b63AF8c850');
+      expect(row('EntryPoint', 206).map(c => c.address)).to.deep.equal(['0x0000000071727De22E5E9d8BAf0edAc6f37da032']);
+      expect(row('EntryPoint', 207)).to.have.length(0);
+    });
+
+    it('carries deployBlock only where it is recorded', () => {
+      const withBlock = Object.values(model.projects)
+        .flatMap(p => p.contracts)
+        .filter(c => c.deployBlock !== undefined)
+        .map(c => [c.name, c.chainId, c.deployBlock]);
+      expect(withBlock).to.deep.equal([
+        ['StakerInfo', 207, 18],
+        ['StakerInfo', 206, 14],
+        ['OptimizedTransparentUpgradeableProxy', 206, 320230],
+        ['QuotaContract', 206, 320229],
+        ['OptimizedTransparentUpgradeableProxy', 207, 763003],
+        ['QuotaContract', 207, 763001],
+        ['QuotaContractV2', 206, 1457620],
+        ['QuotaContractV2', 206, 1459977],
+        ['QuotaContractV2', 207, 14616227],
+      ]);
+      const sfc = model.projects.vinuchain.contracts.find(c => c.name === 'SFC');
+      expect(sfc).to.not.have.property('deployBlock');
+    });
+
     it('loads one token per tokens/0x* directory, all verified', () => {
       const dirs = fs.readdirSync(path.join(ROOT, 'tokens')).filter(d => d.startsWith('0x'));
       expect(model.tokens).to.have.length(dirs.length);
@@ -406,12 +455,14 @@ describe('@vinu/registry package', function () {
     const abi = ['a', 'b', 'c', 'd'].map(fn);
     const codeWith = names => asm(SELECTOR, cases(names), REVERT, BODY);
 
-    function run(contracts, codes, storage = {}, options = {}) {
+    // `blockNumber` answers the nth eth_blockNumber call (from 1).
+    function run(contracts, codes, storage = {}, { blockNumber = () => '0x1', ...options } = {}) {
+      let blockNumberCalls = 0;
       const fetchImpl = async (url, init) => {
         const { method, params } = JSON.parse(init.body);
         let result;
         if (method === 'eth_chainId') result = '0xcf';
-        else if (method === 'eth_blockNumber') result = '0x1';
+        else if (method === 'eth_blockNumber') result = blockNumber(++blockNumberCalls);
         else if (method === 'eth_getCode') result = codes[params[0].toLowerCase()] || '0x';
         else if (method === 'eth_getStorageAt') result = storage[params[0].toLowerCase()] || '0x' + '0'.repeat(64);
         else throw new Error(`unexpected ${method}`);
@@ -427,10 +478,56 @@ describe('@vinu/registry package', function () {
       const warnings = [];
       return pv
         .checkRegistryLive(model, { fetchImpl, paceMs: 0, warn: w => warnings.push(w), ...options })
-        .then(errors => ({ errors, warnings }));
+        .then(errors => ({ errors, warnings, blockNumberCalls }));
     }
     const row = (address, code, extra = {}) => ({
       name: 'X', artifact: 'X', chainId: 207, address, codeHash: keccak256(code), ...extra,
+    });
+
+    it('rejects a deployBlock after the chain head, and reads the head only when a row has one', async () => {
+      // The fake chain's head is block 1.
+      const code = codeWith(['a', 'b', 'c', 'd']);
+      const A = '0x' + '0a'.repeat(20);
+      const B = '0x' + '0b'.repeat(20);
+      // Without a deployBlock, the head is read only by the RPC probes; with any number of them,
+      // once more for the chain, not once per row.
+      const none = await run([row(A, code), row(B, code)], { [A]: code, [B]: code });
+      expect(none.errors).to.deep.equal([]);
+      const ok = await run([row(A, code, { deployBlock: 1 }), row(B, code, { deployBlock: 1 })], { [A]: code, [B]: code });
+      expect(ok.errors).to.deep.equal([]);
+      expect(ok.blockNumberCalls).to.equal(none.blockNumberCalls + 1);
+      const one = await run([row(A, code, { deployBlock: 1 }), row(B, code)], { [A]: code, [B]: code });
+      expect(one.errors).to.deep.equal([]);
+      expect(one.blockNumberCalls).to.equal(none.blockNumberCalls + 1);
+      const late = await run([row(A, code, { deployBlock: 2 })], { [A]: code });
+      expect(late.errors).to.deep.equal([`t/X ${A} (chain 207): deployBlock 2 is after the chain head 1`]);
+    });
+
+    it('does not log a row with a bad deployBlock as ok, and still checks its code and ABI', async () => {
+      const code = codeWith(['a', 'b', 'c', 'd']);
+      const A = '0x' + '0a'.repeat(20);
+      const B = '0x' + '0b'.repeat(20);
+      const lines = [];
+      await run([row(A, code, { deployBlock: 2 }), row(B, code, { deployBlock: 1 })], { [A]: code, [B]: code }, {}, { log: l => lines.push(l) });
+      expect(lines).to.not.include(`ok   t/X ${A} (chain 207)`);
+      expect(lines).to.include(`ok   t/X ${B} (chain 207)`);
+      expect(lines.filter(l => l === 'ok   t/X ABI 4/4 selectors (chain 207)')).to.have.length(2);
+      const both = await run([row(A, code, { deployBlock: 2, codeHash: '0x' + '00'.repeat(32) })], { [A]: code });
+      expect(both.errors).to.have.length(2);
+    });
+
+    it('stops on a malformed chain head rather than comparing deployBlock with NaN', async () => {
+      const code = codeWith(['a', 'b', 'c', 'd']);
+      const A = '0x' + '0a'.repeat(20);
+      const probes = (await run([row(A, code)], { [A]: code })).blockNumberCalls;
+      const failure = blockNumber => run([row(A, code, { deployBlock: 1 })], { [A]: code }, {}, { blockNumber }).then(() => null, e => e);
+      // Good for the probes, malformed when the head is read.
+      const late = await failure(n => (n > probes ? '0x' : '0x1'));
+      expect(late.message).to.equal('expected hex quantity, got "0x"');
+      expect(late.checking).to.equal('the chain 207 head block');
+      // Malformed from the start: the endpoint fails its health check.
+      const early = await failure(() => '0x');
+      expect(early.message).to.match(/failed health checks: .*expected hex quantity, got "0x"/);
     });
 
     it('probes every chain\'s RPCs against its own chain ID (Neon substitute R1 2)', async () => {
@@ -685,7 +782,8 @@ module.exports = fakeFetch;
       const T = '0x8888888888888888888888888888888888888888';
       const U = '0x9999999999999999999999999999999999999999';
       // Answers by URL: the testnet fallback is testnet-rpc.vinuchain.org; any other URL is mainnet.
-      function runBoth(rows, codes, { testnetChainId = '0xce', testnetDown = false, testnetFailAt, failMethod = 'eth_getCode', testStorage = {}, extra = {} } = {}) {
+      function runBoth(rows, codes, { testnetChainId = '0xce', testnetBlock = () => '0x1', testnetRpcUrls = [], testnetDown = false, testnetFailAt, failMethod = 'eth_getCode', testStorage = {}, extra = {} } = {}) {
+        let testnetBlockCalls = 0;
         const fetchImpl = async (url, init) => {
           const testnet = /testnet/.test(url);
           if (testnet && testnetDown) throw new Error('ECONNREFUSED');
@@ -694,14 +792,14 @@ module.exports = fakeFetch;
           if (testnet && method === failMethod && params[0].toLowerCase() === testnetFailAt) throw new Error('ECONNRESET');
           let result;
           if (method === 'eth_chainId') result = testnet ? testnetChainId : '0xcf';
-          else if (method === 'eth_blockNumber') result = '0x1';
+          else if (method === 'eth_blockNumber') result = testnet ? testnetBlock(++testnetBlockCalls) : '0x1';
           else if (method === 'eth_getCode') result = (testnet ? codes.test : codes.main)[params[0].toLowerCase()] || '0x';
           else if (method === 'eth_getStorageAt') result = (testnet && testStorage[params[0].toLowerCase()]) || '0x' + '0'.repeat(64);
           else throw new Error(`unexpected ${method}`);
           return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
         };
         const model = {
-          chains: [{ id: 207, rpcUrls: [], contracts: {} }, { id: 206, rpcUrls: [], contracts: {} }],
+          chains: [{ id: 207, rpcUrls: [], contracts: {} }, { id: 206, rpcUrls: testnetRpcUrls, contracts: {} }],
           projects: { t: { contracts: rows } },
           abis: { t: { X: abi } },
           blacklistedTokens: [],
@@ -924,6 +1022,41 @@ module.exports = fakeFetch;
         expect(ok.errors).to.deep.equal([]);
       });
 
+      it('errors, not an outage warning, when a testnet probe answer is malformed or oversized', async () => {
+        for (const [opts, message] of [
+          [{ testnetChainId: '0x' }, 'eth_chainId: expected hex quantity, got "0x"'],
+          [{ testnetChainId: '0x20000000000000' }, 'eth_chainId: expected hex quantity, got "0x20000000000000"'],
+          [{ testnetBlock: () => '0x' }, 'eth_blockNumber: expected hex quantity, got "0x"'],
+        ]) {
+          const { errors, warnings } = await runBoth([testRow(T, codeWith(['a']))], { test: {}, main: {} }, { ...opts, testnetRpcUrls: ['https://testnet.invalid'] });
+          // One for the RPC the registry lists, one for the rows that could not be checked.
+          expect(errors, message).to.have.length(2);
+          expect(errors[0]).to.equal(`chain 206 rpcUrl https://testnet.invalid: ${message}`);
+          expect(errors[1]).to.match(/^chain 206: all RPC endpoints for chain 206 failed/).and.include(message);
+          expect(warnings, message).to.deep.equal([]);
+        }
+      });
+
+      it('stops the run when only the testnet head read is malformed', async () => {
+        const thrown = await runBoth([testRow(T, codeWith(['a']), { deployBlock: 1 })], { test: {}, main: {} }, { testnetBlock: n => (n > 1 ? '0x' : '0x1') }).then(() => null, e => e);
+        expect(thrown.message).to.equal('expected hex quantity, got "0x"');
+        expect(thrown.checking).to.equal('the chain 206 head block');
+      });
+
+      it('treats a refused testnet head read as an outage: a warning, or an error in strict mode', async () => {
+        // The probe's block read answers; the head read after it is refused.
+        const testnetBlock = n => { if (n > 1) throw new Error('ECONNREFUSED'); return '0x1'; };
+        const rows = [testRow(T, codeWith(['a']), { deployBlock: 1 })];
+        const loose = await runBoth(rows, { test: {}, main: {} }, { testnetBlock });
+        expect(loose.errors).to.deep.equal([]);
+        expect(loose.warnings).to.have.length(1);
+        expect(loose.warnings[0]).to.include('chain 206').and.include('ECONNREFUSED');
+        const strict = await runBoth(rows, { test: {}, main: {} }, { testnetBlock, extra: { strictTestnet: true } });
+        expect(strict.errors).to.have.length(1);
+        expect(strict.errors[0]).to.include('chain 206').and.include('ECONNREFUSED');
+        expect(strict.warnings).to.deep.equal([]);
+      });
+
       it('errors when the testnet RPC answers another chain', async () => {
         const { errors, warnings } = await runBoth([testRow(T, codeWith(['a']))], { test: {}, main: {} }, { testnetChainId: '0xcf' });
         expect(warnings).to.deep.equal([]);
@@ -1121,10 +1254,14 @@ module.exports = fakeFetch;
     });
 
     it('keeps superseded deployments out of the current generation', () => {
-      // Testnet quota: only PaybackV2 is current; the 2024-04 proxy and implementation are legacy.
+      // Testnet: SFC, StakerInfo and EntryPoint are current, and of the quota rows only PaybackV2.
       expect(lib.getContracts('vinuchain', { chainId: 206, generation: 'current' }).map(c => c.name)).to.deep.equal([
-        'QuotaContractV2',
+        'SFC', 'StakerInfo', 'QuotaContractV2', 'EntryPoint',
       ]);
+      // The superseded 2026-05 testnet V2 stays out of the current generation.
+      expect(lib.getContracts('vinuchain', { chainId: 206, generation: 'legacy-2026-05' }).map(c => c.name)).to.include(
+        'QuotaContractV2'
+      );
       // VNS: the pause-enabled controller is current; the pre-F3 one is legacy.
       expect(lib.getContract('vns', 'VNSRegistrarController', { chainId: 206 }).address).to.equal(
         '0x3Ab5bfC6486395Ee144b8014da6590DF5b760aC6'
@@ -1147,6 +1284,19 @@ module.exports = fakeFetch;
         cwd: ROOT, encoding: 'utf8', stdio: 'pipe', env: { ...env, VINU_REGISTRY_SKIP_PREPARE: '1' },
       });
       expect(skipped).to.equal('');
+    });
+
+    it('ships THIRD_PARTY_NOTICES.md and every licence text it links to', function () {
+      this.timeout(60000);
+      // --ignore-scripts: list what `files` selects without rebuilding lib/.
+      const out = execFileSync('npm pack --dry-run --json --ignore-scripts', { cwd: ROOT, encoding: 'utf8', stdio: 'pipe', shell: true });
+      const shipped = new Set(JSON.parse(out)[0].files.map(f => f.path.replace(/\\/g, '/')));
+      expect(pkg.license).to.equal('SEE LICENSE IN THIRD_PARTY_NOTICES.md');
+      expect(shipped.has('THIRD_PARTY_NOTICES.md'), 'THIRD_PARTY_NOTICES.md').to.equal(true);
+      const notices = fs.readFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+      const linked = [...new Set(notices.match(/LICENSES\/[A-Za-z0-9.-]+\.txt/g))];
+      expect(linked).to.have.length.of.at.least(3);
+      for (const file of linked) expect(shipped.has(file), file).to.equal(true);
     });
 
     it('type-checks a consumer: const ABIs and literal addresses', () => {

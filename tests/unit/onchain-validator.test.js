@@ -139,6 +139,15 @@ describe('on-chain validator', () => {
     it('throws on non-hex', () => {
       expect(() => parseHexInt('18')).to.throw();
     });
+    it('parses a zero-padded ABI word and the largest exact number', () => {
+      expect(parseHexInt('0x' + '12'.padStart(64, '0'))).to.equal(18);
+      expect(parseHexInt('0x1fffffffffffff')).to.equal(Number.MAX_SAFE_INTEGER);
+    });
+    it('throws on an empty, malformed or inexact reply instead of returning NaN or part of it', () => {
+      for (const bad of ['0x', '0xzz', '0x1z', '0x1\n', ' 0x1', '0x20000000000000', '0x' + 'f'.repeat(64), '0x' + 'f'.repeat(300), 1, null, undefined]) {
+        expect(() => parseHexInt(bad), String(bad)).to.throw('expected hex quantity');
+      }
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -601,6 +610,22 @@ describe('on-chain validator', () => {
       const r = await runOnchainChecks({ tokens: [testnetToken], fetchImpl, log: silentLog });
       expect(r.errors).to.equal(1);
       expect(r.skippedChains).to.deep.equal([]);
+    });
+
+    it('HARD-ERRORS (not skip) when the testnet RPC answers with a malformed or oversized value', async () => {
+      const healthy = makeFetch({ chainId: 206 });
+      for (const [method, reply] of [['eth_chainId', '0x'], ['eth_chainId', '0x20000000000000'], ['eth_chainId', null], ['eth_blockNumber', '0x']]) {
+        const fetchImpl = async (url, init) => (JSON.parse(init.body).method === method
+          ? { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result: reply }) }
+          : healthy(url, init));
+        const r = await runOnchainChecks({ tokens: [testnetToken], fetchImpl, log: silentLog });
+        expect(r.errors, `${method} ${reply}`).to.equal(1);
+        expect(r.skippedChains, `${method} ${reply}`).to.deep.equal([]);
+      }
+      // The whole body is `null`: valid JSON with no result.
+      const r = await runOnchainChecks({ tokens: [testnetToken], fetchImpl: async () => ({ ok: true, status: 200, text: async () => 'null' }), log: silentLog });
+      expect(r.errors, 'null body').to.equal(1);
+      expect(r.skippedChains, 'null body').to.deep.equal([]);
     });
 
     it('fails testnet outage when ONCHAIN_STRICT_TESTNET is forced', async () => {

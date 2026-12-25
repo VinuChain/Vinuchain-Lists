@@ -35,15 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   EIP-1967 proxy check (the slot or the implementation's code) is an error on that row and the
   later rows are still checked (exit 1); an RPC listed for a chain that fails its probe is an
   error or warning like any other; an exception that stops the run (a failed mainnet read during
-  the checks, or malformed data anywhere else: code at a row's own address, an ABI that does not
-  parse, an undecodable fee-tier answer) makes the CLI print the error list, then the failure and
-  what was being checked, say the remaining checks did not run, and exit 2 (on mainnet, a failed
-  proxy-slot or implementation read used to be reported as one more error, exit 1; other failed
-  reads already exited 2, without the errors found before them);
-  contract rows on chain 206 with no chain 206 in `registry/chains.json` are an error; and an RPC
-  override list in which an endpoint tried before the healthy one answers another chain's ID is
-  an error for both live checks and for `npm run capture:codehashes`, which used to skip the
-  chain as an outage, not hidden by the healthy fallback;
+  the checks, or malformed data anywhere else: code at a row's own address, a chain head, an ABI
+  that does not parse, an undecodable fee-tier answer) makes the CLI print the error list, then
+  the failure and what was being checked, say the remaining checks did not run, and exit 2 (on
+  mainnet, a failed proxy-slot or implementation read used to be reported as one more error,
+  exit 1; other failed reads already exited 2, without the errors found before them); contract
+  rows on chain 206 with no chain 206 in `registry/chains.json` are an error; and an RPC
+  override list in which an endpoint tried before the healthy one answers another chain's ID, or
+  a malformed chain ID or block number, is an error for both live checks and for `npm run
+  capture:codehashes`, which used to skip the chain as an outage, not hidden by the healthy
+  fallback;
   ABIs with no contract row, such as `VinuSwapPool`,
   `TieredDiscount` and `WETH9`, are not compared). The validation, release and npm publish
   workflows run both live checks with a 3000 ms retry backoff (`ONCHAIN_RPC_RETRY_BASE_MS`), and
@@ -103,6 +104,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   endings and the npm dependencies (OpenZeppelin 3.4.2, v3-core 1.0.1) as published (the
   metadata hash depends on them), it reproduces the deployed runtime code byte for byte.
   `vinuswapDeployments['legacy-2024-06'].controller` is now set.
+- VinuChain core rows the staking and payback pages read: SFC and StakerInfo on testnet,
+  StakerInfo on mainnet, the mainnet Quota/Payback V1 proxy and implementation
+  (`legacy-2024-05`), the superseded testnet QuotaContractV2 (`legacy-2026-05`, artifact
+  `QuotaContractV2Legacy202605`) and the testnet ERC-4337 EntryPoint v0.7, with sources and
+  evidence in `contracts/vinuchain/README.md`.
+- Optional `deployBlock` on contract entries (the creation transaction's block), passed through
+  to the package and checked against the chain head by `validate:package:live`; set on every
+  VinuChain core row whose creation transaction is known (StakerInfo, both Quota V1 proxies and
+  implementations, and all three QuotaContractV2 rows).
+- `THIRD_PARTY_NOTICES.md` and `LICENSES/` (shipped in the package): the origin and licence of
+  third-party sources, starting with `StakerInfo.sol` (MIT, block42),
+  `OptimizedTransparentUpgradeableProxy.sol` (MIT, hardhat-deploy) and `EntryPoint.sol`
+  (GPL-3.0), with the OpenZeppelin code in the first two credited. The repo's MIT licence does
+  not cover a file whose SPDX header names another licence; the remaining such files are tracked
+  in #146. The release archive carries both and `LICENSE`, and a change to them cuts a release.
 
 ### Changed
 
@@ -113,6 +129,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   addresses, `www.vinuswap.org` and upper-case host names out.
 - VinuSwap roles (`contractRoles`) resolve by contract name in each generation rather than by
   artifact, so a row with its own artifact still fills its role.
+- The on-chain checks accept only a whole, exact hex number as a chain ID, block number or
+  `decimals()` value: an empty (`0x`), malformed or oversized reply is an error naming it. An RPC
+  endpoint that gives one as its chain ID or block number fails its probe as one on the wrong
+  chain does: an error on testnet too, not a tolerated outage, even with a healthy fallback after
+  it.
+- The package's `license` field is now `SEE LICENSE IN THIRD_PARTY_NOTICES.md` (was `MIT`),
+  because the package ships GPL-3.0 and third-party MIT sources next to the repo's own MIT
+  content.
 - The EIP-1967 implementation slot is read strictly by `validate:onchain`,
   `validate:package:live` and `npm run capture:codehashes` (`parseEip1967Slot`): only an all-zero
   slot means "not a proxy", and any other answer must be 32 bytes with the upper 12 zero. A short,
@@ -162,6 +186,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI and publishing set `package-manager-cache: false` on `actions/setup-node`: the
   `devEngines.packageManager` field would otherwise turn npm caching on, including in the
   publish job. The VNS oracle workflows keep their explicit `cache: 'npm'`.
+- The VNS oracle updates are scheduled every hour (testnet was every four hours, mainnet every
+  three). GitHub skips many scheduled runs: in 90 days, 14 gaps of over 12 hours between testnet
+  updates had no failed run (#158).
 - `scripts/deploy-vns-oracle-stack.js` maps the price source to its on-chain tag (at most 32
   bytes), as the updater does. The deploy used to revert with `SourceTooLong()` whenever the pool
   was advisory and its price deviated from CoinGecko's by more than the cap (#156).
@@ -171,6 +198,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `npm run finalize:vinuchain-quota` and its script: a one-off that rewrote
+  `contracts/vinuchain/info.json` and would now delete or overwrite the mainnet and superseded
+  testnet quota rows.
 - `scripts/deploy-vns-controller-with-pause.js`, the one-off testnet controller swap. The swap is
   done, and `deployment-testnet.json` and `info.json` match the chain. As last shipped (main at
   01c4509), it called `addController` on NameWrapper, ReverseRegistrar and

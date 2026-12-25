@@ -2,10 +2,10 @@ name: Update VNS VC/USD Oracle
 
 on:
   schedule:
-    # Every 4 hours at :17 past the hour. The updater reads the live maxAge
-    # from deployment metadata by default, and this cadence also leaves a
-    # three-run buffer under the hardened 12h deployment default.
-    - cron: '17 */4 * * *'
+    # Hourly, because GitHub skips many scheduled runs: on the old 4-hourly
+    # schedule, 14 gaps of over 12h in 90 days had no failed run (#158). 12h
+    # is the longest maxAge the hardened oracle allows.
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       mode:

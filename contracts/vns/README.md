@@ -114,7 +114,7 @@ only as provenance. Public registration should remain disabled on
 vinuchain.org until the full stack is reviewed and approved for public launch.
 
 `.github/workflows/vns-oracle-update.yml` runs the VC/USD updater automatically
-every four hours at 17 minutes past the hour. The scheduled run performs the
+every hour at 17 minutes past the hour. The scheduled run performs the
 same guarded price resolution and then submits
 `VinuUsdOracle.setLatestAnswer(...)` using the `VNS_ORACLE_PRIVATE_KEY`
 repository secret. Manual workflow dispatch defaults to dry-run mode, with an
