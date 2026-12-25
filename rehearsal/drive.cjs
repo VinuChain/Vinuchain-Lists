@@ -319,6 +319,7 @@ async function main() {
     rollback: { hash: '#rollback', from: ADMIN, steps: packet.rollback, signed: [] },
   };
   let run = runs.redeploy;
+  const asked = []; // what the page said when it asked the wallet
   async function wallet(method, params) {
     if (method === 'eth_requestAccounts') return [faults.account ?? run.from];
     if (method === 'eth_chainId' && faults.chain) return faults.chain;
@@ -327,6 +328,7 @@ async function main() {
       assert.ok(READS.has(method) || method === 'eth_estimateGas', `the page asked for ${method}`);
       return post(FORK, method, params);
     }
+    asked.push(await page.$eval('#status', (element) => element.textContent));
     if (faults.reject) throw 'User rejected the request.'; // some wallets reject with a plain string
     const step = run.steps[run.signed.length];
     const { gas, value, ...tx } = params[0];
@@ -552,6 +554,7 @@ async function main() {
     await later(61);
     assert.match(await press(), /^1 of 2 steps done/);
     await signTo(2);
+    assert.equal(asked.filter((line) => /It sends 1\d\d\d\.\d+ VC/.test(line)).length, 1, 'the page must show what the registration sends');
     assert.ok(same(await at(REGISTRARS[0]).ownerOf(BigInt(id(packet.testName.label))), BUYER));
     console.log(`  spent with gas: ${before - BigInt(await fork('eth_getBalance', BUYER, 'latest'))} wei`);
     await load(runs.testName);
