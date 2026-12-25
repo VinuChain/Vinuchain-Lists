@@ -215,7 +215,9 @@ function redactUrl(url) {
 
 /**
  * Probe an RPC endpoint: confirm its eth_chainId matches and it answers
- * eth_blockNumber with a block number. Returns the verified url on success; throws otherwise.
+ * eth_blockNumber with a block number. An endpoint that answers, but with another chain's ID or a
+ * malformed value, is not an outage: its error carries `badAnswer`, so the caller can keep it
+ * fatal even for testnet. Returns the verified url on success; throws otherwise.
  */
 async function probeEndpoint(url, expectedChainId, fetchImpl, timeoutMs) {
   if (!VALID_CHAIN_IDS.includes(expectedChainId)) {
@@ -224,15 +226,23 @@ async function probeEndpoint(url, expectedChainId, fetchImpl, timeoutMs) {
       `(allowed: ${VALID_CHAIN_IDS.join(', ')})`
     );
   }
-  const chainId = parseHexInt(await rawJsonRpc(url, 'eth_chainId', [], fetchImpl, timeoutMs));
+  const read = async method => {
+    const reply = await rawJsonRpc(url, method, [], fetchImpl, timeoutMs);
+    try {
+      return parseHexInt(reply);
+    } catch (e) {
+      const err = new Error(`${method}: ${e.message}`);
+      err.badAnswer = true;
+      throw err;
+    }
+  };
+  const chainId = await read('eth_chainId');
   if (chainId !== expectedChainId) {
-    // A reachable endpoint answering with the WRONG chain is a misconfiguration,
-    // not an outage — flag it so the caller can keep it fatal even for testnet.
     const err = new Error(`RPC ${redactUrl(url)} is chain ${chainId}; expected ${expectedChainId}`);
-    err.chainMismatch = true;
+    err.badAnswer = true;
     throw err;
   }
-  await blockNumber(url, fetchImpl, timeoutMs);
+  await read('eth_blockNumber');
   return url;
 }
 
@@ -240,7 +250,7 @@ async function probeEndpoint(url, expectedChainId, fetchImpl, timeoutMs) {
  * Resolve a healthy, chain-ID-verified RPC URL for a chain, walking the
  * configured fallback list. Throws with all failure reasons if none pass, and
  * also when an endpoint tried before the healthy one answered another chain's
- * ID: a misconfigured list must not pass because a later fallback is healthy
+ * ID or a malformed value: a misconfigured list must not pass because a later fallback is healthy
  * (Neon substitute review of #131, 4). Fallbacks after the healthy endpoint
  * are not probed.
  */
@@ -250,25 +260,25 @@ async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
     throw new Error(`no RPC URL configured for chain ${chainId}`);
   }
   const failures = [];
-  let sawChainMismatch = false;
+  let sawBadAnswer = false;
   for (const url of urls) {
     let healthy;
     try {
       healthy = await probeEndpoint(url, chainId, fetchImpl, timeoutMs);
     } catch (e) {
-      if (e.chainMismatch) sawChainMismatch = true;
+      if (e.badAnswer) sawBadAnswer = true;
       failures.push(`${redactUrl(url)}: ${e.message}`);
       continue;
     }
-    if (!sawChainMismatch) return healthy;
+    if (!sawBadAnswer) return healthy;
     const err = new Error(`RPC list for chain ${chainId} is misconfigured: ${failures.join('; ')}`);
-    err.chainMismatch = true;
+    err.badAnswer = true;
     throw err;
   }
   const err = new Error(`all RPC endpoints for chain ${chainId} failed health checks: ${failures.join('; ')}`);
-  // If any endpoint answered with the wrong chainId, this is a config error,
+  // If any endpoint answered wrongly, this is a config or data error,
   // not an outage — propagate the flag so testnet tolerance does not hide it.
-  if (sawChainMismatch) err.chainMismatch = true;
+  if (sawBadAnswer) err.badAnswer = true;
   throw err;
 }
 
@@ -655,10 +665,10 @@ async function runOnchainChecks(options) {
       rpcUrl = await resolveCheckedRpc(chainId, fetchImpl, timeoutMs);
     } catch (e) {
       // Tolerance is for testnet RPC *unreachability* only. A reachable
-      // endpoint answering with the wrong chainId is a misconfiguration and
+      // endpoint answering with the wrong chainId or a malformed value
       // stays fatal even on testnet — otherwise a mis-set TESTNET_RPC_URL
       // pointing at mainnet would silently skip every 206 check and pass.
-      const tolerate = chainId === TESTNET_CHAIN_ID && !strictTestnet && !e.chainMismatch;
+      const tolerate = chainId === TESTNET_CHAIN_ID && !strictTestnet && !e.badAnswer;
       if (tolerate) {
         skippedChains.push(chainId);
         warnings++;
@@ -669,8 +679,8 @@ async function runOnchainChecks(options) {
         );
         continue;
       }
-      if (e.chainMismatch) {
-        (log.error || log.log)(`\n❌ Chain ${chainId} RPC is misconfigured (answered for a different chain): ${e.message}`);
+      if (e.badAnswer) {
+        (log.error || log.log)(`\n❌ Chain ${chainId} RPC is misconfigured (an endpoint answered another chain's ID or a malformed value): ${e.message}`);
       } else {
         (log.error || log.log)(`\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`);
       }

@@ -612,6 +612,18 @@ describe('on-chain validator', () => {
       expect(r.skippedChains).to.deep.equal([]);
     });
 
+    it('HARD-ERRORS (not skip) when the testnet RPC answers with a malformed or oversized value', async () => {
+      const healthy = makeFetch({ chainId: 206 });
+      for (const [method, reply] of [['eth_chainId', '0x'], ['eth_chainId', '0x20000000000000'], ['eth_chainId', null], ['eth_blockNumber', '0x']]) {
+        const fetchImpl = async (url, init) => (JSON.parse(init.body).method === method
+          ? { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result: reply }) }
+          : healthy(url, init));
+        const r = await runOnchainChecks({ tokens: [testnetToken], fetchImpl, log: silentLog });
+        expect(r.errors, `${method} ${reply}`).to.equal(1);
+        expect(r.skippedChains, `${method} ${reply}`).to.deep.equal([]);
+      }
+    });
+
     it('fails testnet outage when ONCHAIN_STRICT_TESTNET is forced', async () => {
       const fetchImpl = makeFetch({ failChainId: true });
       const r = await runOnchainChecks({

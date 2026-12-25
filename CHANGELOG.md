@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   EIP-1967 proxy check (the slot or the implementation's code) is an error on that row and the
   later rows are still checked (exit 1); an RPC listed for a chain that fails its probe is an
   error or warning like any other; an exception that stops the run (a failed mainnet read during
-  the checks, or malformed data anywhere else: code at a row's own address, an ABI that does not
+  the checks, or malformed data anywhere else: code at a row's own address, a chain head, an ABI that does not
   parse, an undecodable fee-tier answer) makes the CLI print the error list, then the failure and
   what was being checked, say the remaining checks did not run, and exit 2 (on mainnet, a failed
   proxy-slot or implementation read used to be reported as one more error, exit 1; other failed
@@ -128,8 +128,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - VinuSwap roles (`contractRoles`) resolve by contract name in each generation rather than by
   artifact, so a row with its own artifact still fills its role.
 - The on-chain checks accept only a whole, exact hex number as a chain ID, block number or
-  `decimals()` value: an empty (`0x`), malformed or oversized reply is an error naming it, and an
-  RPC endpoint with such a block number fails its health check.
+  `decimals()` value: an empty (`0x`), malformed or oversized reply is an error naming it. An RPC
+  endpoint that gives one as its chain ID or block number fails its probe as one on the wrong
+  chain does: an error on testnet too, not a tolerated outage, even with a healthy fallback after
+  it.
 - The package's `license` field is now `SEE LICENSE IN THIRD_PARTY_NOTICES.md` (was `MIT`),
   because the package ships GPL-3.0 and third-party MIT sources next to the repo's own MIT
   content.

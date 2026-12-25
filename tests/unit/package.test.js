@@ -782,7 +782,8 @@ module.exports = fakeFetch;
       const T = '0x8888888888888888888888888888888888888888';
       const U = '0x9999999999999999999999999999999999999999';
       // Answers by URL: the testnet fallback is testnet-rpc.vinuchain.org; any other URL is mainnet.
-      function runBoth(rows, codes, { testnetChainId = '0xce', testnetDown = false, testnetFailAt, failMethod = 'eth_getCode', testStorage = {}, extra = {} } = {}) {
+      function runBoth(rows, codes, { testnetChainId = '0xce', testnetBlock = () => '0x1', testnetRpcUrls = [], testnetDown = false, testnetFailAt, failMethod = 'eth_getCode', testStorage = {}, extra = {} } = {}) {
+        let testnetBlockCalls = 0;
         const fetchImpl = async (url, init) => {
           const testnet = /testnet/.test(url);
           if (testnet && testnetDown) throw new Error('ECONNREFUSED');
@@ -791,14 +792,14 @@ module.exports = fakeFetch;
           if (testnet && method === failMethod && params[0].toLowerCase() === testnetFailAt) throw new Error('ECONNRESET');
           let result;
           if (method === 'eth_chainId') result = testnet ? testnetChainId : '0xcf';
-          else if (method === 'eth_blockNumber') result = '0x1';
+          else if (method === 'eth_blockNumber') result = testnet ? testnetBlock(++testnetBlockCalls) : '0x1';
           else if (method === 'eth_getCode') result = (testnet ? codes.test : codes.main)[params[0].toLowerCase()] || '0x';
           else if (method === 'eth_getStorageAt') result = (testnet && testStorage[params[0].toLowerCase()]) || '0x' + '0'.repeat(64);
           else throw new Error(`unexpected ${method}`);
           return { ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
         };
         const model = {
-          chains: [{ id: 207, rpcUrls: [], contracts: {} }, { id: 206, rpcUrls: [], contracts: {} }],
+          chains: [{ id: 207, rpcUrls: [], contracts: {} }, { id: 206, rpcUrls: testnetRpcUrls, contracts: {} }],
           projects: { t: { contracts: rows } },
           abis: { t: { X: abi } },
           blacklistedTokens: [],
@@ -1019,6 +1020,27 @@ module.exports = fakeFetch;
         process.env.VINUCHAIN_TESTNET_RPC_URL = 'https://testnet-ok.invalid,https://points-at-main.invalid';
         const ok = await runBoth([testRow(T, test[T])], { test, main: {} });
         expect(ok.errors).to.deep.equal([]);
+      });
+
+      it('errors, not an outage warning, when a testnet probe answer is malformed or oversized', async () => {
+        for (const [opts, message] of [
+          [{ testnetChainId: '0x' }, 'eth_chainId: expected hex quantity, got "0x"'],
+          [{ testnetChainId: '0x20000000000000' }, 'eth_chainId: expected hex quantity, got "0x20000000000000"'],
+          [{ testnetBlock: () => '0x' }, 'eth_blockNumber: expected hex quantity, got "0x"'],
+        ]) {
+          const { errors, warnings } = await runBoth([testRow(T, codeWith(['a']))], { test: {}, main: {} }, { ...opts, testnetRpcUrls: ['https://testnet.invalid'] });
+          // One for the RPC the registry lists, one for the rows that could not be checked.
+          expect(errors, message).to.have.length(2);
+          expect(errors[0]).to.equal(`chain 206 rpcUrl https://testnet.invalid: ${message}`);
+          expect(errors[1]).to.match(/^chain 206: all RPC endpoints for chain 206 failed/).and.include(message);
+          expect(warnings, message).to.deep.equal([]);
+        }
+      });
+
+      it('stops the run when only the testnet head read is malformed', async () => {
+        const thrown = await runBoth([testRow(T, codeWith(['a']), { deployBlock: 1 })], { test: {}, main: {} }, { testnetBlock: n => (n > 1 ? '0x' : '0x1') }).then(() => null, e => e);
+        expect(thrown.message).to.equal('expected hex quantity, got "0x"');
+        expect(thrown.checking).to.equal('the chain 206 head block');
       });
 
       it('errors when the testnet RPC answers another chain', async () => {
