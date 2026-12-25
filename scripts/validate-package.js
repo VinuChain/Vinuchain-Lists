@@ -21,7 +21,7 @@
  *                                             eth_call. Then fetches each chain's explorer site,
  *                                             `<apiUrl>?module=stats&action=coinsupply` and
  *                                             `<restApiUrl>/stats`: each must answer 200 with no
- *                                             redirect, after retrying a 429, 502, 503, 504 or dropped
+ *                                             redirect, after retrying a 429, a 5xx or a dropped
  *                                             connection (a testnet outage, 5xx or 429 is a warning).
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL

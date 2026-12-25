@@ -7,6 +7,7 @@ import {
   getFeeTiers,
   getTickSpacing,
   getTokenStatus,
+  nativeCurrencyLogos,
   tokensBySymbol,
   vinuchain,
   vinuswapAddresses,
@@ -65,7 +66,9 @@ const rpc: 'https://rpc.vinuchain.org' = vinuchain.rpcUrls.default.http[0];
 const multicall: Address = vinuchain.contracts.multicall3.address;
 const explorerApi: 'https://mainnet.vinuexplorer.org/api' = vinuchain.blockExplorers.default.apiUrl;
 const explorerRest: 'https://mainnet.vinuexplorer.org/api/v2' = vinuchain.blockExplorers.default.restApiUrl;
-const nativeLogo: string = vinuchain.custom.nativeCurrencyLogoURI;
+const nativeLogo: string = nativeCurrencyLogos[vinuchain.id];
+// @ts-expect-error only the registry's chains have a logo
+nativeCurrencyLogos[1];
 // @ts-expect-error the logo is not part of viem's nativeCurrency
 vinuchain.nativeCurrency.logoURI;
 

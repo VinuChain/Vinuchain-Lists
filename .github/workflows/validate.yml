@@ -100,8 +100,9 @@ jobs:
     # job catches it, so it must gate merges. Flake tolerance lives inside the
     # validator, in the right places: testnet (206) outages are skipped with a
     # loud warning, and each chain probes multiple RPC endpoints before
-    # failing. A hard failure here means a real mismatch or a full mainnet RPC
-    # outage — both are reasons not to merge registry changes.
+    # failing. A hard failure here means a real mismatch, a full mainnet RPC
+    # outage or a mainnet explorer outage that outlasts the retries — all are
+    # reasons not to merge registry changes.
 
     steps:
       - name: Checkout code

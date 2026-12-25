@@ -28,6 +28,13 @@ const names = entry => ({
 describe('registry/chains.json (#134)', function () {
   const model = loadRegistry(ROOT);
   const chain = id => model.chains.find(c => c.id === id);
+  // An ethereum-lists entry's explorer is the one in the cached copy or the registry's own site.
+  // For 207 the copy still has the apex, which redirects to the registry's site, so correcting it
+  // upstream does not fail this repository's CI.
+  const explorerKnown = (id, entry) => {
+    const known = [...fixture(id).explorers, ...chain(id).blockExplorers].map(e => e.url);
+    return entry.explorers.length > 0 && entry.explorers.every(e => known.includes(e.url));
+  };
 
   describe('names match ethereum-lists', () => {
     for (const id of [207, 206]) {
@@ -57,17 +64,28 @@ describe('registry/chains.json (#134)', function () {
         const live = JSON.parse(text);
         const refresh = 'ethereum-lists changed: refresh tests/data/ethereum-lists, then align the registry';
         expect(names(live), refresh).to.deep.equal(names(fixture(id)));
-        expect(live.explorers, refresh).to.deep.equal(fixture(id).explorers);
+        expect(explorerKnown(id, live), `ethereum-lists eip155-${id} lists an unknown explorer: ${JSON.stringify(live.explorers)}`).to.equal(true);
         expect(names(chain(id))).to.deep.equal(names(live));
       });
     }
 
     it('differs from ethereum-lists only in the mainnet explorer host, which only redirects there', () => {
-      // ethereum-lists still lists the apex for 207; that is changed there separately.
-      expect(fixture(207).explorers.map(e => e.url)).to.deep.equal(['https://vinuexplorer.org']);
+      // The copy has the apex for 207, or the registry's site once upstream has changed it.
+      expect(fixture(207).explorers.map(e => e.url)).to.have.length(1);
+      expect(fixture(207).explorers[0].url).to.be.oneOf(['https://vinuexplorer.org', 'https://mainnet.vinuexplorer.org']);
       expect(chain(207).blockExplorers.map(e => e.url)).to.deep.equal(['https://mainnet.vinuexplorer.org']);
       expect(fixture(206).explorers.map(e => e.url)).to.deep.equal(chain(206).blockExplorers.map(e => e.url));
     });
+  });
+
+  it('accepts the cached or the registry explorer upstream, and no other', () => {
+    const entry = (...urls) => ({ explorers: urls.map(url => ({ url })) });
+    expect(explorerKnown(207, fixture(207))).to.equal(true);
+    expect(explorerKnown(207, entry('https://mainnet.vinuexplorer.org'))).to.equal(true);
+    expect(explorerKnown(206, entry('https://testnet.vinuexplorer.org'))).to.equal(true);
+    expect(explorerKnown(207, entry('https://testnet.vinuexplorer.org'))).to.equal(false);
+    expect(explorerKnown(207, entry('https://mainnet.vinuexplorer.org', 'https://other.example'))).to.equal(false);
+    expect(explorerKnown(207, entry())).to.equal(false);
   });
 
   describe('explorers and logo', () => {
@@ -92,7 +110,7 @@ describe('registry/chains.json (#134)', function () {
       expect(pv.checkChains(model, ROOT)).to.deep.equal([]);
     });
 
-    it('leaves no apex explorer URL in the registry, token entries, schemas, scripts, workflows or README', () => {
+    it('leaves no apex explorer URL in the registry, token entries, schemas, scripts, docs, workflows or README', () => {
       // Walks the files (no git needed, so it also runs in an exported copy).
       const apex = /\/\/(www\.)?vinuexplorer\.org/;
       const files = [];
@@ -102,7 +120,7 @@ describe('registry/chains.json (#134)', function () {
           if (entry.isDirectory()) { if (entry.name !== 'node_modules') walk(full); } else if (/\.(json|js|mjs|ts|md|ya?ml)$/.test(entry.name)) files.push(full);
         }
       };
-      for (const dir of ['registry', 'tokens', 'schemas', 'scripts', '.github']) walk(path.join(ROOT, dir));
+      for (const dir of ['registry', 'tokens', 'schemas', 'scripts', 'docs', '.github']) walk(path.join(ROOT, dir));
       for (const slug of fs.readdirSync(path.join(ROOT, 'contracts'))) {
         const info = path.join(ROOT, 'contracts', slug, 'info.json');
         if (fs.existsSync(info)) files.push(info);
@@ -172,6 +190,17 @@ describe('registry/chains.json (#134)', function () {
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
+    });
+
+    it('accepts only a real host name with an optional port as an explorer site', () => {
+      const schema = JSON.parse(fs.readFileSync(path.join(ROOT, 'schemas', 'chains.schema.json'), 'utf8'));
+      const site = schema.properties.chains.items.properties.blockExplorers.items.properties.url;
+      expect(site.$ref).to.equal('#/definitions/origin');
+      const pattern = new RegExp(schema.definitions.origin.pattern);
+      for (const url of ['https://.', 'https://-', 'https://localhost', 'https://a..example', 'https://-a.example', 'https://a-.example', 'https://a.example.', 'https://a.example:', 'https://a.example/', 'http://a.example']) {
+        expect(pattern.test(url), url).to.equal(false);
+      }
+      for (const url of ['https://mainnet.vinuexplorer.org', 'https://a-b.example:8443']) expect(pattern.test(url), url).to.equal(true);
     });
   });
 
@@ -254,15 +283,55 @@ describe('registry/chains.json (#134)', function () {
       }
     });
 
+    it('gives up on a request that never answers, after timeoutMs (10 seconds by default)', async () => {
+      const seen = [];
+      const hang = (url, { signal }) => new Promise((resolve, reject) => {
+        seen.push(url);
+        // Keeps the process alive: an AbortSignal's own timer does not.
+        const alive = setTimeout(() => reject(new Error('no timeout')), 5000);
+        signal.addEventListener('abort', () => { clearTimeout(alive); reject(signal.reason); });
+      });
+      const { errors, warnings } = await run(hang, { timeoutMs: 5, maxRetries: 0 });
+      expect(seen).to.have.length(6);
+      expect(errors).to.have.length(3);
+      expect(warnings).to.have.length(3);
+      for (const line of [...errors, ...warnings]) expect(line).to.match(/: unreachable: .*timeout/i).and.not.include('no timeout');
+
+      const original = AbortSignal.timeout;
+      const limits = [];
+      AbortSignal.timeout = (ms) => { limits.push(ms); return original.call(AbortSignal, ms); };
+      try {
+        await run(fakeFetch().fetchImpl);
+      } finally {
+        AbortSignal.timeout = original;
+      }
+      expect(limits).to.deep.equal(Array(6).fill(10_000));
+    });
+
+    it('rejects a 200 whose body is not JSON, or a quoted number, on either chain', async () => {
+      const { errors, warnings } = await run(fakeFetch({
+        [`${M}/api?module=stats&action=coinsupply`]: [200, '"123"'],
+        [`${M}/api/v2/stats`]: [200, '<html></html>'],
+        [`${T}/api?module=stats&action=coinsupply`]: [200, '<html></html>'],
+      }).fetchImpl);
+      expect(errors).to.deep.equal([
+        `chain 207 explorer ${M}/api?module=stats&action=coinsupply: answered 200 but not a bare JSON number: "\\"123\\""`,
+        `chain 207 explorer ${M}/api/v2/stats: answered 200 but not a JSON object: "<html></html>"`,
+        `chain 206 explorer ${T}/api?module=stats&action=coinsupply: answered 200 but not a bare JSON number: "<html></html>"`,
+      ]);
+      expect(warnings).to.deep.equal([]);
+    });
+
     it('rejects a REST stats body of null', async () => {
       const { errors } = await run(fakeFetch({ [`${M}/api/v2/stats`]: [200, 'null'] }).fetchImpl);
       expect(errors).to.deep.equal([`chain 207 explorer ${M}/api/v2/stats: answered 200 but not a JSON object: "null"`]);
     });
 
-    it('retries a 429, 502, 503, 504 or dropped connection, on both chains, and passes when it recovers', async () => {
+    it('retries a 429, a 5xx or a dropped connection, on both chains, and passes when it recovers', async () => {
       const { fetchImpl, seen } = fakeFetch({
         [`${M}/`]: [[429, 'slow down'], [200, '<html></html>']],
         [`${M}/api?module=stats&action=coinsupply`]: [new Error('ECONNRESET'), [502, ''], [200, '1']],
+        [`${M}/api/v2/stats`]: [[500, ''], [522, ''], [200, '{}']],
         [`${T}/`]: [[503, ''], [504, ''], [200, '<html></html>']],
         [`${T}/api/v2/stats`]: [[429, ''], [429, ''], [429, ''], [200, '{}']],
       });
@@ -270,7 +339,7 @@ describe('registry/chains.json (#134)', function () {
       expect(errors).to.deep.equal([]);
       expect(warnings).to.deep.equal([]);
       const count = url => seen.filter(s => s.url === url).length;
-      expect([count(`${M}/`), count(`${M}/api?module=stats&action=coinsupply`), count(`${T}/`), count(`${T}/api/v2/stats`)]).to.deep.equal([2, 3, 3, 4]);
+      expect([count(`${M}/`), count(`${M}/api?module=stats&action=coinsupply`), count(`${M}/api/v2/stats`), count(`${T}/`), count(`${T}/api/v2/stats`)]).to.deep.equal([2, 3, 3, 3, 4]);
       // Each attempt gets its own timeout, so a retry after a timeout is not already aborted.
       expect(new Set(seen.map(s => s.init.signal)).size).to.equal(seen.length);
     });
@@ -323,15 +392,15 @@ describe('registry/chains.json (#134)', function () {
       }
     });
 
-    it('does not retry other statuses (a 404 or a 500)', async () => {
+    it('does not retry other statuses (a 404 or a redirect)', async () => {
       const { fetchImpl, seen } = fakeFetch({
         [`${M}/`]: [[404, ''], [200, '<html></html>']],
-        [`${M}/api/v2/stats`]: [[500, ''], [200, '{}']],
+        [`${M}/api/v2/stats`]: [[302, '', `${M}/x`], [200, '{}']],
       });
       const { errors } = await run(fetchImpl);
       expect(errors).to.deep.equal([
         `chain 207 explorer ${M}/: answered 404, expected 200 with no redirect`,
-        `chain 207 explorer ${M}/api/v2/stats: answered 500, expected 200 with no redirect`,
+        `chain 207 explorer ${M}/api/v2/stats: answered 302 (redirect to ${M}/x), expected 200 with no redirect`,
       ]);
       expect(seen.filter(s => s.url === `${M}/`)).to.have.length(1);
       expect(seen.filter(s => s.url === `${M}/api/v2/stats`)).to.have.length(1);
@@ -376,6 +445,7 @@ describe('registry/chains.json (#134)', function () {
       const overrides = {
         [`${T}/`]: new Error('ECONNREFUSED'),
         [`${T}/api?module=stats&action=coinsupply`]: [503, 'down'],
+        [`${T}/api/v2/stats`]: [500, ''],
         [`${M}/api/v2/stats`]: new Error('ETIMEDOUT'),
       };
       const loose = await run(fakeFetch(overrides).fetchImpl);
@@ -383,9 +453,10 @@ describe('registry/chains.json (#134)', function () {
       expect(loose.warnings).to.deep.equal([
         `chain 206 explorer ${T}/: unreachable: ECONNREFUSED`,
         `chain 206 explorer ${T}/api?module=stats&action=coinsupply: answered 503`,
+        `chain 206 explorer ${T}/api/v2/stats: answered 500`,
       ]);
       const strict = await run(fakeFetch(overrides).fetchImpl, { strictTestnet: true });
-      expect(strict.errors).to.have.length(3);
+      expect(strict.errors).to.have.length(4);
       expect(strict.warnings).to.deep.equal([]);
     });
   });

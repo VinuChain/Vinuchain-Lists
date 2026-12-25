@@ -123,10 +123,10 @@ export interface BlacklistedPool {
 }
 
 // viem passes nativeCurrency whole to wallet_addEthereumChain, so it keeps only the three fields
-// EIP-3085 defines; the logo goes in viem's `custom` instead. blockExplorers.default.apiUrl is viem's
+// EIP-3085 defines; the logo is a separate export, nativeCurrencyLogos. blockExplorers.default.apiUrl is viem's
 // field for the Etherscan-compatible API; restApiUrl is extra (viem sends only `url` to wallets).
 function viemChain(chain) {
-  const { name, symbol, decimals, logoURI } = chain.nativeCurrency;
+  const { name, symbol, decimals } = chain.nativeCurrency;
   const out = {
     id: chain.id,
     name: chain.name,
@@ -143,7 +143,6 @@ function viemChain(chain) {
   }
   if (Object.keys(contracts).length) out.contracts = contracts;
   out.testnet = chain.testnet;
-  if (logoURI) out.custom = { nativeCurrencyLogoURI: logoURI };
   return out;
 }
 
@@ -155,9 +154,13 @@ function chainsModule(model) {
   const consts = model.chains.map(
     c => `/** ${docText(c.name)} (chain ${c.id}). Shaped like a viem \`Chain\`, so it can be passed to defineChain/createConfig. */\nexport const ${c.key} = ${lit(viemChain(c))} as const;\n`
   );
+  const logos = Object.fromEntries(model.chains.filter(c => c.nativeCurrency.logoURI).map(c => [c.id, c.nativeCurrency.logoURI]));
   return `${HEADER}
 ${consts.join('\n')}
 export const chains = [${model.chains.map(c => c.key).join(', ')}] as const;
+
+/** Logo URL of each chain's native currency, by chain ID. The image is not in the package. */
+export const nativeCurrencyLogos = ${lit(logos)} as const;
 
 export type RegistryChain = (typeof chains)[number];
 

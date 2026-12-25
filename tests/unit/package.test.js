@@ -1219,9 +1219,10 @@ module.exports = fakeFetch;
       // viem sends nativeCurrency whole to wallet_addEthereumChain: only the EIP-3085 fields (#134).
       expect(lib.vinuchain.nativeCurrency).to.deep.equal({ name: 'VinuChain', symbol: 'VC', decimals: 18 });
       expect(lib.vinuchainTestnet.nativeCurrency).to.deep.equal({ name: 'VinuChain', symbol: 'VC', decimals: 18 });
-      for (const c of lib.chains) {
-        expect(c.custom).to.deep.equal({ nativeCurrencyLogoURI: 'https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/assets/vc.png' });
-      }
+      // The logo is a separate export: viem has deprecated a chain's `custom` field.
+      const logo = 'https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/assets/vc.png';
+      expect(lib.nativeCurrencyLogos).to.deep.equal({ 206: logo, 207: logo });
+      for (const c of lib.chains) expect(c).to.not.have.property('custom');
       expect(lib.vinuchain.contracts.multicall3.address).to.equal('0x63CE2062281fb85fE5BC407799A455C21f35F355');
       expect(lib.vinuchainTestnet).to.deep.include({ id: 206, testnet: true });
       expect(lib.getChain(206)).to.equal(lib.vinuchainTestnet);

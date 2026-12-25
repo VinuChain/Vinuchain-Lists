@@ -23,6 +23,10 @@
  * Only ABIs attached to a contract row are compared. The testnet rows are checked
  * last; when no testnet RPC answers, or it stops partway, the rows left are skipped
  * with a warning (an error with ONCHAIN_STRICT_TESTNET=1).
+ *
+ * Live, explorers (checkExplorersLive, read-only): each chain's explorer site, its
+ * Etherscan-compatible API and its REST API must answer 200 with no redirect and the
+ * right body shape. A testnet outage is a warning, as for its RPCs.
  */
 
 const fs = require('fs');
@@ -514,7 +518,8 @@ async function checkRegistryLive(model, options = {}) {
 // Each explorer, read-only: the site and both API bases must answer 200 with no redirect, the
 // Etherscan-compatible API's coinsupply a bare JSON number and the REST API's /stats a JSON
 // object. The bare bases (/api answers 400, /api/v2 404) are not fetched: checkChains checks
-// their strings. A 429, 502, 503 or 504 or a dropped connection is retried with backoff first.
+// their strings. A 429, any 5xx (the CDN in front reports origin faults as 520 to 524) or a
+// dropped connection is retried with backoff first.
 // On mainnet every failure is an error; on another chain an unreachable explorer, a 5xx or a 429
 // is a warning (an error with strictTestnet), and any other failure an error.
 async function checkExplorersLive(model, options = {}) {
@@ -523,7 +528,7 @@ async function checkExplorersLive(model, options = {}) {
   const strictTestnet = options.strictTestnet === undefined
     ? process.env.ONCHAIN_STRICT_TESTNET === '1'
     : options.strictTestnet;
-  // The RPC client's backoff (and Retry-After) for a 429, 502, 503 or 504; unlike it, a dropped
+  // The RPC client's backoff (and Retry-After), for a 429 or any 5xx; unlike it, a dropped
   // connection, while connecting or while reading the body, is also retried, with exponential
   // backoff capped at the same maximum.
   const maxRetries = Math.max(0, options.maxRetries === undefined ? onchain.DEFAULT_MAX_RETRIES : options.maxRetries);
@@ -543,7 +548,7 @@ async function checkExplorersLive(model, options = {}) {
         if (attempt < maxRetries) { await sleep(Math.min(retryBaseMs * (2 ** attempt), onchain.MAX_RETRY_DELAY_MS)); continue; }
         throw e;
       }
-      if (onchain.RETRYABLE_HTTP_STATUSES.has(res.status) && attempt < maxRetries) {
+      if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
         await sleep(onchain.retryDelayMs(res, attempt, retryBaseMs));
         continue;
       }

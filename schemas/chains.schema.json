@@ -13,7 +13,7 @@
     "origin": {
       "description": "An https origin with no path, query or trailing slash, e.g. https://mainnet.vinuexplorer.org.",
       "type": "string",
-      "pattern": "^https://[a-z0-9.-]+(:[0-9]+)?$",
+      "pattern": "^https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}(:[0-9]{1,5})?$",
       "maxLength": 200
     }
   },
@@ -40,7 +40,7 @@
               "symbol": { "type": "string", "pattern": "^[A-Z0-9]+$" },
               "decimals": { "type": "integer", "minimum": 0, "maximum": 77 },
               "logoURI": {
-                "description": "Logo of the native currency. Not part of viem's nativeCurrency: the package exports it as custom.nativeCurrencyLogoURI.",
+                "description": "Logo of the native currency. Not part of viem's nativeCurrency: the package exports it in nativeCurrencyLogos, by chain ID.",
                 "$ref": "#/definitions/httpsUrl"
               }
             }

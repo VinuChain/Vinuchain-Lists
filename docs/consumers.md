@@ -12,7 +12,7 @@ VinuNFT) should import these facts instead of keeping its own copy.
 |---|---|---|
 | Chain metadata (207, 206), viem-shaped, incl. multicall3 on mainnet (207) | `registry/chains.json` | `vinuchain`, `vinuchainTestnet`, `chains`, `getChain` from `@vinu/registry/chains` |
 | Explorer site and API bases per chain | `registry/chains.json` `blockExplorers` | `blockExplorers.default.url`, `.apiUrl`, `.restApiUrl` on each chain (see "Explorer bases" below) |
-| Native VC logo | `registry/chains.json` `nativeCurrency.logoURI` (`assets/vc.png`) | `custom.nativeCurrencyLogoURI` on each chain. It is not in `nativeCurrency`, because viem sends that object unchanged to `wallet_addEthereumChain` |
+| Native VC logo | `registry/chains.json` `nativeCurrency.logoURI` (`assets/vc.png`) | `nativeCurrencyLogos[chainId]` from `@vinu/registry/chains`. It is not in `nativeCurrency`, because viem sends that object unchanged to `wallet_addEthereumChain`. The URL follows `main`, so it is not pinned to a package version or release, and the image is in neither; to pin it or serve it offline, copy `assets/vc.png` from a commit of this repository |
 | Verified tokens (address, symbol, name, decimals, coingeckoId, logo) | `tokens/*/*.json` | `tokens`, `tokensBySymbol`, `getToken` from `@vinu/registry/tokens` |
 | Token blacklist and token status | `registry/token-blacklist.json` | `blacklistedTokens`, `isBlacklistedToken`, `getTokenStatus` |
 | Contract addresses per product and generation | `contracts/*/info.json` (`generation`, default `current`) | `vinuswapContracts`, `vinufinanceContracts`, …, `getContracts`, `getContract` (returns `undefined` for a missing row), `requireContract` (throws instead) from `@vinu/registry/contracts`. A row's optional `deployBlock` is its creation block, where a log scan can start; it is `undefined` when not recorded, so fall back to your own start block |
@@ -60,7 +60,7 @@ the mainnet site, so links use the site directly. No URL has a trailing slash.
 | Field | Value (207) | Who uses it |
 |---|---|---|
 | `blockExplorers.default.url` | `https://mainnet.vinuexplorer.org` | Links to transaction (`/tx/<hash>`), address (`/address/<address>`), token (`/token/<address>`) and block pages in apps. viem also sends it to wallets as `blockExplorerUrls` when it adds the chain. |
-| `blockExplorers.default.apiUrl` | `https://mainnet.vinuexplorer.org/api` | Clients of the Etherscan-compatible API (`?module=...&action=...`), such as contract verification tools that take an Etherscan-style API URL. It is viem's own `apiUrl` field. `npm run validate:package:live` reads `?module=stats&action=coinsupply` from it. |
+| `blockExplorers.default.apiUrl` | `https://mainnet.vinuexplorer.org/api` | Clients of the Etherscan-compatible API (`?module=...&action=...`), such as the contract verification settings (`hardhat.config.ts`) of [VinuNFT-Backend](https://github.com/VinuChain/VinuNFT-Backend) and [VinuFinance-Backend](https://github.com/VinuChain/VinuFinance-Backend). It is viem's own `apiUrl` field. `npm run validate:package:live` reads `?module=stats&action=coinsupply` from it. |
 | `blockExplorers.default.restApiUrl` | `https://mainnet.vinuexplorer.org/api/v2` | Clients of the explorer's REST API: the VinuSwap interface's token statistics and swap tabs, and `scripts/audit-vinuchain-quota.js`, which reads verified contract data on testnet. `npm run validate:package:live` reads `/stats` from it. |
 
 ## Installing
