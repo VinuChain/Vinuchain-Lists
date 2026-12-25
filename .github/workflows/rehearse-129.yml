@@ -12,9 +12,9 @@ permissions:
 jobs:
   rehearse:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
-      PACKET_HEAD: c4898da7f61188bd30058c8a50215a640a84735d
+      PACKET_HEAD: d005cc7af47031c211a95f20e708f2f07ccdbb89
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

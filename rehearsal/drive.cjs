@@ -7,7 +7,7 @@ const { execFileSync, spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { Contract, Interface, JsonRpcProvider, getCreateAddress, id, toQuantity } = require('ethers');
+const { Contract, Interface, JsonRpcProvider, getCreateAddress, id, keccak256, namehash, toQuantity } = require('ethers');
 
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(__dirname, 'out');
@@ -15,6 +15,7 @@ const TESTNET = 'https://testnet-rpc.vinuchain.org';
 const MAINNET = 'https://rpc.vinuchain.org'; // only for the VC price in the VinuSwap pools
 const FORK = 'http://127.0.0.1:8546';
 const PAGE = 'http://127.0.0.1:8129/';
+const HOUR = 3600;
 const record = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/vns/deployment-testnet.json'), 'utf8'));
 const ADMIN = record.roleOwners.namespaceAdmin.address;
 const UPDATER = record.roleOwners.oracleUpdater.address;
@@ -26,20 +27,28 @@ const CHECKS = [
   'the code under test is exactly the pull request',
   'the live chain is 206 and the admin nonce is the one the record expects',
   'the fork starts at the pinned block with the same nonces',
+  'the old oracle gets an update, as on the day',
+  'no packet is built with a pool-only price, other limits, or the admin as the test account',
   'the packet builds and its addresses match the record',
+  'a packet file that was changed is not served',
   'the page refuses a wrong account, chain and nonce, and a pending transaction',
   'rejecting in the wallet sends nothing, and the page recovers',
-  'steps 1-4 deploy the contracts at the expected addresses',
-  'after a reload the page continues at step 5',
-  'steps 5-9 hand over the oracle and allow the new controller',
+  'steps 1-4 deploy the contracts with the expected address, code hash, limits and price',
+  'after a reload the page continues at step 5, and the test registration waits for step 9',
+  'steps 5-9 hand over the oracle and allow the new controller, despite a reverted step and an unrelated transaction',
   'the page refuses step 10 without the tick, and before the updater has written',
-  'the updater script writes to the new oracle, and the health check passes',
-  'the page still refuses step 10 before a name is registered on the new controller',
+  'an update sent by hand works with the settings of a run by hand, and does not open step 10',
+  'after 12 hours the new controller stops quoting, and an update starts it again',
+  'a scheduled update works, and the health check passes',
+  'the page refuses step 10 when the new price has less than 6 hours left',
+  'the page refuses step 10 before a name is registered on the new controller',
+  'the test account registers the test name through the page',
   'a name can be registered on the new controller, and still on the old one',
-  'rollback A leaves only the old controller working',
+  'a name with a resolver and both reverse records registers, renews, and renews in bulk',
+  'from step 9, the rollback withdraws the new controller, but not while the old price is too old',
   'steps 10-13 leave only the new controller working',
-  'rollback B restores the old controller',
-  'rollback B and then A leave only the old controller working',
+  'from step 13, the rollback restores the old controller first',
+  'the old oracle takes an update again, and then the new controller can be withdrawn',
 ];
 const passed = [];
 async function check(name, run) {
@@ -132,16 +141,29 @@ const abi = new Interface([
   'function controllers(address) view returns (bool)',
   'function owner() view returns (address)',
   'function ownerOf(uint256) view returns (address)',
+  'function nameExpires(uint256) view returns (uint256)',
+  'function latestAnswer() view returns (int256)',
   'function updatedAt() view returns (uint256)',
   'function source() view returns (string)',
+  'function maxAge() view returns (uint256)',
+  'function minAnswer() view returns (int256)',
+  'function maxAnswer() view returns (int256)',
+  'function maxChangeBps() view returns (uint256)',
+  'function usdOracle() view returns (address)',
+  'function prices() view returns (address)',
+  'function resolver(bytes32) view returns (address)',
+  'function name(bytes32) view returns (string)',
+  'function nameForAddr(address) view returns (string)',
   'function minCommitmentAge() view returns (uint256)',
   'function rentPrice(string, uint256) view returns (tuple(uint256 base, uint256 premium))',
   `function makeCommitment(${registration}) view returns (bytes32)`,
   'function commit(bytes32)',
   `function register(${registration}) payable`,
+  'function renew(string, uint256, bytes32) payable',
+  'function renewAll(string[], uint256, bytes32) payable',
 ]);
 const REGISTRARS = ['VNSBaseRegistrar', 'NameWrapper', 'ReverseRegistrar', 'DefaultReverseRegistrar'].map((name) => record.contracts[name].address);
-const BUYER = '0x00000000000000000000000000000000000ca11e';
+const BUYER = '0x00000000000000000000000000000000000cA11E';
 let names = 0;
 
 async function main() {
@@ -205,10 +227,10 @@ async function main() {
 
   const provider = new JsonRpcProvider(FORK, 206, { staticNetwork: true, cacheTimeout: -1 });
   const at = (address) => new Contract(address, abi, provider);
-  // As in the scheduled workflow, so a rate-limited CoinGecko can't stop the rehearsal.
+  // The workflow's settings. Only a scheduled run allows a single source.
   const scriptEnv = {
     ...process.env, VNS_ORACLE_RPC_URL: FORK, VNS_ORACLE_RPC_URLS: FORK, VNS_PRICE_RPC_URLS: mainnet.url,
-    VNS_ORACLE_ALLOW_SINGLE_SOURCE: '1', VNS_ORACLE_REQUIRE_POOL_GUARD: '0',
+    VNS_ORACLE_REQUIRE_POOL_GUARD: '0', VNS_ORACLE_MAX_DEVIATION_BPS: '500',
   };
   // The proxies run in this process, so scripts that use them must not block it.
   const runScript = (args, env, log) => new Promise((resolve, reject) => {
@@ -220,39 +242,107 @@ async function main() {
     }, 200));
   });
 
+  // The real update script, with the settings of the workflow for a run by hand and for a scheduled one.
+  const OLD_ORACLE = record.contracts.PreviousVinuUsdOracle.address;
+  const update = async (address, how) => {
+    const scheduled = how === 'scheduled' ? '1' : '0';
+    const before = await at(address).updatedAt();
+    await runScript(['-r', './rehearsal/impersonate-updater.cjs', 'scripts/update-vns-oracle.js', '--send'], {
+      VNS_USD_ORACLE_ADDRESS: address, VNS_ORACLE_PRIVATE_KEY: 'no-key', REHEARSAL_UPDATER: UPDATER,
+      VNS_ORACLE_SCHEDULED: scheduled, VNS_ORACLE_ALLOW_SINGLE_SOURCE: scheduled,
+    }, `update-${how}.log`);
+    assert.ok((await at(address).updatedAt()) > before);
+    const source = await at(address).source();
+    console.log(`  ${how} update of ${address}: source ${source}`);
+    assert.equal(source.endsWith('+manual'), how === 'manual');
+  };
+  const later = async (seconds) => {
+    await fork('evm_increaseTime', seconds);
+    await fork('evm_mine');
+  };
+  // Runs something and then puts the fork back as it was.
+  const aside = async (run) => {
+    const snapshot = await fork('evm_snapshot');
+    await run();
+    assert.equal(await fork('evm_revert', snapshot), true);
+  };
+
+  await check('the old oracle gets an update, as on the day', () => update(OLD_ORACLE, 'scheduled'));
+
+  const build = ['scripts/vns-redeploy/packet.js', BUYER];
+  await check('no packet is built with a pool-only price, other limits, or the admin as the test account', async () => {
+    await assert.rejects(runScript(build, { VNS_ORACLE_DISABLE_COINGECKO: '1' }, 'no-coingecko.log'), /The start price must come from CoinGecko/);
+    await assert.rejects(runScript(build, { VNS_ORACLE_MAX_AGE_SECONDS: '3600' }, 'other-limits.log'), /The oracle limits differ/);
+    await assert.rejects(runScript([build[0], ADMIN], {}, 'admin-test.log'), /must not be the admin/);
+  });
+
   const packetFile = path.join(OUT, 'packet.json');
   let packet;
   await check('the packet builds and its addresses match the record', async () => {
-    await runScript(['scripts/vns-redeploy/packet.js'], {}, 'packet.json');
+    // CoinGecko sometimes refuses GitHub's addresses for a while.
+    for (let tries = 1; ; tries += 1) {
+      try { await runScript(build, {}, 'packet.json'); break; } catch (error) {
+        if (tries === 8 || !/must come from CoinGecko/.test(error.message)) throw error;
+        console.log('  no price from CoinGecko; trying again in 30 seconds');
+        await sleep(30_000);
+      }
+    }
+    console.log(fs.readFileSync(`${packetFile}.err`, 'utf8').replace(/^/gm, '  '));
     packet = JSON.parse(fs.readFileSync(packetFile, 'utf8'));
     assert.equal(packet.steps.length, 13);
     assert.equal(packet.steps[0].nonce, live.admin);
-    for (const [name, row] of Object.entries({ oracle: 'VinuUsdOracle', premium: 'ExponentialPremiumPriceOracle', controller: 'VNSRegistrarController', bulk: 'VNSBulkRenewal' })) {
+    assert.match(packet.price.source, /^coingecko/);
+    for (const [name, row] of Object.entries({ oracle: 'VinuUsdOracle', premium: 'ExponentialPremiumPriceOracle', controller: 'VNSRegistrarController', bulk: 'VNSBulkRenewal', oldOracle: 'PreviousVinuUsdOracle', oldController: 'PreviousVNSRegistrarController' })) {
       assert.ok(same(packet.addresses[name], record.contracts[row].address), name);
     }
   });
-  const { oracle, controller, oldController } = packet.addresses;
+  await check('a packet file that was changed is not served', async () => {
+    const changed = structuredClone(packet);
+    changed.steps[4].data = changed.steps[4].data.replace(UPDATER.slice(2).toLowerCase(), BUYER.slice(2).toLowerCase());
+    assert.notDeepEqual(changed, packet);
+    const file = path.join(OUT, 'changed.json');
+    fs.writeFileSync(file, JSON.stringify(changed));
+    await assert.rejects(runScript(['scripts/vns-redeploy/packet.js', '--serve', file], {}, 'changed.log'), /The packet file was changed/);
+  });
+  const { oracle, premium, controller, bulk, oldController } = packet.addresses;
   start(process.execPath, ['scripts/vns-redeploy/packet.js', '--serve', packetFile], { cwd: ROOT, env: process.env }, 'serve.log');
   await until('the signing page', async () => (await fetch(PAGE)).ok, 20);
 
   // The stand-in wallet: it answers like a browser wallet and passes requests to the fork.
   const faults = {};
-  const signed = [];
+  // What the page is expected to ask for next, one list per page.
+  const runs = {
+    redeploy: { hash: '', from: ADMIN, steps: packet.steps, signed: [] },
+    testName: { hash: '#test-name', from: BUYER, steps: packet.testName.steps, signed: [] },
+    rollback: { hash: '#rollback', from: ADMIN, steps: packet.rollback, signed: [] },
+  };
+  let run = runs.redeploy;
   async function wallet(method, params) {
-    if (method === 'eth_requestAccounts') return [faults.account ?? ADMIN];
+    if (method === 'eth_requestAccounts') return [faults.account ?? run.from];
     if (method === 'eth_chainId' && faults.chain) return faults.chain;
     if (method === 'eth_getTransactionCount' && faults[params[1]]) return faults[params[1]];
     if (method !== 'eth_sendTransaction') {
       assert.ok(READS.has(method) || method === 'eth_estimateGas', `the page asked for ${method}`);
       return post(FORK, method, params);
     }
-    if (faults.reject) throw new Error('User rejected the request.');
-    const step = packet.steps[signed.length];
-    const { gas, ...tx } = params[0];
-    assert.deepEqual([tx, params.length], [{ from: ADMIN, ...(step.to && { to: step.to }), data: step.data, value: step.value }, 1]);
-    assert.equal(Number(gas), Math.ceil(Number(await fork('eth_estimateGas', tx)) * 1.25), 'the page must ask for 25% above the estimate');
-    const receipt = await send(FORK, tx, 25);
-    signed.push({ step: step.step, title: step.title, gas: Number(receipt.gasUsed) });
+    if (faults.reject) throw 'User rejected the request.'; // some wallets reject with a plain string
+    const step = run.steps[run.signed.length];
+    const { gas, value, ...tx } = params[0];
+    assert.deepEqual([tx, params.length], [{
+      from: run.from, ...(step.to && { to: step.to }), data: step.data, chainId: '0xce', nonce: await fork('eth_getTransactionCount', run.from, 'latest'),
+    }, 1]);
+    if (step.quote) {
+      const { base, premium: extra } = await at(step.to).rentPrice(packet.testName.label, 28 * 86400);
+      assert.equal(BigInt(value), ((base + extra) * 105n) / 100n);
+      console.log(`  the test name costs ${base + extra} wei`);
+    } else assert.equal(value, step.value);
+    assert.equal(Number(gas), Math.ceil(Number(await fork('eth_estimateGas', { ...tx, value })) * 1.25), 'the page must ask for 25% above the estimate');
+    if (faults.revert) { // mined, but out of gas
+      await fork('eth_sendTransaction', { ...tx, value, gas: toQuantity(30_000) }).catch(() => {});
+      return (await fork('eth_getBlockByNumber', 'latest', false)).transactions[0];
+    }
+    const receipt = await send(FORK, { ...tx, value }, 25);
+    run.signed.push({ title: step.title, gas: Number(receipt.gasUsed) });
     return receipt.transactionHash;
   }
 
@@ -265,13 +355,13 @@ async function main() {
   const page = await browser.newPage();
   await page.setViewport({ width: 900, height: 1100 });
   await page.exposeFunction('rehearsalWallet', async (method, params) => {
-    try { return { result: await wallet(method, params) }; } catch (error) { return { error: error.message }; }
+    try { return { result: await wallet(method, params) }; } catch (error) { return { error: error.message ?? error, plain: !error.message }; }
   });
   await page.evaluateOnNewDocument(() => {
     window.ethereum = {
       async request({ method, params = [] }) {
-        const { result, error } = await window.rehearsalWallet(method, params);
-        if (error) throw new Error(error);
+        const { result, error, plain } = await window.rehearsalWallet(method, params);
+        if (error) throw plain ? error : new Error(error);
         return result;
       },
     };
@@ -281,8 +371,14 @@ async function main() {
     return !button.disabled || button.textContent === 'Done';
   }, { timeout: 60_000 });
   const text = (selector) => page.$eval(selector, (element) => element.textContent);
-  const load = async () => { await page.goto(PAGE); await ready(); };
+  const load = async (which = runs.redeploy) => {
+    run = which;
+    await page.goto('about:blank');
+    await page.goto(PAGE + run.hash);
+    await ready();
+  };
   const press = async () => { await page.click('#go'); await ready(); return text('#status'); };
+  const tick = () => page.click('#gate input');
   const shot = async (name) => {
     for (const value of ['light', 'dark']) {
       await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value }]);
@@ -290,11 +386,12 @@ async function main() {
     }
   };
   const signTo = async (last) => {
-    while (signed.length < last) {
-      const n = signed.length;
-      assert.equal(await text('#go'), `Sign step ${n + 1} of 13`);
-      assert.match(await press(), n + 1 === 13 ? /^All steps are done/ : new RegExp(`^${n + 1} of 13 steps done and checked`));
-      assert.equal(signed.length, n + 1);
+    const all = run.steps.length;
+    while (run.signed.length < last) {
+      const n = run.signed.length;
+      assert.equal(await text('#go'), `Sign step ${n + 1} of ${all}`);
+      assert.match(await press(), n + 1 === all ? /^All steps are done/ : new RegExp(`^${n + 1} of ${all} steps done and checked`));
+      assert.equal(run.signed.length, n + 1);
     }
   };
 
@@ -304,9 +401,8 @@ async function main() {
     for (const [fault, message] of [
       [{ account: BUYER }, /^Stopped: Switch the wallet to 0x/],
       [{ chain: '0xcf' }, /^Stopped: Switch the wallet to chain 206; it is on 207/],
-      [{ latest: toQuantity(n - 1), pending: toQuantity(n - 1) }, /outside this packet/],
-      [{ latest: toQuantity(n + 14), pending: toQuantity(n + 14) }, /outside this packet/],
-      [{ latest: toQuantity(n + 1), pending: toQuantity(n + 1) }, /^Stopped: Step 1: no contract at/],
+      [{ latest: toQuantity(n - 1), pending: toQuantity(n - 1) }, new RegExp(`needs nonce ${n}, but the admin's nonce is ${n - 1}`)],
+      [{ latest: toQuantity(n + 1), pending: toQuantity(n + 1) }, new RegExp(`needs nonce ${n}, but the admin's nonce is ${n + 1}, .*Sign nothing else`)],
       [{ latest: toQuantity(n), pending: toQuantity(n + 1) }, /still pending/],
     ]) {
       Object.assign(faults, fault);
@@ -326,12 +422,25 @@ async function main() {
     assert.match(await press(), /^0 of 13 steps done/);
   });
 
-  await check('steps 1-4 deploy the contracts at the expected addresses', async () => {
+  await check('steps 1-4 deploy the contracts with the expected address, code hash, limits and price', async () => {
     await signTo(4);
-    for (const step of packet.steps.slice(0, 4)) assert.notEqual(await fork('eth_getCode', step.creates, 'latest'), '0x');
+    const info = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/vns/info.json'), 'utf8'));
+    for (const step of packet.steps.slice(0, 4)) {
+      const row = info.contracts.find((c) => c.chainId === 206 && same(c.address, step.creates));
+      assert.equal(keccak256(await fork('eth_getCode', step.creates, 'latest')), row.codeHash, row.name);
+    }
+    const o = at(oracle);
+    assert.deepEqual([await o.maxAge(), await o.minAnswer(), await o.maxAnswer(), await o.maxChangeBps()], [43_200n, 1000n, 1_000_000n, 2000n]);
+    assert.equal(await o.latestAnswer(), BigInt(Math.round(packet.price.usd * 1e8)));
+    assert.equal(await o.source(), packet.price.source);
+    assert.ok(same(await at(premium).usdOracle(), oracle));
+    assert.ok(same(await at(controller).prices(), premium));
+    for (const who of [oracle, premium, controller]) assert.ok(same(await at(who).owner(), ADMIN));
   });
 
-  await check('after a reload the page continues at step 5', async () => {
+  await check('after a reload the page continues at step 5, and the test registration waits for step 9', async () => {
+    await load(runs.testName);
+    assert.match(await press(), /^Stopped: Steps 1 to 9 of the redeploy come first/);
     await load();
     assert.match(await press(), /^4 of 13 steps done and checked/);
   });
@@ -341,109 +450,189 @@ async function main() {
     assert.deepEqual(await allowed(controller), Array(4).fill(expectNew), 'new controller');
     assert.deepEqual(await allowed(oldController), Array(4).fill(expectOld), 'old controller');
   };
-  await check('steps 5-9 hand over the oracle and allow the new controller', async () => {
+  await check('steps 5-9 hand over the oracle and allow the new controller, despite a reverted step and an unrelated transaction', async () => {
+    await signTo(5);
+    await send(FORK, { from: ADMIN, to: ADMIN, value: '0x0' });
+    await signTo(6);
+    faults.revert = true;
+    assert.match(await press(), /^Stopped: "Allow the new controller on NameWrapper" reverted: 0x/);
+    delete faults.revert;
+    assert.match(await press(), /^6 of 13 steps done/);
     await signTo(9);
+    assert.equal(Number(await fork('eth_getTransactionCount', ADMIN, 'latest')), live.admin + 11);
     assert.ok(same(await at(oracle).owner(), UPDATER));
     await state(true, true);
   });
 
+  // Ticks the box and expects step 10 to stay closed.
+  const refuses = async (message) => {
+    await load();
+    assert.match(await press(), /^9 of 13 steps done/);
+    await tick();
+    assert.match(await press(), message);
+    assert.equal(runs.redeploy.signed.length, 9);
+  };
   await check('the page refuses step 10 without the tick, and before the updater has written', async () => {
     assert.equal(await text('#go'), 'Sign step 10 of 13');
     await shot('2-gate');
     assert.match(await press(), /^Stopped: Tick the box first/);
-    assert.match(await press(), /^9 of 13 steps done/);
-    await page.click('#gate input');
-    assert.match(await press(), /^Stopped: The updater has not written to the new oracle yet/);
-    assert.equal(signed.length, 9);
+    await refuses(/^Stopped: The updater has not written to the new oracle yet/);
   });
 
-  await check('the updater script writes to the new oracle, and the health check passes', async () => {
-    // First by hand, as in the runbook, then as the schedule does it, which also checks the
-    // 24-hour limit against the new oracle's own events.
-    for (const scheduled of ['0', '1']) {
-      const before = await at(oracle).updatedAt();
-      await runScript(['-r', './rehearsal/impersonate-updater.cjs', 'scripts/update-vns-oracle.js', '--send'], {
-        VNS_USD_ORACLE_ADDRESS: oracle, VNS_ORACLE_PRIVATE_KEY: 'no-key', REHEARSAL_UPDATER: UPDATER,
-        VNS_ORACLE_SCHEDULED: scheduled,
-      }, `update-${scheduled}.log`);
-      assert.ok((await at(oracle).updatedAt()) > before);
-      const source = await at(oracle).source();
-      console.log(`  ${scheduled === '1' ? 'scheduled' : 'manual'} update: source ${source}`);
-      assert.equal(source.endsWith('+manual'), scheduled === '0');
-    }
+  await check('an update sent by hand works with the settings of a run by hand, and does not open step 10', async () => {
+    await update(oracle, 'manual');
+    await refuses(/^Stopped: Every update of the new oracle so far was sent by hand/);
+  });
+
+  const quotes = (where) => at(where).rentPrice('some-name', 28 * 86400);
+  await check('after 12 hours the new controller stops quoting, and an update starts it again', () => aside(async () => {
+    await quotes(controller);
+    await later(12 * HOUR + 60);
+    await assert.rejects(quotes(controller), /revert/i);
+    await update(oracle, 'manual');
+    await quotes(controller);
+  }));
+
+  await check('a scheduled update works, and the health check passes', async () => {
+    await update(oracle, 'scheduled');
     await runScript(['scripts/check-vns-oracle.js'], { VNS_USD_ORACLE_ADDRESS: oracle }, 'check.log');
   });
 
+  await check('the page refuses step 10 when the new price has less than 6 hours left', () => aside(async () => {
+    await later(7 * HOUR);
+    await refuses(/^Stopped: The new oracle's price must stay valid for at least 6 hours; it has [45]\.\d/);
+  }));
+
   const YEAR = 365n * 86_400n;
-  async function register(where, works) {
+  const NONE = `0x${'00'.repeat(32)}`;
+  async function register(where, works, { resolver = `0x${'00'.repeat(20)}`, reverseRecord = 0 } = {}) {
     names += 1;
     const label = `rehearsal-129-${names}`;
-    const request = [label, BUYER, YEAR, id(label), '0x0000000000000000000000000000000000000000', [], 0, `0x${'00'.repeat(32)}`];
+    const request = [label, BUYER, YEAR, id(label), resolver, [], reverseRecord, NONE];
     const contract = at(where);
-    const { base, premium } = await contract.rentPrice(label, YEAR); // so a stale price can't pass for a refusal
+    const { base, premium: extra } = await contract.rentPrice(label, YEAR); // so a stale price can't pass for a refusal
     const commitment = await contract.makeCommitment(request);
     await send(FORK, { from: BUYER, to: where, data: abi.encodeFunctionData('commit', [commitment]) }, 20);
-    await fork('evm_increaseTime', Number(await contract.minCommitmentAge()) + 1);
-    await fork('evm_mine');
-    const tx = { from: BUYER, to: where, value: toQuantity(base + premium), data: abi.encodeFunctionData('register', [request]) };
+    await later(Number(await contract.minCommitmentAge()) + 1);
+    const tx = { from: BUYER, to: where, value: toQuantity(base + extra), data: abi.encodeFunctionData('register', [request]) };
     if (!works) {
       await assert.rejects(send(FORK, tx), /eth_estimateGas: .*revert/i);
-      return;
+      return label;
     }
     const receipt = await send(FORK, tx, 20);
     console.log(`  registered ${label}: gas used ${Number(receipt.gasUsed)}, estimate ${receipt.estimate}`);
     assert.ok(same(await at(REGISTRARS[0]).ownerOf(BigInt(id(label))), BUYER));
+    return label;
   }
   const works = async (onNew, onOld) => {
     await state(onNew, onOld);
     await register(controller, onNew);
     await register(oldController, onOld);
   };
-  const rollback = async (name) => {
-    for (const { to, data, value } of packet.rollback[name]) await send(FORK, { from: ADMIN, to, data, value });
-  };
 
-  await check('the page still refuses step 10 before a name is registered on the new controller', async () => {
+  await check('the page refuses step 10 before a name is registered on the new controller', async () => {
     await register(oldController, true); // must not count
-    assert.match(await press(), /^9 of 13 steps done/);
-    await page.click('#gate input');
-    assert.match(await press(), /^Stopped: No name has been registered on the new controller yet/);
-    assert.equal(signed.length, 9);
+    await refuses(/^Stopped: No name has been registered on the new controller yet/);
+  });
+
+  await check('the test account registers the test name through the page', async () => {
+    await load(runs.testName);
+    faults.account = ADMIN;
+    assert.match(await press(), new RegExp(`^Stopped: Switch the wallet to ${BUYER}`, 'i'));
+    delete faults.account;
+    assert.match(await press(), /^0 of 2 steps done/);
+    await shot('3-test-name');
+    const before = BigInt(await fork('eth_getBalance', BUYER, 'latest'));
+    await signTo(1);
+    assert.match(await press(), /^Stopped: The commitment must be more than 60 seconds old/);
+    await later(61);
+    assert.match(await press(), /^1 of 2 steps done/);
+    await signTo(2);
+    assert.ok(same(await at(REGISTRARS[0]).ownerOf(BigInt(id(packet.testName.label))), BUYER));
+    console.log(`  spent with gas: ${before - BigInt(await fork('eth_getBalance', BUYER, 'latest'))} wei`);
+    await load(runs.testName);
+    assert.match(await press(), /^All steps are done/);
   });
 
   await check('a name can be registered on the new controller, and still on the old one', () => works(true, true));
 
-  await check('rollback A leaves only the old controller working', async () => {
-    const snapshot = await fork('evm_snapshot');
-    await rollback('revokeNewController');
-    await works(false, true);
-    assert.equal(await fork('evm_revert', snapshot), true);
+  let renewInBulk;
+  await check('a name with a resolver and both reverse records registers, renews, and renews in bulk', async () => {
+    const resolver = record.contracts.PublicResolver.address;
+    const label = await register(controller, true, { resolver, reverseRecord: 3 });
+    const name = `${label}.vinu`;
+    assert.ok(same(await at(record.contracts.VNSRegistry.address).resolver(namehash(name)), resolver));
+    assert.equal(await at(resolver).name(namehash(`${BUYER.slice(2).toLowerCase()}.addr.reverse`)), name);
+    assert.equal(await at(REGISTRARS[3]).nameForAddr(BUYER), name);
+    const expires = () => at(REGISTRARS[0]).nameExpires(BigInt(id(label)));
+    const { base } = await at(controller).rentPrice(label, YEAR);
+    const renewed = async (to, data) => {
+      const before = await expires();
+      await send(FORK, { from: BUYER, to, value: toQuantity(base * 2n), data }, 20);
+      assert.equal(await expires(), before + YEAR);
+    };
+    await renewed(controller, abi.encodeFunctionData('renew', [label, YEAR, NONE]));
+    renewInBulk = () => renewed(bulk, abi.encodeFunctionData('renewAll', [[label], YEAR, NONE]));
+    await renewInBulk();
   });
+
+  // Signs the last four steps of the rollback, which withdraw the new controller.
+  const withdraw = async () => {
+    assert.match(await press(), /^4 of 8 steps done/);
+    await tick();
+    runs.rollback.signed.length = 4;
+    await signTo(8);
+  };
+  await check('from step 9, the rollback withdraws the new controller, but not while the old price is too old', () => aside(async () => {
+    await load(runs.rollback);
+    await later(19 * HOUR);
+    assert.match(await press(), /^4 of 8 steps done.*\n.*Revoke the new controller on base registrar/);
+    await shot('4-rollback');
+    assert.match(await press(), /^Stopped: Tick the box first/);
+    assert.match(await press(), /^4 of 8 steps done/);
+    await tick();
+    assert.match(await press(), /^Stopped: The old oracle's price must stay valid for at least 6 hours; it has [45]\.\d/);
+    await state(true, true);
+    await update(OLD_ORACLE, 'manual');
+    await withdraw();
+    await state(false, true);
+    await update(oracle, 'manual'); // so that the refusal below isn't about the price
+    await works(false, true);
+  }));
 
   await check('steps 10-13 leave only the new controller working', async () => {
     await load();
     assert.match(await press(), /^9 of 13 steps done/);
-    await page.click('#gate input');
+    await tick();
     await signTo(13);
-    await shot('3-done');
+    await shot('5-done');
     await works(true, false);
+    await renewInBulk(); // so it goes through the new controller
   });
 
-  await check('rollback B restores the old controller', async () => {
-    await rollback('restoreOldController');
+  await check('from step 13, the rollback restores the old controller first', async () => {
+    runs.rollback.signed.length = 0;
+    await load(runs.rollback);
+    assert.match(await press(), /^0 of 8 steps done.*\n.*Allow the old controller on base registrar/);
+    await signTo(4);
     await works(true, true);
   });
 
-  await check('rollback B and then A leave only the old controller working', async () => {
-    await rollback('revokeNewController');
+  await check('the old oracle takes an update again, and then the new controller can be withdrawn', async () => {
+    await later(23 * HOUR + 1800); // the old price is about to expire, and the new one has expired
+    await update(OLD_ORACLE, 'manual');
+    await load(runs.rollback);
+    await withdraw();
+    await update(oracle, 'manual');
     await works(false, true);
   });
 
   assert.deepEqual(testnet.stats.refused, []);
   assert.deepEqual(mainnet.stats.refused, []);
-  assert.deepEqual(signed.map((s) => s.step), [...Array(13).keys()].map((i) => i + 1));
+  const { signed } = runs.redeploy;
+  assert.deepEqual(signed.map((s) => s.title), packet.steps.map((step) => step.title));
   assert.deepEqual(passed, CHECKS, 'not every check ran');
-  const table = ['| Step | Transaction | Gas |', '|---|---|---|', ...signed.map((s) => `| ${s.step} | ${s.title} | ${s.gas.toLocaleString('en-US')} |`),
+  const table = ['| Step | Transaction | Gas |', '|---|---|---|', ...signed.map((s, i) => `| ${i + 1} | ${s.title} | ${s.gas.toLocaleString('en-US')} |`),
     `| | Total | ${signed.reduce((sum, s) => sum + s.gas, 0).toLocaleString('en-US')} |`].join('\n');
   const summary = `All ${CHECKS.length} checks passed on #160 head ${process.env.PACKET_HEAD}, chain 206, fork block ${live.block}, admin nonce ${live.admin}, updater nonce ${live.updater}.\n\n${table}\n`;
   console.log(summary);
