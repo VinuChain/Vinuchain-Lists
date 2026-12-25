@@ -49,6 +49,18 @@ A page is needed because browser wallets usually have no form for deploying a co
 
 The admin account must be in a wallet that the browser can reach: a hardware wallet connected through the extension, or the account in the extension itself. If the account exists only as a raw key, the owner has to import it into a wallet once. That import is the only time the key is handled.
 
+### Check the wallet first (owner, on a day before T)
+
+This shows that the owner's wallet can handle the page. **Nothing is signed.**
+
+1. The agent builds a packet and starts the page as above.
+2. Open the page and choose **Connect wallet**. The page stops unless the wallet is on chain 206 with the admin account `0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd`.
+3. Choose **Sign step 1 of 13**. The wallet opens a request.
+4. In the wallet, check that the network is chain **206**, the account is the admin address above, and the request deploys a contract, so it names no recipient. The address where the new contract is expected is on the page, not in the wallet.
+5. **Press Reject.** The page says that it stopped. Nothing was sent, and the admin's nonce is still 45.
+
+**If you press Confirm by mistake:** sign nothing else, and tell the agent. Step 1 is then on the chain: it created the new oracle, which nothing uses yet, so registrations carry on as before and there is nothing to undo. The admin's nonce is now 46, so the redeploy needs a new packet with new addresses, and this table, the pull request, the docs and the VNS app's change have to be updated before T.
+
 `scripts/deploy-vns-oracle-stack.js --send` does the same job but reads a raw private key from the environment. Don't use it for this run.
 
 ## Timed checklist
@@ -58,6 +70,7 @@ The admin account must be in a wallet that the browser can reach: a hardware wal
 | When | Who | Do | Check | If it fails |
 |---|---|---|---|---|
 | Before T | Agent | Confirm every condition at the top, and merge #145. Rebase the follow-up pull request. Have the VNS app's address change ready to merge. | CI is green | Don't start |
+| Before T | Owner | [Check the wallet](#check-the-wallet-first-owner-on-a-day-before-t), and reject the request | The admin's nonce is still 45 | Build a new packet and update the addresses |
 | T − 15 min | Agent | Build the packet and simulate it | The addresses match the table; the first nonce is 45; the admin has no pending transaction; the old oracle's last update is less than 6 h old | Don't start; rebuild |
 | T | Owner | Sign steps 1–4 | The page finds code at each expected address | **Stop. Nothing uses the new contracts yet**, so there is nothing to undo |
 | T + 10 min | Owner | Sign step 5 | `owner()` on the new oracle is the updater | Stop. If the address is wrong, deploy again: the transfer is one-step and can't be undone by the admin |
