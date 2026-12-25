@@ -338,7 +338,9 @@ async function main() {
       assert.equal(BigInt(value), ((base + extra) * 105n) / 100n);
       console.log(`  the test name costs ${base + extra} wei`);
     } else assert.equal(value, step.value);
-    assert.equal(Number(gas), Math.ceil(Number(await fork('eth_estimateGas', { ...tx, value })) * 1.25), 'the page must ask for 25% above the estimate');
+    // The estimate itself changes a little with the time of the next block.
+    const margin = Number(gas) / Number(await fork('eth_estimateGas', { ...tx, value }));
+    assert.ok(margin > 1.24 && margin < 1.26, `the page must ask for 25% above the estimate, not ${margin}`);
     if (faults.revert) { // mined, but out of gas
       await fork('eth_sendTransaction', { ...tx, value, gas: toQuantity(30_000) }).catch(() => {});
       return (await fork('eth_getBlockByNumber', 'latest', false)).transactions[0];
