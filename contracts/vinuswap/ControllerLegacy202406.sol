@@ -102,7 +102,7 @@ contract ControllerLegacy202406 is Ownable, ReentrancyGuard {
         }
     }
 
-    
+
     /// @dev Adds a new account to the contract
     /// @param account The address of the account to add
     /// @param accountShares The number of shares owned by the account

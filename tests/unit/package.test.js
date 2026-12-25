@@ -95,13 +95,27 @@ describe('@vinu/registry package', function () {
       expect(current['event PoolCreated(address,address,uint24,address,int24,address,uint160,address)']).to.equal(
         '0x260d4c889a476955c34389fe9b996709259f7e837c6400da2c093c83e7fa52a9'
       );
-      // Every other legacy function and event has the same full signature in the current ABI.
+      // Every other legacy function and event has the same canonical signature in the current ABI,
+      // and the same full one: indexed flags, return types and state mutability included.
       const legacyOnly = Object.keys(legacy).filter(k => !(k in current));
       expect(legacyOnly).to.deep.equal([
         'createPool(address,address,address,uint24,int24,address)',
         'event PoolCreated(address,address,uint24,address,int24,address,address)',
       ]);
       expect(Object.keys(legacy).filter(k => !k.startsWith('event '))).to.have.length(12);
+      expect(Object.keys(legacy).filter(k => k.startsWith('event '))).to.have.length(6);
+      const full = abi => {
+        const out = {};
+        const iface = new Interface(abi);
+        iface.forEachFunction(f => (out[f.format('sighash')] = f.format('full')));
+        iface.forEachEvent(e => (out[`event ${e.format('sighash')}`] = e.format('full')));
+        return out;
+      };
+      const legacyFull = full(model.abis.vinuswap.ControllerLegacy202406);
+      const currentFull = full(model.abis.vinuswap.Controller);
+      const shared = Object.keys(legacy).filter(k => k in current);
+      expect(shared).to.have.length(16);
+      for (const k of shared) expect(legacyFull[k], k).to.equal(currentFull[k]);
       // And none of the current Controller's newer functions.
       for (const fn of ['createStandardPool', 'defaultTickSpacing', 'defaultFeeManager', 'setDefaultTickSpacing', 'setDefaultFeeManager', 'transferFactoryOwnership']) {
         expect(Object.keys(legacy).some(k => k.startsWith(`${fn}(`)), fn).to.equal(false);

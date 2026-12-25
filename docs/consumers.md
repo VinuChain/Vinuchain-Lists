@@ -21,8 +21,8 @@ VinuNFT) should import these facts instead of keeping its own copy.
 | ABIs, as `const` (viem/wagmi infer function names and argument types) | `contracts/*/*_abi.json` | `@vinu/registry/abis/<project>`, e.g. `vinuSwapPoolAbi` from `@vinu/registry/abis/vinuswap` |
 
 Addresses are EIP-55 checksummed. Apps that key maps by lowercase address must
-lowercase at the call site (`getToken`, `getTokenStatus` and `isBlacklistedPool`
-already compare case-insensitively).
+lowercase at the call site (`getToken`, `getTokenStatus`, `isBlacklistedToken` and
+`isBlacklistedPool` already compare case-insensitively).
 
 `getTokenStatus` checks the blacklist first: a token in both lists reads
 `'blacklisted'`, so it fails safe. `npm run validate:package` rejects an address
