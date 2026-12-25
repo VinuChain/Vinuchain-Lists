@@ -4,6 +4,15 @@ Run order for [#129](https://github.com/VinuChain/Vinuchain-Lists/issues/129). I
 
 The namespace admin `0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd` signs **13 transactions** in their own wallet. Everything else is read-only checks, one pull request and one workflow run.
 
+## Don't start until all of these are true
+
+- [x] #157 is merged. Without it, the deploy can revert because the price source's label is too long.
+- [ ] #159 is merged, so the price is updated every hour instead of every four.
+- [ ] #161 is fixed, so a price move of more than 20% no longer stops scheduled updates.
+- [ ] After #159, the current oracle's `AnswerUpdated` events show at least 3 days with no gap over 6 hours (#158). If they don't, move the update to a scheduler that doesn't skip runs first.
+
+**Why:** the current oracle accepts a price for 24 hours, the new one for 12. In the 90 days to 25 December 2026, 17 gaps between updates were longer than 12 hours. On the new oracle, each would have stopped registrations and renewals until the next update. In 14 of them no run had failed: GitHub had skipped scheduled runs. The other 3, including the two longest (15 and 17 days), contained runs that failed on the 20% limit.
+
 ## What gets signed
 
 | Step | Nonce | Transaction | Gas in rehearsal |
@@ -38,19 +47,13 @@ The admin account must be in a wallet that the browser can reach: a hardware wal
 
 `scripts/deploy-vns-oracle-stack.js --send` does the same job but reads a raw private key from the environment. Don't use it for this run.
 
-## Don't start until updates arrive often enough
-
-The current oracle accepts a price for 24 hours, the new one for 12. In the 90 days to 25 December 2026, 17 gaps between updates were longer than 12 hours, because GitHub skips many scheduled runs (#158). On the new oracle, each of those would have stopped registrations and renewals until the next update.
-
-So #159 (hourly schedule) has to be merged first, and the oracle's `AnswerUpdated` events must then show at least 3 days with no gap over 6 hours. If they don't, move the update to a scheduler that doesn't skip runs before redeploying.
-
 ## Timed checklist
 
 **T** is the time step 1 is mined. The new oracle's price expires at **T + 12 h** unless the updater has written to it. Start early in the day, and only when everyone involved is free for the next few hours.
 
 | When | Who | Do | Check | If it fails |
 |---|---|---|---|---|
-| Before T | Agent | Merge the deploy-tag fix (#157), #145 and the hourly schedule (#159), and confirm the 3-day measurement above. Rebase the follow-up pull request. Have the VNS app's address change ready to merge. | CI is green | Don't start |
+| Before T | Agent | Confirm every condition at the top, and merge #145. Rebase the follow-up pull request. Have the VNS app's address change ready to merge. | CI is green | Don't start |
 | T − 15 min | Agent | Build the packet and simulate it | The addresses match the table; the first nonce is 45; the admin has no pending transaction; the old oracle's last update is less than 6 h old | Don't start; rebuild |
 | T | Owner | Sign steps 1–4 | The page finds code at each expected address | **Stop. Nothing uses the new contracts yet**, so there is nothing to undo |
 | T + 10 min | Owner | Sign step 5 | `owner()` on the new oracle is the updater | Stop. If the address is wrong, deploy again: the transfer is one-step and can't be undone by the admin |
