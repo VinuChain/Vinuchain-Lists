@@ -2,6 +2,7 @@
  * scripts/vns-redeploy/packet.js (#129): the unsigned steps the namespace admin signs.
  */
 const { expect } = require('chai');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { Interface, id } = require('ethers');
@@ -101,6 +102,29 @@ describe('VNS oracle redeploy packet (#129)', () => {
     const updaterCode = fs.readFileSync(path.join(__dirname, '../../scripts/update-vns-oracle.js'), 'utf8');
     const named = updaterCode.match(/\bsource: .*'.*/g).flatMap((line) => line.match(/'[^']+'/g)).map((text) => toOracleSourceTag(text.slice(1, -1)));
     expect(build(45).unattendedSources).to.have.members([...new Set(named)]);
+  });
+
+  it('never prints the RPC URL, which can hold a key', function () {
+    this.timeout(60_000);
+    const key = 'secret-key-0123456789';
+    const root = path.join(__dirname, '../..');
+    const preloads = ['no-network.js', 'stub-chain.js'].flatMap((file) => ['-r', path.join(root, 'tests/helpers', file)]);
+    const { status, stdout, stderr } = spawnSync(process.execPath, [...preloads, 'scripts/vns-redeploy/packet.js', TEST_ACCOUNT], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 50_000,
+      env: {
+        ...process.env,
+        VNS_ORACLE_RPC_URL: `https://rpc.example/v1/${key}`,
+        // The error holds the full URL (requestUrl) and the key on its own.
+        STUB_CHAIN_HTTP_ERROR: `server response 401 Unauthorized: Cannot POST /v1/${key}`,
+      },
+    });
+    const output = stdout + stderr;
+    expect(status, output).to.equal(1);
+    expect(output).to.include('401 Unauthorized: Cannot POST /v1/[hidden]');
+    expect(output).to.include('"requestUrl": "https://rpc.example"');
+    expect(output).to.not.include(key);
   });
 
   it('refuses to serve a packet that was changed after it was built', function () {

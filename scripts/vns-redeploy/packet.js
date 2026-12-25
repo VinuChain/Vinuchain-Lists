@@ -20,6 +20,7 @@ const path = require('path');
 const { Interface, JsonRpcProvider, concat, formatEther, getAddress, getCreateAddress, id, keccak256 } = require('ethers');
 const stack = require('../deploy-vns-oracle-stack');
 const { assertChain, resolveVnsOraclePrice } = require('../update-vns-oracle');
+const { hideRpcUrl } = require('../utils/rpc-origin');
 
 const CHAIN_ID = 206;
 const RPC_URL = process.env.VNS_ORACLE_RPC_URL || 'https://testnet-rpc.vinuchain.org';
@@ -280,7 +281,7 @@ function serve(packetPath) {
 if (require.main === module) {
   const i = process.argv.indexOf('--serve');
   const fail = (error) => {
-    console.error(error.message);
+    console.error(hideRpcUrl(error.message, RPC_URL)); // an ethers error can quote the URL, which can hold a key
     process.exitCode = 1;
   };
   if (i > 0) {
