@@ -4,7 +4,9 @@
 # requires their approval once branch protection asks for code-owner review, which
 # is set in the repo settings. To share the work, replace the owner with a team.
 #
-# Two kinds of change need the closest look: token and contract data, where a
-# malicious entry can still be correctly checksummed, and scripts/**, which the
-# scheduled VNS oracle update runs with the production private key in its env.
+# These changes need the closest look:
+# - token and contract data, where a malicious entry can still be correctly checksummed
+# - .github/workflows/**, which hand out the oracle key and the npm token
+# - scripts/**, which the VNS oracle update runs with its private key in env
+# - validators and schemas, where a change can silently weaken every other check
 *                          @ElemontCapital

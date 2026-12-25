@@ -29,9 +29,6 @@ CLAUDE.md
 # OS files
 Thumbs.db
 
-# Release archives
-*.zip
-
 # Environment variables
 .env
 .env.*
