@@ -1,7 +1,3 @@
-/**
- * Security tests for SSRF protection
- */
-
 const { expect } = require('chai');
 const { validateURL, isBlockedHost } = require('../../scripts/utils/url-validator');
 
@@ -124,9 +120,7 @@ describe('SSRF Protection Security Tests', () => {
 
     it('should allow standard HTTPS port (443)', () => {
       const result = validateURL('https://example.com:443/');
-      // URLs with explicit :443 are typically omitted by URL parser
-      // but if present, should be allowed
-      expect(result.valid || result.error.includes('non-standard')).to.be.true;
+      expect(result.valid).to.be.true;
     });
   });
 });

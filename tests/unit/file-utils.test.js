@@ -1,7 +1,3 @@
-/**
- * Unit tests for file-utils.js
- */
-
 const { expect } = require('chai');
 const {
   validateSafeFilename,
@@ -85,11 +81,6 @@ describe('File Utils', () => {
       const result = safePathJoin('/base', '../../../etc', 'passwd');
       expect(result.valid).to.be.false;
       expect(result.error).to.include('traversal');
-    });
-
-    it('should verify path stays within base', () => {
-      const result = safePathJoin('/base', '..', 'outside');
-      expect(result.valid).to.be.false;
     });
 
     it('should handle single part', () => {

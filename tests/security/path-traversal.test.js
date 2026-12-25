@@ -1,7 +1,3 @@
-/**
- * Security tests for path traversal protection
- */
-
 const { expect } = require('chai');
 const { validateContractName } = require('../../scripts/utils/file-utils');
 const { validateAddressDirectory } = require('../../scripts/utils/address-validator');
@@ -57,24 +53,6 @@ describe('Path Traversal Security Tests', () => {
         process.cwd()
       );
       expect(result.valid).to.be.true;
-    });
-  });
-
-  describe('Null Byte Injection', () => {
-    it('should block filenames with null bytes', () => {
-      const { validateSafeFilename } = require('../../scripts/utils/file-utils');
-      const result = validateSafeFilename('test\x00.txt');
-      expect(result.valid).to.be.false;
-      expect(result.error).to.include('null byte');
-    });
-  });
-
-  describe('Control Character Injection', () => {
-    it('should block filenames with control characters', () => {
-      const { validateSafeFilename } = require('../../scripts/utils/file-utils');
-      const result = validateSafeFilename('test\x01\x02\x03.txt');
-      expect(result.valid).to.be.false;
-      expect(result.error).to.include('control characters');
     });
   });
 });

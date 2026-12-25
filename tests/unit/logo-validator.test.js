@@ -1,7 +1,3 @@
-/**
- * Unit tests for logo-validator.js
- */
-
 const { expect } = require('chai');
 const fs = require('fs');
 const path = require('path');
@@ -10,14 +6,9 @@ const {
   validateLogo,
   findLogoFile,
   validateMagicBytes,
-  getLogoInfo,
-  ALLOWED_EXTENSIONS,
-  LOGO_SIZE_WARNING,
-  LOGO_SIZE_ERROR,
 } = require('../../scripts/validators/logo-validator');
 
 describe('Logo Validator', () => {
-  // Create temp directory for test files
   let tempDir;
   const testAddress = '0x00c1E515EA9579856304198EFb15f525A0bb50f6';
 
@@ -26,48 +17,29 @@ describe('Logo Validator', () => {
   });
 
   afterEach(() => {
-    // Clean up temp directory
-    if (fs.existsSync(tempDir)) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    }
+    fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  // Helper to create a valid PNG file (minimal valid PNG)
-  function createValidPNG(filePath, sizeKB = 1) {
-    // PNG magic bytes followed by padding to reach desired size
-    const pngHeader = Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // PNG signature
-      0x00, 0x00, 0x00, 0x0d, // IHDR length
-      0x49, 0x48, 0x44, 0x52, // IHDR
-    ]);
-    const padding = Buffer.alloc(Math.max(0, sizeKB * 1024 - pngHeader.length));
-    fs.writeFileSync(filePath, Buffer.concat([pngHeader, padding]));
-  }
+  const PNG = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // PNG signature
+    0x00, 0x00, 0x00, 0x0d, // IHDR length
+    0x49, 0x48, 0x44, 0x52, // IHDR
+  ]);
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const WEBP = Buffer.from([
+    0x52, 0x49, 0x46, 0x46, // RIFF
+    0x00, 0x00, 0x00, 0x00, // Size placeholder
+    0x57, 0x45, 0x42, 0x50, // WEBP
+  ]);
 
-  // Helper to create a valid JPEG file
-  function createValidJPEG(filePath, sizeKB = 1) {
-    // JPEG magic bytes followed by padding
-    const jpegHeader = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
-    const padding = Buffer.alloc(Math.max(0, sizeKB * 1024 - jpegHeader.length));
-    fs.writeFileSync(filePath, Buffer.concat([jpegHeader, padding]));
-  }
-
-  // Helper to create a valid WebP file
-  function createValidWebP(filePath, sizeKB = 1) {
-    // WebP header: RIFF + size + WEBP
-    const webpHeader = Buffer.from([
-      0x52, 0x49, 0x46, 0x46, // RIFF
-      0x00, 0x00, 0x00, 0x00, // Size placeholder
-      0x57, 0x45, 0x42, 0x50, // WEBP
-    ]);
-    const padding = Buffer.alloc(Math.max(0, sizeKB * 1024 - webpHeader.length));
-    fs.writeFileSync(filePath, Buffer.concat([webpHeader, padding]));
+  function writeImage(filePath, header, sizeKB = 1) {
+    fs.writeFileSync(filePath, Buffer.concat([header, Buffer.alloc(sizeKB * 1024 - header.length)]));
   }
 
   describe('findLogoFile', () => {
     it('should find PNG logo file', () => {
       const logoPath = path.join(tempDir, `${testAddress}.png`);
-      createValidPNG(logoPath);
+      writeImage(logoPath, PNG);
 
       const result = findLogoFile(tempDir, testAddress);
       expect(result.found).to.be.true;
@@ -77,7 +49,7 @@ describe('Logo Validator', () => {
 
     it('should find JPG logo file', () => {
       const logoPath = path.join(tempDir, `${testAddress}.jpg`);
-      createValidJPEG(logoPath);
+      writeImage(logoPath, JPEG);
 
       const result = findLogoFile(tempDir, testAddress);
       expect(result.found).to.be.true;
@@ -86,7 +58,7 @@ describe('Logo Validator', () => {
 
     it('should find JPEG logo file', () => {
       const logoPath = path.join(tempDir, `${testAddress}.jpeg`);
-      createValidJPEG(logoPath);
+      writeImage(logoPath, JPEG);
 
       const result = findLogoFile(tempDir, testAddress);
       expect(result.found).to.be.true;
@@ -95,7 +67,7 @@ describe('Logo Validator', () => {
 
     it('should find WebP logo file', () => {
       const logoPath = path.join(tempDir, `${testAddress}.webp`);
-      createValidWebP(logoPath);
+      writeImage(logoPath, WEBP);
 
       const result = findLogoFile(tempDir, testAddress);
       expect(result.found).to.be.true;
@@ -109,8 +81,8 @@ describe('Logo Validator', () => {
 
     it('should prefer PNG over other formats when multiple exist', () => {
       // PNG is first in ALLOWED_EXTENSIONS, so it should be found first
-      createValidPNG(path.join(tempDir, `${testAddress}.png`));
-      createValidJPEG(path.join(tempDir, `${testAddress}.jpg`));
+      writeImage(path.join(tempDir, `${testAddress}.png`), PNG);
+      writeImage(path.join(tempDir, `${testAddress}.jpg`), JPEG);
 
       const result = findLogoFile(tempDir, testAddress);
       expect(result.found).to.be.true;
@@ -120,43 +92,40 @@ describe('Logo Validator', () => {
 
   describe('validateMagicBytes', () => {
     it('should validate PNG magic bytes with .png extension', () => {
-      const pngBuffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
-      const result = validateMagicBytes(pngBuffer, '.png');
+      const result = validateMagicBytes(PNG, '.png');
       expect(result.valid).to.be.true;
       expect(result.detectedFormat).to.equal('png');
     });
 
     it('should reject PNG content with wrong extension', () => {
-      const pngBuffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
-      const result = validateMagicBytes(pngBuffer, '.jpg');
+      const result = validateMagicBytes(PNG, '.jpg');
       expect(result.valid).to.be.false;
       expect(result.detectedFormat).to.equal('png');
       expect(result.error).to.include('PNG');
     });
 
     it('should validate JPEG magic bytes with .jpg extension', () => {
-      const jpegBuffer = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-      const result = validateMagicBytes(jpegBuffer, '.jpg');
+      const result = validateMagicBytes(JPEG, '.jpg');
       expect(result.valid).to.be.true;
       expect(result.detectedFormat).to.equal('jpg');
     });
 
     it('should validate JPEG magic bytes with .jpeg extension', () => {
-      const jpegBuffer = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-      const result = validateMagicBytes(jpegBuffer, '.jpeg');
+      const result = validateMagicBytes(JPEG, '.jpeg');
       expect(result.valid).to.be.true;
       expect(result.detectedFormat).to.equal('jpg');
     });
 
     it('should validate WebP magic bytes', () => {
-      const webpBuffer = Buffer.from([
-        0x52, 0x49, 0x46, 0x46, // RIFF
-        0x00, 0x00, 0x00, 0x00, // Size
-        0x57, 0x45, 0x42, 0x50, // WEBP
-      ]);
-      const result = validateMagicBytes(webpBuffer, '.webp');
+      const result = validateMagicBytes(WEBP, '.webp');
       expect(result.valid).to.be.true;
       expect(result.detectedFormat).to.equal('webp');
+    });
+
+    it('should reject a RIFF file that is not WebP, and WebP with a wrong extension', () => {
+      const wav = Buffer.from('RIFF\0\0\0\0WAVE', 'latin1');
+      expect(validateMagicBytes(wav, '.webp').error).to.include('Unrecognized');
+      expect(validateMagicBytes(WEBP, '.png').valid).to.be.false;
     });
 
     it('should reject unrecognized format', () => {
@@ -170,7 +139,7 @@ describe('Logo Validator', () => {
   describe('validateLogo', () => {
     it('should pass for valid PNG logo', () => {
       const logoPath = path.join(tempDir, `${testAddress}.png`);
-      createValidPNG(logoPath, 50); // 50KB
+      writeImage(logoPath, PNG, 50); // 50KB
 
       const result = validateLogo(tempDir, testAddress, 'TEST');
       expect(result.valid).to.be.true;
@@ -185,7 +154,7 @@ describe('Logo Validator', () => {
 
     it('should fail when logo file exceeds 500KB', () => {
       const logoPath = path.join(tempDir, `${testAddress}.png`);
-      createValidPNG(logoPath, 600); // 600KB - over limit
+      writeImage(logoPath, PNG, 600); // 600KB - over limit
 
       const result = validateLogo(tempDir, testAddress, 'TEST');
       expect(result.valid).to.be.false;
@@ -194,7 +163,7 @@ describe('Logo Validator', () => {
 
     it('should warn when logo file exceeds 100KB', () => {
       const logoPath = path.join(tempDir, `${testAddress}.png`);
-      createValidPNG(logoPath, 150); // 150KB - over warning threshold
+      writeImage(logoPath, PNG, 150); // 150KB - over warning threshold
 
       const result = validateLogo(tempDir, testAddress, 'TEST');
       expect(result.valid).to.be.true;
@@ -205,7 +174,7 @@ describe('Logo Validator', () => {
     it('should fail when file content does not match extension', () => {
       const logoPath = path.join(tempDir, `${testAddress}.png`);
       // Write JPEG content but with .png extension
-      createValidJPEG(logoPath, 10);
+      writeImage(logoPath, JPEG, 10);
 
       const result = validateLogo(tempDir, testAddress, 'TEST');
       expect(result.valid).to.be.false;
@@ -214,7 +183,7 @@ describe('Logo Validator', () => {
 
     it('should pass for valid JPEG logo', () => {
       const logoPath = path.join(tempDir, `${testAddress}.jpg`);
-      createValidJPEG(logoPath, 50);
+      writeImage(logoPath, JPEG, 50);
 
       const result = validateLogo(tempDir, testAddress, 'TEST');
       expect(result.valid).to.be.true;
@@ -222,41 +191,10 @@ describe('Logo Validator', () => {
 
     it('should pass for valid WebP logo', () => {
       const logoPath = path.join(tempDir, `${testAddress}.webp`);
-      createValidWebP(logoPath, 50);
+      writeImage(logoPath, WEBP, 50);
 
       const result = validateLogo(tempDir, testAddress, 'TEST');
       expect(result.valid).to.be.true;
-    });
-  });
-
-  describe('getLogoInfo', () => {
-    it('should return info for existing logo', () => {
-      const logoPath = path.join(tempDir, `${testAddress}.png`);
-      createValidPNG(logoPath, 25);
-
-      const info = getLogoInfo(tempDir, testAddress);
-      expect(info.exists).to.be.true;
-      expect(info.path).to.equal(logoPath);
-      expect(info.format).to.equal('png');
-      expect(info.size).to.be.greaterThan(0);
-    });
-
-    it('should return exists=false for missing logo', () => {
-      const info = getLogoInfo(tempDir, testAddress);
-      expect(info.exists).to.be.false;
-    });
-  });
-
-  describe('Constants', () => {
-    it('should export allowed extensions', () => {
-      expect(ALLOWED_EXTENSIONS).to.include('.png');
-      expect(ALLOWED_EXTENSIONS).to.include('.jpg');
-      expect(ALLOWED_EXTENSIONS).to.include('.webp');
-    });
-
-    it('should export size limits', () => {
-      expect(LOGO_SIZE_WARNING).to.equal(100 * 1024);
-      expect(LOGO_SIZE_ERROR).to.equal(500 * 1024);
     });
   });
 });

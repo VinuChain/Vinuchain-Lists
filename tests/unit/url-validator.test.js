@@ -1,7 +1,3 @@
-/**
- * Unit tests for url-validator.js
- */
-
 const { expect } = require('chai');
 const {
   validateURLFormat,
@@ -53,33 +49,6 @@ describe('URL Validator', () => {
       expect(isBlockedHost('LOCALHOST')).to.be.true;
     });
 
-    it('should block 127.0.0.1', () => {
-      expect(isBlockedHost('127.0.0.1')).to.be.true;
-    });
-
-    it('should block AWS metadata endpoint', () => {
-      expect(isBlockedHost('169.254.169.254')).to.be.true;
-    });
-
-    it('should block GCP metadata endpoint', () => {
-      expect(isBlockedHost('metadata.google.internal')).to.be.true;
-    });
-
-    it('should block private IP ranges', () => {
-      expect(isBlockedHost('10.0.0.1')).to.be.true;
-      expect(isBlockedHost('172.16.0.1')).to.be.true;
-      expect(isBlockedHost('192.168.1.1')).to.be.true;
-    });
-
-    it('should block IPv6 link-local', () => {
-      expect(isBlockedHost('fe80::1')).to.be.true;
-    });
-
-    it('should block IPv6 unique local (fc00 and fd00)', () => {
-      expect(isBlockedHost('fc00::1')).to.be.true;
-      expect(isBlockedHost('fd00::1234')).to.be.true;
-    });
-
     it('should allow legitimate domains', () => {
       expect(isBlockedHost('example.com')).to.be.false;
       expect(isBlockedHost('github.com')).to.be.false;
@@ -99,21 +68,9 @@ describe('URL Validator', () => {
       expect(result.error).to.include('blocked');
     });
 
-    it('should reject SSRF attempts - AWS metadata', () => {
-      const result = validateURL('https://169.254.169.254/latest/meta-data/');
-      expect(result.valid).to.be.false;
-      expect(result.error).to.include('blocked');
-    });
-
     it('should reject SSRF attempts - private IPs', () => {
       expect(validateURL('https://192.168.1.1/').valid).to.be.false;
       expect(validateURL('https://10.0.0.1/').valid).to.be.false;
-    });
-
-    it('should reject non-standard ports', () => {
-      const result = validateURL('https://example.com:8080/');
-      expect(result.valid).to.be.false;
-      expect(result.error).to.include('non-standard');
     });
 
     it('should include field name in error messages', () => {

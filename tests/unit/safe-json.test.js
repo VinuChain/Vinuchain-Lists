@@ -1,9 +1,6 @@
-/**
- * Unit tests for safe-json.js
- */
-
 const { expect } = require('chai');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { safeParse, safeReadJSON, sanitizeForTerminal } = require('../../scripts/utils/safe-json');
 
@@ -16,28 +13,26 @@ describe('Safe JSON Parser', () => {
 
     it('should block __proto__ pollution', () => {
       const result = safeParse('{"__proto__": {"polluted": true}, "name": "test"}');
-      expect(result.name).to.equal('test');
-      expect({}.polluted).to.be.undefined;
+      expect(Object.keys(result)).to.deep.equal(['name']);
     });
 
     it('should block constructor pollution', () => {
       const result = safeParse('{"constructor": {"prototype": {"polluted": true}}}');
-      expect({}.polluted).to.be.undefined;
+      expect(Object.keys(result)).to.be.empty;
     });
 
     it('should block prototype pollution', () => {
       const result = safeParse('{"prototype": {"polluted": true}}');
-      expect({}.polluted).to.be.undefined;
+      expect(Object.keys(result)).to.be.empty;
+    });
+
+    it('should block nested pollution', () => {
+      const result = safeParse('{"a": {"__proto__": {"p": 1}, "constructor": 1, "prototype": 1, "kept": 1}}');
+      expect(Object.keys(result.a)).to.deep.equal(['kept']);
     });
 
     it('should throw on invalid JSON', () => {
       expect(() => safeParse('invalid json')).to.throw(SyntaxError);
-    });
-
-    it('should handle nested objects', () => {
-      const json = '{"outer": {"inner": {"value": 42}}}';
-      const result = safeParse(json);
-      expect(result.outer.inner.value).to.equal(42);
     });
 
     it('should handle arrays', () => {
@@ -47,30 +42,19 @@ describe('Safe JSON Parser', () => {
   });
 
   describe('safeReadJSON', () => {
-    const testDir = path.join(__dirname, '../fixtures');
-    const validFile = path.join(testDir, 'valid.json');
-    const largeFile = path.join(testDir, 'large.json');
+    let testDir, validFile, largeFile;
 
     before(() => {
-      // Create test directory and files
-      if (!fs.existsSync(testDir)) {
-        fs.mkdirSync(testDir, { recursive: true });
-      }
-
-      // Valid JSON file
+      testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'safe-json-'));
+      validFile = path.join(testDir, 'valid.json');
+      largeFile = path.join(testDir, 'large.json');
       fs.writeFileSync(validFile, JSON.stringify({ test: 'data' }));
 
       // Large file (over 100KB)
-      const largeData = { data: 'x'.repeat(110 * 1024) };
-      fs.writeFileSync(largeFile, JSON.stringify(largeData));
+      fs.writeFileSync(largeFile, JSON.stringify({ data: 'x'.repeat(110 * 1024) }));
     });
 
-    after(() => {
-      // Cleanup
-      if (fs.existsSync(validFile)) fs.unlinkSync(validFile);
-      if (fs.existsSync(largeFile)) fs.unlinkSync(largeFile);
-      if (fs.existsSync(testDir)) fs.rmdirSync(testDir);
-    });
+    after(() => fs.rmSync(testDir, { recursive: true, force: true }));
 
     it('should read and parse valid JSON file', () => {
       const result = safeReadJSON(validFile);
