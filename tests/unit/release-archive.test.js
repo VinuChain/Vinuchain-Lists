@@ -212,7 +212,7 @@ describe('release archive', function () {
     expect(archiveFiles(repo)).to.deep.equal(['LICENSE', 'tokens/a.json']);
   });
 
-  it('fails when the list step fails or a listed file is not in the index', () => {
+  it('fails when the list step fails, a listed file is not in the index, or tar fails in the pipe', () => {
     const env = { ...process.env, SOURCE_DATE_EPOCH: String(EPOCH) };
     const run = (repo, out) => {
       try {
@@ -230,6 +230,22 @@ describe('release archive', function () {
       'scripts/release/archive-files.js': "process.stdout.write('tokens/gone.json\\0');\n",
     });
     expect(run(missing, path.join(tmp, 'missing.tar.gz')), 'missing listed file').to.not.equal(0);
+    // tar fails while gzip, the last step of the pipe, succeeds.
+    const badTar = fixtureRepo(path.join(tmp, 'badtar'), {
+      'tokens/a.json': '{}\n',
+      'bin/tar': '#!/bin/sh\nexit 7\n',
+      'scripts/release/archive-files.js': "process.stdout.write('tokens/a.json\\0');\n",
+    });
+    expect(run(badTar, path.join(tmp, 'goodtar.tar.gz')), 'the same repository with the real tar').to.equal(0);
+    fs.chmodSync(path.join(badTar, 'bin', 'tar'), 0o755);
+    let status = 0;
+    try {
+      // PATH is set inside bash, so it takes effect in Git Bash too.
+      execFileSync('bash', ['-c', 'PATH="$PWD/bin:$PATH" bash "$1" "$2"', 'bash', BUNDLE, path.join(tmp, 'badtar.tar.gz')], { cwd: badTar, env, stdio: 'pipe' });
+    } catch (e) {
+      status = e.status;
+    }
+    expect(status, 'tar failure in the pipe').to.equal(7);
   });
 
   it('is the only way release.yml builds the archive, and a change to it cuts a release', () => {

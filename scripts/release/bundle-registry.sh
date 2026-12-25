@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Builds the release archive: bash scripts/release/bundle-registry.sh <out.tar.gz>
 #
-# The file list is scripts/release/archive-files.js. The contents are the committed ones, taken
-# from git's index rather than the working tree. The archive is reproducible: with the same tar
-# and gzip, the same commit gives the same bytes, whatever the checkout's line endings, file
-# times, modes and owners. Every entry's time is SOURCE_DATE_EPOCH (default: the commit time of HEAD), its
-# mode is 0644, owner and group are 0, the list is sorted, and gzip -n leaves out the file name
-# and time. Any failed step, including tar inside the pipe, fails the script.
+# The file list is scripts/release/archive-files.js. The list and the contents both come from
+# git's index, not the working tree: they are what is committed, unless changes are staged. The
+# archive is reproducible: with nothing staged and the same tar and gzip, the same commit gives
+# the same bytes, whatever the checkout's line endings, file times, modes and owners. Every
+# entry's time is SOURCE_DATE_EPOCH (default: the commit time of HEAD), its mode is 0644, owner
+# and group are 0, the list is sorted, and gzip -n leaves out the file name and time. Any failed
+# step, including tar inside the pipe, fails the script.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -23,7 +24,7 @@ LIST="${WORK}/list"
 mkdir "${WORK}/tree"
 node "${ROOT}/scripts/release/archive-files.js" > "${LIST}"
 
-# autocrlf off: a Windows checkout must not turn the committed LF into CRLF here.
+# autocrlf off: a Windows checkout must not turn the index's LF into CRLF here.
 git -C "${ROOT}" -c core.autocrlf=false checkout-index -z --stdin --prefix="${WORK}/tree/" < "${LIST}"
 
 # --force-local: a Windows path such as C:/... is a file name, not host:path.

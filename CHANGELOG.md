@@ -178,7 +178,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   release archive carries. `LICENSES/` adds the GPL-2.0, Uniswap v3-core BUSL-1.1, ENS, Zang,
   OpenZeppelin (4.9 and 5.1), Base64, unruggable-gateways and two BSD-2-Clause (`@ensdomains/buffer`
   and `@ensdomains/solsha1`) texts. Tests fail when a source in the package or the archive has no
-  row, is not on the list of VinuChain's own sources, and is not covered by the VNS build tree's.
+  row, is not on the list of VinuChain's own sources, and is not covered by the VNS build tree's
+  rule (MIT, or a listed file with no SPDX line).
 - `SFC.sol`, `NodeDriver.sol`, `NodeDriverAuth.sol`, `contracts/vinuchain/verification/` and
   `EmergencyWithdrawal.sol` are not in the npm package; their ABIs are, and the files stay in
   the repository.
@@ -187,9 +188,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `NodeDriverAuth.sol`, `contracts/vinuchain/verification/`,
   `contracts/vinufinance/EmergencyWithdrawal.sol`, and
   `contracts/vns/source/contracts/utils/UniversalSigValidator.sol` with its artifacts and the
-  solc 0.8.26 build-info file that embeds it. It holds the committed bytes of committed files
-  only, from `scripts/release/archive-files.js`, has no folder entries, and gives every entry
-  mode 0644, so the checksum no longer depends on the checkout's file modes or line endings.
+  solc 0.8.26 build-info file that embeds it. It takes the files that
+  `scripts/release/archive-files.js` lists from git's index (what is committed, unless changes
+  are staged), has no folder entries, and gives every entry mode 0644, so the checksum no longer depends on the checkout's file modes or line endings.
   A change to `scripts/release/` now cuts a release.
 - VinuSwap roles (`contractRoles`) resolve by contract name in each generation rather than by
   artifact, so a row with its own artifact still fills its role.

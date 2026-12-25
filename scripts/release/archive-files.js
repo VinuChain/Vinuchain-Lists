@@ -3,12 +3,12 @@
  * The files of the release archive, vinuchain-lists-registry-<tag>.tar.gz.
  *
  * The archive holds the registry data (tokens/, contracts/, schemas/, registry/) and the licence
- * files, as committed: the list comes from `git ls-files`, so an untracked file in a working
- * tree never gets in. It leaves out the sources whose upstream licence is not stated clearly,
+ * files, committed or staged: the list comes from `git ls-files`, so an untracked file in a
+ * working tree never gets in. It leaves out the sources whose upstream licence is not stated clearly,
  * and the compiler output that contains one of them, as text or as bytecode (EXCLUDED, below).
  *
- * Run as a script, it prints the list NUL-separated and sorted by byte value, for
- * `tar --null -T -` in bundle-registry.sh; release.yml builds the archive only through that
+ * Run as a script, it prints the list NUL-separated and sorted by byte value. bundle-registry.sh
+ * saves it to a file, then gives it to `git checkout-index` and to tar; release.yml builds the archive only through that
  * script, so the release and its rebuild for a replacement tag cannot drift apart.
  */
 
