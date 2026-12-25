@@ -119,7 +119,7 @@ jobs:
     # outage, an RPC or explorer (either chain's) still rate-limited after the retries,
     # a mainnet explorer outage that outlasts the retries, or, for a
     # chain in registry/external-tokens.json, an RPC that answers another
-    # chain's ID or every RPC refusing the reads — all are reasons not to merge
+    # chain's ID or every RPC refusing or rate-limiting the reads — all are reasons not to merge
     # registry changes.
 
     steps:
@@ -160,7 +160,8 @@ jobs:
       # public RPCs (BNB Smart Chain): every listed RPC must answer its chain
       # ID, and each token's code hash, symbol, name, decimals and EIP-1967 slot
       # must match. An outage of those RPCs is a warning, but every RPC of a chain
-      # refusing (a JSON-RPC error that is not a rate limit) is an error.
+      # refusing, or tokens left unread because one is still rate-limited after the
+      # retries, is an error.
       - name: Run package live check
         run: npm run validate:package:live
         env:

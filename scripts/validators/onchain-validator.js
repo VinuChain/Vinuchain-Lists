@@ -105,6 +105,13 @@ function retryDelayMs(response, attempt, baseMs) {
   return Math.min(baseMs * (2 ** attempt), MAX_RETRY_DELAY_MS);
 }
 
+/** Waits before retry number `attempt` + 1 of an RPC call, and logs it to stderr. */
+async function waitToRetry(response, attempt, { url, method, reason }) {
+  const delay = retryDelayMs(response, attempt, DEFAULT_RETRY_BASE_MS);
+  console.warn(`RETRY ${attempt + 1}/${DEFAULT_MAX_RETRIES} ${method} at ${rpcOrigin(url)}: ${reason}, waiting ${delay} ms`);
+  await sleep(delay);
+}
+
 function rpcUrlsForChain(chainId) {
   const envByChain = {
     207: process.env.VINUCHAIN_MAINNET_RPC_URL,
@@ -130,11 +137,6 @@ function rpcUrlsForChain(chainId) {
  */
 async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
   const maxRetries = Math.max(0, DEFAULT_MAX_RETRIES);
-  const waitToRetry = async (response, attempt, reason) => {
-    const delay = retryDelayMs(response, attempt, DEFAULT_RETRY_BASE_MS);
-    console.warn(`RETRY ${attempt + 1}/${maxRetries} ${method} at ${rpcOrigin(url)}: ${reason}, waiting ${delay} ms`);
-    await sleep(delay);
-  };
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -149,7 +151,7 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
       if (!response.ok) {
         if (RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxRetries) {
           clearTimeout(timer);
-          await waitToRetry(response, attempt, `HTTP ${response.status}`);
+          await waitToRetry(response, attempt, { url, method, reason: `HTTP ${response.status}` });
           continue;
         }
         const err = new Error(`HTTP ${response.status} ${response.statusText}`.trim());
@@ -167,7 +169,7 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
         const rateLimited = RATE_LIMIT_RPC_CODES.has(payload.error.code);
         if (rateLimited && attempt < maxRetries) {
           clearTimeout(timer);
-          await waitToRetry(response, attempt, `JSON-RPC error ${payload.error.code}`);
+          await waitToRetry(response, attempt, { url, method, reason: `JSON-RPC error ${payload.error.code}` });
           continue;
         }
         const err = new Error(
@@ -758,6 +760,8 @@ module.exports = {
   parseEip1967Slot,
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_BASE_MS,
+  RATE_LIMIT_RPC_CODES,
   retryDelayMs,
+  waitToRetry,
   MAX_RETRY_DELAY_MS,
 };

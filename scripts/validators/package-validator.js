@@ -43,8 +43,9 @@
  * registry/external-tokens.json must answer its chain's ID, and each token there is read
  * from one that does (falling back to the next when one fails partway): code hash, symbol(),
  * name(), decimals() and its EIP-1967 slot must match the row. An unreachable RPC, or every RPC
- * failing, is a warning (another chain's outage is not a registry error), except when every
- * failure on that chain is a JSON-RPC error that is not a rate limit: then it is an error.
+ * failing, is a warning (another chain's outage is not a registry error), except when an RPC of
+ * that chain is still rate-limited after the retries, or every failure is a JSON-RPC error: then
+ * tokens left unread are an error.
  */
 
 const fs = require('fs');
@@ -962,9 +963,11 @@ async function checkExplorersLive(model, options = {}) {
 // is missing or not well-formed hex (32 bytes for a storage slot), or any other JSON-RPC error.
 // An `error` that is not an object, such as a gateway's plain text, is read the same way, but is
 // never a refusal. A JSON-RPC error that is not a rate limit is also tagged `nodeError`: when every
-// RPC fails that way, the caller reports an error rather than an outage. A rate limit (HTTP 429, or
-// a JSON-RPC rate-limit error) is tagged `rateLimited`, for the log only.
-const RATE_LIMIT_RPC_ERROR = /rate.?limit|too many requests|limit exceeded|capacity exceeded/i;
+// RPC fails that way, the caller reports an error rather than an outage. A rate limit is retried as
+// the VinuChain RPC client does, and one that outlasts the retries is tagged `rateLimited`: that RPC
+// is up, so tokens left unread are an error too (issue #167). It is HTTP 429, that client's JSON-RPC
+// codes, or, as these public RPCs also use other codes, a message that says only that.
+const RATE_LIMIT_RPC_MESSAGE = /^(429 )?(too many requests|rate[ -]?limit(ed| reached| exceeded)?|(daily |request )?limit exceeded|capacity exceeded)\.?$/i;
 const EXECUTION_FAILED = /revert|invalid opcode|invalid jump|out of gas|stack (underflow|overflow)|stack limit reached|return data out of bounds|gas uint64 overflow/i;
 const RESULT_SHAPE = {
   eth_chainId: /^0x[0-9a-f]+$/i,
@@ -972,6 +975,19 @@ const RESULT_SHAPE = {
 };
 const HEX_DATA = /^0x([0-9a-f]{2})*$/i;
 async function externalRpc(url, method, params, fetchImpl, timeoutMs) {
+  const onchain = require('./onchain-validator');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await externalRpcOnce(url, method, params, fetchImpl, timeoutMs);
+    } catch (e) {
+      if (!e.rateLimited || attempt >= onchain.DEFAULT_MAX_RETRIES) throw e;
+      await onchain.waitToRetry(e.response, attempt, { url, method, reason: e.reason });
+    }
+  }
+}
+
+async function externalRpcOnce(url, method, params, fetchImpl, timeoutMs) {
+  const { RATE_LIMIT_RPC_CODES } = require('./onchain-validator');
   const transport = (message, extra = {}) => Object.assign(new Error(message), { transport: true }, extra);
   let res;
   let text;
@@ -986,7 +1002,8 @@ async function externalRpc(url, method, params, fetchImpl, timeoutMs) {
   } catch (e) {
     throw transport(e && e.name === 'TimeoutError' ? `${method} timed out after ${timeoutMs}ms` : String(e && e.message));
   }
-  if (res.status !== 200) throw transport(`${method}: HTTP ${res.status}`, res.status === 429 ? { rateLimited: true } : {});
+  const limited = reason => ({ rateLimited: true, response: res, reason });
+  if (res.status !== 200) throw transport(`${method}: HTTP ${res.status}`, res.status === 429 ? limited('HTTP 429') : {});
   let body;
   try {
     body = JSON.parse(text);
@@ -1001,8 +1018,8 @@ async function externalRpc(url, method, params, fetchImpl, timeoutMs) {
     if (code === 3 || code === -32015 || EXECUTION_FAILED.test(String(text2)) || (typeof data === 'string' && EXECUTION_FAILED.test(data))) {
       throw new Error(message);
     }
-    const rateLimited = code === -32005 || code === 429 || RATE_LIMIT_RPC_ERROR.test(String(text2));
-    throw transport(message, rateLimited ? { rateLimited: true } : standard ? { nodeError: true } : {});
+    const rateLimited = RATE_LIMIT_RPC_CODES.has(code) || RATE_LIMIT_RPC_MESSAGE.test(String(text2).trim());
+    throw transport(message, rateLimited ? limited(standard ? `JSON-RPC error ${code}` : 'error') : standard ? { nodeError: true } : {});
   }
   const shape = RESULT_SHAPE[method] || HEX_DATA;
   if (typeof body.result !== 'string' || !shape.test(body.result)) {
@@ -1017,9 +1034,10 @@ const ERC20_READS = { symbol: '0x95d89b41', name: '0x06fdde03', decimals: '0x313
 // chain is an error, an unreachable RPC a warning. Tokens are read from the RPCs that answered;
 // when one fails partway (a transport failure, as externalRpc tags it), the token is read again
 // from the next, with a warning, and when none is left the tokens not yet checked are named in a
-// warning (another chain's outage is not a registry error), or in an error when every failure on
-// that chain, at the chain ID probe or reading any token, was a JSON-RPC error that is not a rate
-// limit (an RPC that refuses is not an outage). For each token, its code hash, symbol(),
+// warning (another chain's outage is not a registry error), or in an error when, at the chain ID
+// probe or reading any token, an RPC of that chain was still rate-limited after the retries, or
+// every failure was a JSON-RPC error (an RPC that limits or refuses is not an outage).
+// For each token, its code hash, symbol(),
 // name() and decimals() must equal the row, and its EIP-1967 implementation slot must be zero
 // unless the row pins the implementation's code as implCodeHash. A mismatch, missing code, a
 // failed execution (see externalRpc) or an undecodable answer is an error on that token.
@@ -1046,10 +1064,11 @@ async function checkExternalTokensLive(model, options = {}) {
   for (const chain of model.external.chains) {
     const healthy = [];
     // Every failure on this chain, as externalRpc's errors: an error is reported instead of a
-    // warning only when all of them are refusals (nodeError), so one outage anywhere keeps it a
-    // warning.
+    // warning when any is a rate limit, or all of them are refusals (nodeError); an outage among
+    // refusals keeps it a warning.
     const chainFailures = [];
-    const refusedOnly = () => chainFailures.length > 0 && chainFailures.every(e => e.nodeError);
+    const notAnOutage = () => chainFailures.some(e => e.rateLimited)
+      || (chainFailures.length > 0 && chainFailures.every(e => e.nodeError));
     for (const candidate of chain.rpcUrls) {
       try {
         const id = Number(BigInt(await rpc(candidate, 'eth_chainId', [])));
@@ -1071,7 +1090,7 @@ async function checkExternalTokensLive(model, options = {}) {
     const symbols = list => list.map(x => x.symbol).join(', ');
     if (!healthy.length) {
       const line = `external chain ${chain.id} (${chain.name}): no usable RPC, ${tokens.length} token(s) not checked (${symbols(tokens)})`;
-      if (refusedOnly()) errors.push(line); else warn(line);
+      if (notAnOutage()) errors.push(line); else warn(line);
       continue;
     }
     // One RPC at a time: after a handover, the later tokens stay on the next RPC.
@@ -1095,7 +1114,7 @@ async function checkExternalTokensLive(model, options = {}) {
       }
       if (!read) {
         const line = `external chain ${chain.id} (${chain.name}): every RPC failed partway, ${tokens.length - i} token(s) not checked (${symbols(tokens.slice(i))}): ${failures.join('; ')}`;
-        if (refusedOnly()) errors.push(line); else warn(line);
+        if (notAnOutage()) errors.push(line); else warn(line);
         break;
       }
       if (read.error) { errors.push(`${label}: ${read.error}`); continue; }

@@ -59,8 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `validate:package:live` checks that every listed RPC answers its chain's ID, then reads each
   token's code hash, `symbol()`, `name()`, `decimals()` and EIP-1967 slot (a proxy needs
   `implCodeHash`), moving to the next RPC when one fails partway (every RPC of a chain failing
-  is a warning, or an error when every failure is a JSON-RPC error that is not a rate limit; a
-  failed execution such as a revert, an invalid opcode or out of gas is an error on that token).
+  is a warning, or an error when one is still rate-limited after the retries or every failure is
+  a JSON-RPC error; a failed execution such as a revert, an invalid opcode or out of gas is an error on that token).
 - `@vinu/registry` package: typed, tree-shakeable ESM (`lib/*.mjs` + `.d.mts`) generated
   from the JSON sources by `npm run build`. Exports chain metadata, verified tokens with
   status, the token blacklist, contract addresses per product and generation, `as const`
@@ -192,7 +192,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A testnet RPC still rate-limited after the retries now fails `validate:onchain` and
   `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
   (issue #167). A rate limit is HTTP 429 or a JSON-RPC error with code -32005 or 429, which is now
-  retried too. A testnet explorer that still answers 429 fails `validate:package:live` as well.
+  retried too. A testnet explorer that still answers 429 fails `validate:package:live` as well,
+  and so do external-chain tokens left unread because an RPC stayed rate-limited.
   The release and npm publish workflows run the same checks, so it holds those back too. A testnet RPC that cannot be reached is still a warning. Each RPC retry is now logged to
   stderr as a `RETRY` line with the method, the RPC's origin, the reason and the delay.
 - `capture:codehashes` retries like the live checks, and exits 1 when it leaves an entry without a

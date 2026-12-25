@@ -39,9 +39,9 @@
  *                                             symbol, name, decimals and EIP-1967 slot. A failed
  *                                             execution, such as a revert, invalid opcode or out
  *                                             of gas, is an error on that token. Every RPC of a
- *                                             chain failing is a warning, or an error when every
- *                                             failure is a JSON-RPC error that is not a rate
- *                                             limit.
+ *                                             chain failing is a warning, or an error when one is
+ *                                             still rate-limited after the retries or every
+ *                                             failure is a JSON-RPC error.
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
