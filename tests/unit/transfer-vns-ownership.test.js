@@ -64,6 +64,48 @@ describe('transfer-vns-ownership.js', function () {
     expect(dryRun(ownedBy(NEW_OWNER), '--targets=VinuUsdOracle').exit).to.equal(0);
   });
 
+  it('never logs the RPC URL, which can hold a key, and neither do lock-vinu-root.js and deploy-vns-oracle-stack.js', () => {
+    const key = 'secret-key-0123456789';
+    const refused = { httpError: `server response 401 Unauthorized: Cannot POST /v1/${key}` };
+    const lock = (url, reply) => {
+      const calls = { [id('owner()').slice(0, 10)]: reply, [id('locked(bytes32)').slice(0, 10)]: reply };
+      const r = spawnSync(process.execPath, ['-r', NO_NETWORK, '-r', STUB, 'scripts/lock-vinu-root.js'], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        timeout: 60000,
+        env: { ...process.env, VNS_ORACLE_CHAIN_ID: '206', VNS_ORACLE_PRIVATE_KEY: '', VNS_ORACLE_RPC_URL: url, STUB_CALLS: JSON.stringify(calls) },
+      });
+      return r.stdout + r.stderr;
+    };
+    // A .env file with Windows line endings leaves a \r on the URL.
+    for (const url of [`https://rpc.example/v1/${key}`, `https://rpc.example/v1/${key}\r`]) {
+      const deploy = spawnSync(process.execPath, ['-r', NO_NETWORK, '-r', STUB, 'scripts/deploy-vns-oracle-stack.js'], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        timeout: 60000,
+        env: { ...process.env, VNS_ORACLE_CHAIN_ID: '206', VNS_DEPLOYER_PRIVATE_KEY: '', VNS_ORACLE_PRIVATE_KEY: '', PRIVATE_TEST: '', VNS_ORACLE_RPC_URL: url, STUB_CHAIN_HTTP_ERROR: refused.httpError },
+      });
+      expect(deploy.status).to.equal(1);
+      const failed = [
+        deploy.stdout + deploy.stderr,
+        dryRun({ ...ownerReply(refused), VNS_ORACLE_RPC_URL: url }, '--targets=Root').output,
+        lock(url, refused),
+      ];
+      for (const output of failed) expect(output).to.include('401 Unauthorized');
+      for (const output of [
+        ...failed,
+        dryRun({ ...ownedBy(OWNER), VNS_ORACLE_RPC_URL: url }, '--targets=Root').output,
+        lock(url, zeroPadValue('0x00', 32)),
+      ]) {
+        expect(output).to.include('https://rpc.example');
+        expect(output).to.not.include('secret-key');
+      }
+    }
+    // Not a URL, but the log must still be JSON.
+    const line = lock('206', zeroPadValue('0x00', 32)).split('\n').find(l => l.includes('"context"'));
+    expect(JSON.parse(line)).to.include({ chainId: 206, rpc: '<invalid RPC URL>' });
+  });
+
   it('refuses a missing key, a missing current owner and an unknown target before any connection', () => {
     for (const [env, args, message] of [
       [{}, ['--send'], '--send needs VNS_ORACLE_PRIVATE_KEY'],

@@ -4,7 +4,7 @@
 
 const { expect } = require('chai');
 const { readImplAddr, rpcFailureTolerated } = require('../../scripts/capture-codehashes');
-const { resolveCheckedRpc } = require('../../scripts/validators/onchain-validator');
+const { resolveCheckedRpc, runOnchainChecks } = require('../../scripts/validators/onchain-validator');
 
 describe('capture-codehashes RPC tolerance (Opus review of #131, R2 1)', () => {
   const ENV = 'VINUCHAIN_TESTNET_RPC_URL';
@@ -33,6 +33,33 @@ describe('capture-codehashes RPC tolerance (Opus review of #131, R2 1)', () => {
     }
     throw new Error(`expected ${list} to fail`);
   };
+
+  it('keeps the RPC URL out of every error, also when the node repeats the request path', async () => {
+    const key = 'secret-key-0123456789';
+    const url = `https://ok206.invalid/v1/${key}`;
+    process.env[ENV] = url;
+    // Fails from the given method on: at the health check, or after it.
+    const failAt = failing => async (to, init) => {
+      if (JSON.parse(init.body).method !== failing) return fetchImpl(to, init);
+      return { ok: true, status: 200, text: async () => JSON.stringify({ error: { code: 1, message: `quota for ${to}, /v1/${key}` } }) };
+    };
+    const lines = [];
+    const write = line => lines.push(String(line));
+    const log = { log: write, info: write, warn: write, error: write };
+    const token = { chainId: 206, address: `0x${'11'.repeat(20)}`, symbol: 'A', name: 'A', decimals: 18, codeHash: `0x${'22'.repeat(32)}` };
+    const outputs = [];
+    for (const method of ['eth_chainId', 'eth_getCode']) {
+      lines.length = 0;
+      await runOnchainChecks({ tokens: [token], fetchImpl: failAt(method), log });
+      outputs.push(lines.join('\n'));
+    }
+    const e = await readImplAddr(url, token.address, failAt('eth_getStorageAt'), 1000).catch(error => error);
+    outputs.push(e.message, e.stack);
+    for (const output of outputs) {
+      expect(output).to.include('quota for https://ok206.invalid, /v1/[hidden]');
+      expect(output).to.not.include(key);
+    }
+  });
 
   it('fails the run on a misconfigured testnet list, even with a healthy fallback after the wrong-chain endpoint', async () => {
     const e = await failureFor('https://wrong.invalid,https://ok206.invalid');

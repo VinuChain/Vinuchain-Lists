@@ -13,8 +13,8 @@ describe('build-tokenlist', () => {
     it('parses x.y.z', () => {
       expect(parseSemver('1.2.3')).to.deep.equal({ major: 1, minor: 2, patch: 3 });
     });
-    it('defaults to 0.0.0 on garbage', () => {
-      expect(parseSemver('not-a-version')).to.deep.equal({ major: 0, minor: 0, patch: 0 });
+    it('refuses anything else', () => {
+      expect(() => parseSemver('not-a-version')).to.throw('not a version: not-a-version');
     });
   });
 
@@ -25,7 +25,7 @@ describe('build-tokenlist', () => {
       expect(list).to.have.property('name');
       expect(list).to.have.property('timestamp');
       expect(list).to.have.property('version');
-      expect(list.version).to.have.all.keys('major', 'minor', 'patch');
+      expect(list.version).to.deep.equal({ major: 9, minor: 9, patch: 9 });
       expect(list.tokens).to.be.an('array').with.length.greaterThan(0);
     });
 
