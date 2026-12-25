@@ -294,6 +294,18 @@ describe('reconcileVnsPrice deviation / pool-advisory policy', () => {
     expect(() => toOracleSourceTag('x'.repeat(33))).to.throw(/max is 32/);
   });
 
+  it('deploys the oracle with the contract-safe source tag when the pool is advisory (#156)', () => {
+    const { vinuUsdOracleArgs } = require('../../scripts/deploy-vns-oracle-stack');
+    const price = reconcileVnsPrice({
+      coingecko: cg, pool: poolFarSpotOnly,
+      requirePoolGuard: false, allowSingleSource: false, maxDeviationBps: 500,
+      targetChainId: 206,
+    });
+    const [answer, source] = vinuUsdOracleArgs(price);
+    expect(answer).to.equal(30000n);
+    expect(source).to.equal('coingecko-pool-advisory');
+  });
+
   it('requires the pool in strict mode when it is missing', () => {
     expect(() => reconcileVnsPrice({
       coingecko: cg, pool: null, poolError: 'OLD',

@@ -17,6 +17,7 @@ const {
   logger,
   resolveVnsOraclePrice,
   toOracleAnswer,
+  toOracleSourceTag,
 } = require('./update-vns-oracle');
 const { legacyGeneration } = require('./package/load-registry');
 
@@ -508,6 +509,18 @@ function applyInfoUpdates(info, { chainId, contracts, previousActive, archived, 
   return info;
 }
 
+/** VinuUsdOracle's constructor arguments; the contract rejects a source label over 32 bytes. */
+function vinuUsdOracleArgs(price) {
+  return [
+    toOracleAnswer(price.usd),
+    toOracleSourceTag(price.source),
+    ORACLE_MAX_AGE,
+    MIN_ORACLE_ANSWER,
+    MAX_ORACLE_ANSWER,
+    MAX_ORACLE_CHANGE_BPS,
+  ];
+}
+
 async function main() {
   // ---------- Pre-flight: chain-ID and confirmation gating ----------
   // We do not write secrets or kick off any provider call until the
@@ -655,18 +668,7 @@ async function main() {
     publicResolver: deployment.contracts.PublicResolver && deployment.contracts.PublicResolver.address,
   });
 
-  const oracleDeployment = await deploy(
-    'VinuUsdOracle',
-    [
-      answer,
-      price.source,
-      ORACLE_MAX_AGE,
-      MIN_ORACLE_ANSWER,
-      MAX_ORACLE_ANSWER,
-      MAX_ORACLE_CHANGE_BPS,
-    ],
-    signer,
-  );
+  const oracleDeployment = await deploy('VinuUsdOracle', vinuUsdOracleArgs(price), signer);
   if (!SHOULD_SEND) {
     const priceOraclePlan = await deploy(
       'ExponentialPremiumPriceOracle',
@@ -1030,4 +1032,5 @@ module.exports = {
   mergeInfoContract,
   upsertInfoContract,
   renameInfoContract,
+  vinuUsdOracleArgs,
 };
