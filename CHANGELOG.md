@@ -157,9 +157,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `THIRD_PARTY_NOTICES.md` and `LICENSES/` (shipped in the package): the origin and licence of
   third-party sources, starting with `StakerInfo.sol` (MIT, block42),
   `OptimizedTransparentUpgradeableProxy.sol` (MIT, hardhat-deploy) and `EntryPoint.sol`
-  (GPL-3.0), with the OpenZeppelin code in the first two credited. The repo's MIT licence does
-  not cover a file whose SPDX header names another licence; the remaining such files are tracked
-  in #146. The release archive carries both and `LICENSE`, and a change to them cuts a release.
+  (GPL-3.0), with the OpenZeppelin code in the first two credited. The repo's MIT licence is not
+  offered for the files listed there, nor for a file whose SPDX header names another licence.
+  The release archive carries both and `LICENSE`, and a change to them cuts a release.
 
 ### Changed
 
@@ -168,6 +168,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `https://www.vinunft.org`, `https://www.vitainu.org`, `https://vinuchain.vinuswap.org`), and
   the VinuHub token website is lower-case (`https://vinuhub.org`). A test keeps the earlier
   addresses, `www.vinuswap.org` and upper-case host names out.
+- `THIRD_PARTY_NOTICES.md` lists every source in the npm package whose SPDX line is not MIT or
+  that has none, and every third-party source: the VinuSwap files from Uniswap v3 (BUSL-1.1
+  parameters quoted unchanged, and GPL-2.0-or-later), WETH9 (from dapphub/ds-weth), BasePool
+  (from MYSO v1) and the other VinuFinance GPL-3.0 files, the VinuEarn pool (from PancakeSwap's
+  SmartChef), the VinuNFT files from Zang, the Base64 library, the OpenZeppelin code inlined in
+  VitaInu, and the ENS-derived VNS files, each compared with `@ensdomains/ens-contracts` 1.6.2
+  and 1.7.0. `LICENSES/` adds the GPL-2.0, Uniswap v3-core BUSL-1.1, ENS, Zang, OpenZeppelin and
+  Base64 texts. A test fails when a shipped source has no row and is not on the list of
+  VinuChain's own sources.
+- `SFC.sol`, `NodeDriver.sol`, `NodeDriverAuth.sol`, `contracts/vinuchain/verification/` and
+  `EmergencyWithdrawal.sol` are no longer in the npm package; their ABIs still are, and the
+  files stay in the repository.
+- The release archive (`vinuchain-lists-registry-<tag>.tar.gz`) now carries notices and leaves
+  out sources whose upstream licence isn't stated clearly: `contracts/vinuchain/SFC.sol`, `NodeDriver.sol`, `NodeDriverAuth.sol`,
+  `contracts/vinuchain/verification/`, `contracts/vinufinance/EmergencyWithdrawal.sol`,
+  `contracts/vns/source/contracts/utils/UniversalSigValidator.sol` and the solc 0.8.26
+  build-info file under `contracts/vns/source/artifacts/build-info/` that embeds it. It lists
+  committed files only, from `scripts/release/archive-files.js`, holds no folder entries, and
+  gives every entry mode 0644, so the checksum no longer depends on the checkout's file modes.
 - VinuSwap roles (`contractRoles`) resolve by contract name in each generation rather than by
   artifact, so a row with its own artifact still fills its role.
 - The on-chain checks accept only a whole, exact hex number as a chain ID, block number or

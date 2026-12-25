@@ -2,8 +2,13 @@
 
 `info.json` lists the core protocol contracts on mainnet (207) and testnet (206). This note
 says where each source file comes from and how each row was checked. For the SFC compiler
-settings and build files, see [`verification/README.md`](verification/README.md). Licences
+settings and build files, see
+[`verification/README.md`](https://github.com/VinuChain/Vinuchain-Lists/blob/main/contracts/vinuchain/verification/README.md). Licences
 of third-party sources are in [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md).
+
+`SFC.sol`, `NodeDriver.sol`, `NodeDriverAuth.sol` and `verification/` are in the
+[repository](https://github.com/VinuChain/Vinuchain-Lists/tree/main/contracts/vinuchain) but not
+in the `@vinu/registry` npm package or the release archive; their ABIs are in all three.
 
 Every row's `codeHash` is the keccak256 of `eth_getCode` at its address, and
 `npm run validate:package:live` checks it against both chains. That command also checks that
