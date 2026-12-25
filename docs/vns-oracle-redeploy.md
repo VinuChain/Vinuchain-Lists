@@ -68,7 +68,7 @@ The admin account must be in a wallet that the browser can reach: a hardware wal
 Step 10 stays closed until a name has been registered on the new controller. The admin must not do that: the registration would use two of its nonces and costs more VC than it holds. So a separate test account does it.
 
 1. In the same wallet, create a new account that is used for nothing else, and give its **address** to the agent.
-2. Send it **2,000 VC on chain 206**. Testnet VC has no value. Take it from any other account of yours that has enough, or ask for it at the [testnet faucet in Discord](https://docs.vinuchain.org/technical-docs/network-details). Don't take it from the admin account: it holds only 98 VC, and sending would change its nonce.
+2. Send it **2,000 VC on chain 206**. Testnet VC has no value. Send it from another account of yours that has enough, but not from the admin account: it holds only 98 VC, and sending would change its nonce. If no other account has enough, ask in [Discord](https://discord.gg/vinu), which is where the [docs](https://docs.vinuchain.org/technical-docs/network-details) send people for testnet VC. How much it gives, and how often, isn't documented, so ask some days ahead.
 
 **What it costs:** a name of 5 or more characters for 28 days is the cheapest registration that the contract accepts. That is 0.3836 USD: 158,548,959,919 × 2,419,200 seconds, in units of 10⁻¹⁸ USD. At the price of 25 December 2026, 0.00024898 USD, it is 1,540.53 VC. Gas adds less than 0.05 VC. The page sends 5% more, in case the price moves, and the controller sends back what is left over. 2,000 VC is enough as long as VC stays above 0.000202 USD.
 
