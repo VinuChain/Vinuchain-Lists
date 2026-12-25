@@ -1,0 +1,63 @@
+name: Audit Dependencies
+
+# validate.yml audits on pull requests and pushes only, so a new advisory would
+# first show up on an unrelated pull request. This finds it on main, and keeps
+# one issue open until the audit passes (#151).
+
+on:
+  schedule:
+    # Daily, away from the oracle workflows' minutes (:17, :43 and :57).
+    - cron: '29 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Audit main's dependencies
+    # A manual run on another branch must not change the issue, which is about main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout code
+        # actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Node.js
+        # actions/setup-node@v7.2.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      # No `npm ci`: the audit reads package-lock.json, so nothing from the tree
+      # it checks is installed or run here. Exit 2 means no usable report, such
+      # as a registry outage, so it is tried 3 times.
+      - name: Audit dependencies
+        timeout-minutes: 12
+        run: |
+          for try in 1 2 3; do
+            code=0
+            npm run --silent audit:check > "$RUNNER_TEMP/audit.txt" 2>&1 || code=$?
+            cat "$RUNNER_TEMP/audit.txt"
+            if [ "$code" != 2 ] || [ "$try" = 3 ]; then exit "$code"; fi
+            sleep 120
+          done
+
+      - name: Open or update the issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/audit-alert.js failure "$RUNNER_TEMP/audit.txt"
+
+      - name: Close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/audit-alert.js success

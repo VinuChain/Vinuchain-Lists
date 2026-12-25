@@ -124,4 +124,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { MARKER, REASONS, reportFailure, reportSuccess };
+module.exports = { MARKER, REASONS, githubApi, reportFailure, reportSuccess };

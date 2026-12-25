@@ -795,10 +795,12 @@ npm run audit:check
 job when there is a new advisory against any dependency, dev ones included, on every pull
 request and push to `main` until it is handled, even a data-only change. It is not a required
 check (`release.yml` does not run it), so maintainers must not merge while it is red. It runs last, so the data checks
-still report. There is no scheduled run, so a new advisory first shows up on whichever pull
-request runs next. If it fails on your pull request:
+still report. `audit.yml` runs the same audit on `main` every day. While it fails, it keeps one
+issue open, "The dependency audit fails on main", and closes it after the next daily audit that
+passes. If the audit fails on your pull request:
 
 - **Exit 2** (`npm audit` gave no usable report, such as a registry outage): re-run the job.
+  The daily audit tries 3 times before it opens the issue.
 - **Exit 1** (an advisory not accepted, or an accepted one whose affected range
   changed or that is no longer reported): don't fix it
   in an unrelated pull request. A maintainer fixes the dependency, or reviews the advisory and
