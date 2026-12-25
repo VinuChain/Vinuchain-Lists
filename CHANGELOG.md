@@ -40,9 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/accepted-advisories.json` records GHSA-mrhx-c7xc-m3w5 (zod below 4.6.6, reached only
   through the hardhat test stack) as accepted for dev-only tooling. `npm run audit:check`
   (`scripts/check-audit.js`) fails on any other advisory, dev dependencies included whatever the
-  npm config omits, and on an accepted advisory the audit no longer reports; it is fatal when npm
-  gives no usable report. CI runs it as the last step of `validate.yml`'s validate job (even
-  when a data check failed), and the README says what to do when it fails.
+  npm config omits, on an accepted advisory whose affected range changed (a fix may be out), and
+  on one the audit no longer reports; it is fatal when npm gives no usable report. CI runs it as
+  the last step of `validate.yml`'s validate job (even when a data check failed), and the README
+  says what to do when it fails.
   `tests/unit/dev-advisories.test.js` fails when `package-lock.json` no longer has the toolchain
   the record was checked with (or a copy is not dev-only, or a package outside the record's
   `reachedOnlyThrough` list depends on zod), so it is checked again on each bump,

@@ -70,10 +70,10 @@ jobs:
           ' sh {} +
 
       # Last, and run even when a data check above failed, so a data PR always shows every
-      # data result. Every dependency, dev ones included (the oracle update workflows run them with a
-      # signing key): any advisory not accepted in scripts/accepted-advisories.json fails, and
-      # so does an accepted one the audit no longer reports. See "Security audit failures" in
-      # the README.
+      # data result. Every dependency, dev ones included (the oracle update workflows run them
+      # with a signing key): any advisory not accepted in scripts/accepted-advisories.json
+      # fails, and so does an accepted one whose affected range changed or that the audit no
+      # longer reports. See "Security audit failures" in the README.
       - name: Audit dependencies
         if: ${{ !cancelled() }}
         run: npm run audit:check

@@ -2,9 +2,9 @@
  * Accepted dev-only advisories (issue #123, scripts/accepted-advisories.json). Each record holds
  * while package-lock.json (what `npm ci` installs, and what Dependabot edits) has the toolchain it
  * was checked with: when hardhat or zod moves, this fails and asks for the advisory to be checked
- * again, so the acceptance cannot outlive its evidence. Only the first two tests read the live
- * record and lockfile; the rest use fixed ones, so following any outcome the message names
- * leaves them green.
+ * again. check-audit.js does the same when the advisory's affected range changes, which a fix can
+ * do without any lockfile change. Only the first two tests read the live record and lockfile; the
+ * rest use fixed ones, so following any outcome the message names leaves them green.
  */
 const fs = require('fs');
 const path = require('path');
@@ -78,10 +78,16 @@ function dependents(lock, name) {
 
 /** Problems with one accepted record against a lockfile; empty when it still holds. */
 function recordProblems(record, lock) {
+  const missing = ['id', 'issue', 'package', 'range', 'checkedWith', 'reachedOnlyThrough', 'reason'].filter(f => !record[f]);
+  // null is an answer (no fixed release); leaving it out is not.
+  if (record.fixedIn === undefined) missing.push('fixedIn');
+  if (record.checkedWith && !record.checkedWith[record.package]) missing.push(`checkedWith.${record.package}`);
+  if (missing.length) return [`the record ${record.id || '(no id)'} has no ${missing.join(', ')} (see the description in scripts/accepted-advisories.json)`];
   const problems = [];
+  const dropCheck = record.dropCheck ? ` and ${record.dropCheck}` : '';
   const outcomes = `Check ${record.id} again (${record.issue}): `
-    + `(1) if every installed ${record.package} is outside the advisory's affected range and hardhat still rejects a bad config with a clear error (not a TypeError), drop the record and the README note; `
-    + `(2) if hardhat's config validation breaks, revert the ${record.package} change; `
+    + `(1) if every installed ${record.package} is outside the advisory's affected range${dropCheck}, drop the record and the README note; `
+    + `(2) if the ${record.package} change breaks something, revert it; `
     + `(3) if it is still affected with no fix, update checkedWith (one version, or a list when copies differ) and the README versions.`;
   for (const [name, checked] of Object.entries(record.checkedWith)) {
     const expected = [].concat(checked);
@@ -104,9 +110,10 @@ function recordProblems(record, lock) {
     }
   }
   // The record holds while at least one copy is still affected (below the first fixed release).
-  const affected = copies(lock, record.package).filter(c => below(c.version, record.fixedIn));
+  // With no fixed release every copy is, until the audit's range says otherwise.
+  const affected = copies(lock, record.package).filter(c => record.fixedIn === null || below(c.version, record.fixedIn));
   if (!affected.length) {
-    problems.push(`no installed ${record.package} is below ${record.fixedIn} (the first fixed release); if hardhat still validates its config, the record can go. ${outcomes}`);
+    problems.push(`no installed ${record.package} is below ${record.fixedIn} (the first fixed release). ${outcomes}`);
   }
   return problems;
 }
@@ -130,9 +137,12 @@ describe('accepted dev-only advisories (#123)', () => {
       id: 'GHSA-mrhx-c7xc-m3w5',
       issue: 'https://github.com/VinuChain/Vinuchain-Lists/issues/123',
       package: 'zod',
+      range: '<4.6.6',
       fixedIn: '4.6.6',
       checkedWith: { hardhat: '3.25.0', zod: '3.25.76' },
       reachedOnlyThrough: ['hardhat'],
+      reason: 'dev-only',
+      dropCheck: 'hardhat still rejects a bad config',
     };
     const LOCK = {
       packages: {
@@ -152,13 +162,14 @@ describe('accepted dev-only advisories (#123)', () => {
       expect(withLock(() => {})).to.equal('');
     });
 
-    it('fails on a hardhat or zod bump, a second zod copy, a missing package or a copy that is not dev-only', () => {
+    it('fails on a hardhat or zod bump, a second zod copy at another version, a missing package or a copy that is not dev-only', () => {
       expect(withLock(p => { p['node_modules/hardhat'].version = '3.26.0'; })).to.include('node_modules/hardhat is 3.26.0, accepted with 3.25.0');
       expect(withLock(p => { p['node_modules/zod'].version = '4.6.7'; }))
         .to.include('node_modules/zod is 4.6.7, accepted with 3.25.76')
         .and.include('no installed zod is below 4.6.6');
       expect(withLock(p => { p['node_modules/hardhat/node_modules/zod'] = { version: '4.0.0', dev: true }; }))
         .to.include('node_modules/hardhat/node_modules/zod is 4.0.0, accepted with 3.25.76');
+      expect(withLock(p => { p['node_modules/hardhat/node_modules/zod'] = { version: '3.25.76', dev: true }; }), 'same version').to.equal('');
       expect(withLock(p => { delete p['node_modules/hardhat']; })).to.include('hardhat is no longer in package-lock.json');
       expect(withLock(p => { delete p['node_modules/zod'].dev; })).to.include('node_modules/zod 3.25.76 is not dev-only');
     });
@@ -192,7 +203,23 @@ describe('accepted dev-only advisories (#123)', () => {
 
     it('names all three outcomes in its message', () => {
       const message = withLock(p => { p['node_modules/hardhat'].version = '3.26.0'; });
-      expect(message).to.include('drop the record').and.include('revert the zod change').and.include('update checkedWith');
+      expect(message).to.include("affected range and hardhat still rejects a bad config, drop the record")
+        .and.include('if the zod change breaks something, revert it').and.include('update checkedWith');
+    });
+
+    it('accepts an advisory with no fixed release, in any package, without hardhat in its message', () => {
+      const ws = { ...record, package: 'ws', range: '>=0', fixedIn: null, checkedWith: { ws: '8.0.0' }, dropCheck: undefined };
+      const add = version => p => { p['node_modules/ws'] = { version, dev: true }; p['node_modules/hardhat'].dependencies.ws = '^8'; };
+      expect(withLock(add('8.0.0'), ws)).to.equal('');
+      expect(withLock(add('8.1.0'), ws)).to.include('node_modules/ws is 8.1.0, accepted with 8.0.0')
+        .and.include("affected range, drop the record").and.not.match(/config|TypeError|is below/);
+    });
+
+    it('names what an incomplete record lacks', () => {
+      for (const field of ['issue', 'range', 'fixedIn', 'checkedWith', 'reachedOnlyThrough', 'reason']) {
+        expect(withLock(() => {}, { ...record, [field]: undefined }), field).to.include(`the record GHSA-mrhx-c7xc-m3w5 has no ${field} (see`);
+      }
+      expect(withLock(() => {}, { ...record, checkedWith: { hardhat: '3.25.0' } })).to.include('has no checkedWith.zod (see');
     });
 
     it('can be updated as the message says: a bumped hardhat, then mixed zod copies', () => {
@@ -224,7 +251,7 @@ describe('accepted dev-only advisories (#123)', () => {
 
   describe('scripts/check-audit.js', () => {
     const ID = 'GHSA-mrhx-c7xc-m3w5';
-    const accepted = [{ id: ID, package: 'zod', issue: 'https://github.com/VinuChain/Vinuchain-Lists/issues/123' }];
+    const accepted = [{ id: ID, package: 'zod', range: '<4.6.6', issue: 'https://github.com/VinuChain/Vinuchain-Lists/issues/123' }];
     // The shape `npm audit --json` gives: the advisory on the package it is in, and package
     // names on the packages that reach it.
     const META = { dependencies: { prod: 1, dev: 135, optional: 41, peer: 0, peerOptional: 0, total: 135 } };
@@ -232,15 +259,16 @@ describe('accepted dev-only advisories (#123)', () => {
       auditReportVersion: 2,
       metadata: META,
       vulnerabilities: {
-        zod: { via: [{ source: 1243066, url: `https://github.com/advisories/${ID}`, title: 'Zod can exhaust memory' }] },
+        zod: { via: [{ source: 1243066, url: `https://github.com/advisories/${ID}`, title: 'Zod can exhaust memory', range: '<4.6.6' }] },
         hardhat: { via: ['zod', '@nomicfoundation/hardhat-zod-utils'] },
         ...extra,
       },
     });
     const ran = body => ({ status: 1, stdout: typeof body === 'string' ? body : JSON.stringify(body), stderr: '' });
 
-    it('audits every dependency type, online, from the repository root, whatever the npm config omits', () => {
-      expect(AUDIT_ARGS).to.include.members(['--json', '--include=dev', '--include=optional', '--include=peer', '--offline=false']);
+    it('audits every dependency type in the lockfile, online, against the public registry, from the repository root, whatever the npm config says', () => {
+      expect(AUDIT_ARGS).to.include.members(['--json', '--include=dev', '--include=optional', '--include=peer', '--offline=false',
+        '--package-lock=true', '--registry=https://registry.npmjs.org/']);
       expect(AUDIT_ROOT).to.equal(ROOT);
       const [cmd, args, options] = auditCommand('linux');
       expect([cmd, args, options.cwd]).to.deep.equal(['npm', AUDIT_ARGS, ROOT]);
@@ -260,6 +288,28 @@ describe('accepted dev-only advisories (#123)', () => {
       expect(other.code).to.equal(EXIT_CODES.VALIDATION_ERROR);
       expect(other.lines).to.deep.equal(['FAIL advisory not accepted: GHSA-3h5v-q93c-6h6q (ws)', '',
         '1 advisory(ies) not accepted: fix each, or review it and record it in scripts/accepted-advisories.json.']);
+    });
+
+    it('fails when an accepted advisory\'s affected range changes, since a fix may be out', () => {
+      const via = range => ({ source: 1, url: `https://github.com/advisories/${ID}`, range });
+      const zod = (...ranges) => decide(ran(report({ zod: { via: ranges.map(via) } })), accepted);
+      const patched = zod('<3.25.77 || >=4.0.0 <4.6.6');
+      expect(patched.code).to.equal(EXIT_CODES.VALIDATION_ERROR);
+      expect(patched.lines).to.have.length(1);
+      expect(patched.lines[0]).to.include(`FAIL the affected range of ${ID} (zod) is now <3.25.77 || >=4.0.0 <4.6.6, accepted with <4.6.6: a fix may be out`);
+      // Some advisories come as one entry per release line; a record can list them in any order.
+      expect(zod('<4.6.6', '>=5.0.0 <5.0.2').code).to.equal(EXIT_CODES.VALIDATION_ERROR);
+      const listed = [{ ...accepted[0], range: ['>=5.0.0 <5.0.2', '<4.6.6'] }];
+      expect(decide(ran(report({ zod: { via: [via('<4.6.6'), via('>=5.0.0 <5.0.2')] } })), listed).code).to.equal(EXIT_CODES.SUCCESS);
+      expect(zod(undefined).code, 'a report with no range').to.equal(EXIT_CODES.VALIDATION_ERROR);
+    });
+
+    it('accepts an advisory only in the package its record names', () => {
+      const via = [{ source: 1, url: `https://github.com/advisories/${ID}`, range: '<4.6.6' }];
+      expect(unaccepted(report({ 'zod-fork': { via } }), accepted)).to.deep.equal([`${ID} (zod-fork)`]);
+      const moved = decide(ran({ auditReportVersion: 2, metadata: META, vulnerabilities: { 'zod-fork': { via } } }), accepted);
+      expect(moved.lines[0]).to.equal(`FAIL advisory not accepted: ${ID} (zod-fork)`);
+      expect(moved.lines[1]).to.match(/^FAIL accepted advisory GHSA-mrhx-c7xc-m3w5 \(zod\) is not in the audit/);
     });
 
     it('says "No advisories." for a clean audit with nothing accepted', () => {
