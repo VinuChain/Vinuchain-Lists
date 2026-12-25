@@ -162,6 +162,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI and publishing set `package-manager-cache: false` on `actions/setup-node`: the
   `devEngines.packageManager` field would otherwise turn npm caching on, including in the
   publish job. The VNS oracle workflows keep their explicit `cache: 'npm'`.
+- The VNS oracle updates are scheduled every hour (testnet was every four hours, mainnet every
+  three). GitHub skips many scheduled runs: in 90 days, 14 gaps of over 12 hours between testnet
+  updates had no failed run (#158).
 - `scripts/deploy-vns-oracle-stack.js` maps the price source to its on-chain tag (at most 32
   bytes), as the updater does. The deploy used to revert with `SourceTooLong()` whenever the pool
   was advisory and its price deviated from CoinGecko's by more than the cap (#156).

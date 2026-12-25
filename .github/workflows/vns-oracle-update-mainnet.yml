@@ -10,13 +10,12 @@ name: Update VNS VC/USD Oracle (mainnet)
 # after which latestAnswer() reverts StaleAnswer and rentPrice() with it —
 # registration and renewal stop chain-wide.
 #
-# Cadence is 3-hourly rather than the testnet 4-hourly: against a 12h maxAge
-# that is four attempts before staleness instead of three. Offset to :43 so the
-# two networks' runs do not collide.
+# Hourly like testnet, because GitHub skips many scheduled runs (#158). Offset
+# to :43 so the two networks' runs do not collide.
 
 on:
   schedule:
-    - cron: '43 */3 * * *'
+    - cron: '43 * * * *'
   workflow_dispatch:
     inputs:
       mode:

@@ -121,7 +121,7 @@ describe('VNS pricing oracle registry', () => {
     expect(workflow).to.not.include('VNS_EXPECTED_ORACLE_MAX_AGE_SECONDS');
     expect(workflow).to.include('VNS_ORACLE_RPC_URLS');
     expect(workflow).to.include('vars.VNS_ORACLE_RPC_URLS || vars.VNS_ORACLE_RPC_URL');
-    expect(workflow).to.include("cron: '17 */4 * * *'");
+    expect(workflow).to.include("cron: '17 * * * *'");
   });
 
   it('caps VinuUsdOracle setter rails so owner cannot widen tolerances in a single tx', () => {
