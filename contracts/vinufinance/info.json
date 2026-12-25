@@ -1,6 +1,6 @@
 {
   "name": "VinuFinance",
-  "website": "https://www.vinuchain.org",
+  "website": "https://vinuchain.vinuswap.org/lend",
   "description": "VinuFinance peer-to-pool lending protocol on VinuChain — fixed-rate, fixed-tenor loans collateralized by ERC-20 tokens with LP rewards and on-chain governance",
   "contact": "hello@vinuchain.org",
   "security": "hello@vinuchain.org",

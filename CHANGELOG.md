@@ -241,7 +241,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   explorer's whenever the explorer has one (it used to skip that unless the code had `stakeFor`).
 - The VinuFinance marketplace listing (`contracts/vinufinance/info.json` `marketplace`), so
   `npm run build:marketplace` no longer emits a VinuFinance card on either chain. The VinuFinance
-  contract rows stay, and the entry's `website` is now `https://www.vinuchain.org`.
+  contract rows stay, and the entry's `website` is now `https://vinuchain.vinuswap.org/lend`, the
+  lending page that uses those contracts.
 
 ## [1.1.0] - 2026-01-03
 
