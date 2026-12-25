@@ -972,7 +972,8 @@ reached through hardhat (GHSA-mrhx-c7xc-m3w5), tracked in
 [#123](https://github.com/VinuChain/Vinuchain-Lists/issues/123). None is reachable
 from the published `@vinu/registry` package, which ships the registry data
 (`registry/`, `tokens/`, `contracts/`, `schemas/`), the generated ES modules
-and type declarations in `lib/`, and `docs/consumers.md`, with no runtime
+and type declarations in `lib/`, `docs/consumers.md`, `THIRD_PARTY_NOTICES.md`
+and the licence texts (`LICENSE`, `LICENSES/`), with no runtime
 dependencies and no `scripts/`.
 
 ---

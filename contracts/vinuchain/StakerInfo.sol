@@ -17,6 +17,7 @@ pragma solidity ^0.5.0;
 // MIT License
 //
 // Copyright (c) 2020 block42 Blockchain Company GmbH
+// Copyright (c) 2016-2019 zOS Global Limited (Ownable, from OpenZeppelin Contracts 2.5.1)
 //
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files (the "Software"), to deal

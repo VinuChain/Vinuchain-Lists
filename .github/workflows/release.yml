@@ -166,7 +166,8 @@ jobs:
           # Registry data is the obvious trigger, but the tokenlist builder and
           # the JSON reader it depends on also determine the published artifact's
           # contents — a builder-only fix must not sit unreleased until some
-          # unrelated data change happens along. Extend this list if the builder
+          # unrelated data change happens along. The licence files are in the
+          # archive too. Extend this list if the builder
           # gains another local dependency.
           if grep -qE '^(tokens|contracts|schemas|registry|LICENSES)/|^(LICENSE|THIRD_PARTY_NOTICES\.md)$|^scripts/build-tokenlist\.js$|^scripts/utils/safe-json\.js$' <<< "${CHANGED}"; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
