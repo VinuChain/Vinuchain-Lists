@@ -8,29 +8,21 @@ const {
   ABI_FUNCTION_NAME_PATTERN,
 } = require('../utils/constants');
 
-/**
- * Validate ABI parameter object
- * @param {Object} param - Parameter object from ABI
- * @param {string} context - Context for error messages
- * @returns {{valid: boolean, error?: string}} Validation result
- */
 function validateABIParameter(param, context) {
   if (typeof param !== 'object' || param === null) {
     return { valid: false, error: `${context}: parameter must be an object` };
   }
 
-  // Must have type
   if (!param.type || typeof param.type !== 'string') {
     return { valid: false, error: `${context}: parameter missing 'type' field` };
   }
 
   // Name is optional for outputs in Solidity ABIs
-  if (param.name !== undefined && param.name !== '' && typeof param.name !== 'string') {
+  if (param.name !== undefined && typeof param.name !== 'string') {
     return { valid: false, error: `${context}: parameter name must be a string` };
   }
 
-  // Validate parameter name if present
-  if (param.name && param.name !== '') {
+  if (param.name) {
     if (!ABI_FUNCTION_NAME_PATTERN.test(param.name)) {
       return {
         valid: false,
@@ -56,7 +48,6 @@ function validateABIParameter(param, context) {
     };
   }
 
-  // For tuple types, validate components
   if (param.type.startsWith('tuple') && param.components) {
     if (!Array.isArray(param.components)) {
       return { valid: false, error: `${context}: tuple components must be an array` };
@@ -76,12 +67,6 @@ function validateABIParameter(param, context) {
   return { valid: true };
 }
 
-/**
- * Validate array of ABI parameters (inputs/outputs)
- * @param {Array} params - Array of parameters
- * @param {string} context - Context for error messages
- * @returns {{valid: boolean, error?: string}} Validation result
- */
 function validateABIParameters(params, context) {
   if (!Array.isArray(params)) {
     return { valid: false, error: `${context} must be an array` };
@@ -97,26 +82,17 @@ function validateABIParameters(params, context) {
   return { valid: true };
 }
 
-/**
- * Validate single ABI item
- * @param {Object} item - ABI item to validate
- * @param {number} index - Index in ABI array
- * @returns {{valid: boolean, error?: string, warnings?: string[]}} Validation result
- */
 function validateABIItem(item, index) {
   const warnings = [];
 
-  // Must be an object
   if (typeof item !== 'object' || item === null) {
     return { valid: false, error: `ABI item ${index} must be an object` };
   }
 
-  // Must have type field
   if (!item.type || typeof item.type !== 'string') {
     return { valid: false, error: `ABI item ${index} missing 'type' field` };
   }
 
-  // Validate type
   if (!VALID_ABI_TYPES.includes(item.type)) {
     return {
       valid: false,
@@ -133,7 +109,6 @@ function validateABIItem(item, index) {
       };
     }
 
-    // Validate name format
     if (!ABI_FUNCTION_NAME_PATTERN.test(item.name)) {
       return {
         valid: false,
@@ -172,7 +147,6 @@ function validateABIItem(item, index) {
     }
   }
 
-  // Validate stateMutability if present
   if (item.stateMutability) {
     if (!VALID_STATE_MUTABILITY.includes(item.stateMutability)) {
       return {
@@ -200,26 +174,17 @@ function validateABIItem(item, index) {
   return { valid: true, warnings };
 }
 
-/**
- * Validate complete ABI array
- * @param {Array} abi - ABI to validate
- * @param {string} contractName - Contract name for error messages
- * @returns {{valid: boolean, error?: string, warnings?: string[]}} Validation result
- */
 function validateABI(abi, contractName = 'contract') {
   const allWarnings = [];
 
-  // Must be an array
   if (!Array.isArray(abi)) {
     return { valid: false, error: `ABI for ${contractName} must be a JSON array` };
   }
 
-  // Should not be empty
   if (abi.length === 0) {
     return { valid: false, error: `ABI for ${contractName} is empty` };
   }
 
-  // Validate each item
   for (let i = 0; i < abi.length; i++) {
     const result = validateABIItem(abi[i], i);
     if (!result.valid) {
@@ -228,9 +193,7 @@ function validateABI(abi, contractName = 'contract') {
         error: `${contractName}: ${result.error}`,
       };
     }
-    if (result.warnings && result.warnings.length > 0) {
-      allWarnings.push(...result.warnings.map(w => `${contractName}: ${w}`));
-    }
+    allWarnings.push(...result.warnings.map(w => `${contractName}: ${w}`));
   }
 
   // Check for basic completeness
@@ -248,7 +211,5 @@ function validateABI(abi, contractName = 'contract') {
 
 module.exports = {
   validateABIParameter,
-  validateABIParameters,
-  validateABIItem,
   validateABI,
 };

@@ -291,6 +291,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the forms no longer ask for labels that do not exist (#184).
 - The README lists every contract type, says that the automatic checks run on the pull request and
   not on the issue, and no longer links to Discussions, which are off (#184).
+- URL checks reject every IP address, and local names written with a trailing dot or as a subdomain.
+  Marketplace `url`, `logo` and `site` get the same URL checks.
+- The Solidity check needs a pragma and a declaration of exactly the contract's name, both outside
+  comments: `PoolFactory` no longer counts as `Pool`.
+- `build:marketplace` fails on an unreadable `info.json` or missing, empty or unknown `networks`,
+  instead of leaving the app out.
+- `scripts/bootstrap-vns.js` exits 1 when a check after a `--send` run fails, and also checks
+  `controller.paused()`, `root.controllers(admin)` and `gateways()`. Each transaction is saved before
+  it is sent, so a run that stops while sending or waiting never sends a second one, and a re-run
+  with other flags is refused. Its state file now holds the chain ID and constants that
+  `lock-vinu-root.js` and `transfer-vns-ownership.js` need.
+- `scripts/transfer-vns-ownership.js` requires `EXPECTED_CURRENT_OWNER`, and exits 2 when an
+  `owner()` read, estimate or transfer fails, a contract named in `--targets` is skipped, or nothing
+  was moved while some contract has another owner. It refuses unknown arguments and `--targets`, and
+  `--send` without a key, and shows the contracts before it asks for confirmation. The dry-run
+  estimate now works.
 
 ### Removed
 

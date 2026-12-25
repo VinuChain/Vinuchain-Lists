@@ -6,12 +6,13 @@
  * Checks:
  *   - Required fields are present
  *   - categories are drawn from the permitted whitelist
- *   - logo and url are HTTPS URLs
+ *   - url, logo and site are public HTTPS URLs (no IP address, local name, port or login)
+ *   - networks is an array of known chain IDs
  *   - id values are unique per network (no two entries claim the same slug on
  *     the same chainId)
  *
  * Usage:
- *   node scripts/validate-marketplace.js
+ *   node scripts/validate-marketplace.js [contracts directory]
  *
  * Exit codes:
  *   0  all validations passed (warnings allowed)
@@ -22,8 +23,9 @@ const fs = require('fs');
 const path = require('path');
 
 const { safeReadJSON } = require('./utils/safe-json');
+const { validateURLs } = require('./utils/url-validator');
 
-const CONTRACTS_DIR = path.join(__dirname, '../contracts');
+const CONTRACTS_DIR = process.argv[2] || path.join(__dirname, '../contracts');
 
 const CATEGORY_WHITELIST = new Set([
   'DEX', 'Lending', 'NFT', 'Bridge', 'Governance', 'Staking', 'Tools', 'Other',
@@ -50,34 +52,21 @@ function warn(msg) {
 function validateEntry(slug, mp) {
   process.stdout.write(`  Checking ${slug}...\n`);
 
-  // Required fields
   for (const field of REQUIRED_FIELDS) {
     if (mp[field] === undefined || mp[field] === null) {
       err(`${slug}: missing required field "${field}"`);
     }
   }
 
-  // id must be a non-empty slug
   if (mp.id !== undefined && (typeof mp.id !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(mp.id))) {
     err(`${slug}: marketplace.id "${mp.id}" is not a valid lowercase slug`);
   }
 
-  // url must be HTTPS
-  if (mp.url && !mp.url.startsWith('https://')) {
-    err(`${slug}: marketplace.url must start with https://`);
+  for (const message of validateURLs(mp, ['url', 'logo', 'site']).errors) {
+    err(`${slug}: marketplace.${message}`);
   }
+  if (mp.site === null) err(`${slug}: marketplace.site must be a URL when present`);
 
-  // logo must be HTTPS
-  if (mp.logo && !mp.logo.startsWith('https://')) {
-    err(`${slug}: marketplace.logo must start with https://`);
-  }
-
-  // site (optional) must be HTTPS when present
-  if (mp.site !== undefined && !mp.site.startsWith('https://')) {
-    err(`${slug}: marketplace.site must start with https://`);
-  }
-
-  // categories whitelist
   if (Array.isArray(mp.categories)) {
     for (const cat of mp.categories) {
       if (!CATEGORY_WHITELIST.has(cat)) {
@@ -89,7 +78,6 @@ function validateEntry(slug, mp) {
     }
   }
 
-  // networks must reference known chain IDs
   if (Array.isArray(mp.networks)) {
     for (const chainId of mp.networks) {
       if (chainId !== 206 && chainId !== 207) {
@@ -99,14 +87,14 @@ function validateEntry(slug, mp) {
     if (mp.networks.length === 0) {
       err(`${slug}: marketplace.networks must have at least one entry`);
     }
+  } else if (mp.networks != null) {
+    err(`${slug}: marketplace.networks must be an array`);
   }
 
-  // external must be boolean
   if (mp.external !== undefined && typeof mp.external !== 'boolean') {
     err(`${slug}: marketplace.external must be a boolean`);
   }
 
-  // shortDescription length advisory
   if (mp.shortDescription && mp.shortDescription.length > 160) {
     warn(`${slug}: shortDescription is ${mp.shortDescription.length} chars (recommended ≤160)`);
   }
@@ -121,7 +109,7 @@ function main() {
     process.exit(1);
   }
 
-  const allEntries = []; // { slug, mp, chainId } — for uniqueness checks
+  const allEntries = []; // { slug, id, chainId } — for uniqueness checks
 
   for (const slug of fs.readdirSync(CONTRACTS_DIR).sort()) {
     const infoPath = path.join(CONTRACTS_DIR, slug, 'info.json');
@@ -135,7 +123,7 @@ function main() {
       continue;
     }
 
-    if (!data || typeof data !== 'object' || !data.marketplace) continue;
+    if (!data || !data.marketplace) continue;
 
     validateEntry(slug, data.marketplace);
 
@@ -178,5 +166,3 @@ if (require.main === module) {
     process.exit(1);
   }
 }
-
-module.exports = { validateEntry, CATEGORY_WHITELIST, REQUIRED_FIELDS };
