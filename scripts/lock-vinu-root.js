@@ -2,10 +2,11 @@
 /**
  * lock-vinu-root.js
  *
- * While the `.vinu` Root is NOT locked, the Root owner EOA can call
- * setSubnodeOwner on the `vinu` label and silently reassign the entire TLD to
- * an attacker-controlled BaseRegistrar. `Root.lock(labelhashVinu)` is irreversible and removes that
- * capability while keeping the existing registrar/controller wiring intact.
+ * While the `.vinu` label is not locked, any Root controller, including one the
+ * Root owner adds with setController, can call setSubnodeOwner on it and
+ * silently reassign the entire TLD to an attacker-controlled BaseRegistrar.
+ * `Root.lock(labelhashVinu)` is irreversible and removes that capability while
+ * keeping the existing registrar/controller wiring intact.
  *
  * Defaults to a dry-run (RPC eth_call + gas estimate). To broadcast, pass
  * `--send` AND set LOCK_VINU_CONFIRM=YES in the environment.

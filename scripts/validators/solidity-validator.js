@@ -63,9 +63,9 @@ function validateSolidityFile(content, contractName) {
   // Check for contract declaration with the expected name
   // Allow for inheritance clauses (is ...) and multi-line declarations
   const contractPatterns = [
-    new RegExp(`contract\\s+${contractName}[^{]*\\{`, 's'),
-    new RegExp(`interface\\s+${contractName}[^{]*\\{`, 's'),
-    new RegExp(`library\\s+${contractName}[^{]*\\{`, 's'),
+    new RegExp(`contract\\s+${contractName}[^{]*\\{`),
+    new RegExp(`interface\\s+${contractName}[^{]*\\{`),
+    new RegExp(`library\\s+${contractName}[^{]*\\{`),
   ];
 
   const hasDeclaration = contractPatterns.some(pattern => pattern.test(content));

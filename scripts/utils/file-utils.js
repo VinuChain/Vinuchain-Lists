@@ -53,7 +53,7 @@ function validateContractName(contractName) {
 
 /**
  * Join parts to a base directory; validateSafeFilename keeps every part inside it
- * @param {string} baseDir - Base directory path
+ * @param {string} baseDir - Base directory path, not empty
  * @param {...string} parts - Path parts to join
  * @returns {{valid: boolean, path?: string, error?: string}} Validation result
  */

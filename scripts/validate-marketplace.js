@@ -126,7 +126,7 @@ function main() {
       continue;
     }
 
-    if (!data || typeof data !== 'object' || !data.marketplace) continue;
+    if (!data || !data.marketplace) continue;
 
     validateEntry(slug, data.marketplace);
 

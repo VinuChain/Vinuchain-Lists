@@ -89,8 +89,8 @@ function validateURL(urlString, fieldName = 'URL') {
       };
     }
 
-    // Check for unusual ports (potential port scanning)
-    if (url.port && url.port !== '443') {
+    // url.port is empty for 443, the HTTPS default
+    if (url.port) {
       return {
         valid: false,
         error: `${fieldName} uses non-standard HTTPS port: ${url.port}`,
