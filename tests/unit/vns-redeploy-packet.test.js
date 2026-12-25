@@ -4,8 +4,9 @@
 const { expect } = require('chai');
 const fs = require('fs');
 const path = require('path');
-const { Interface } = require('ethers');
-const { buildSteps } = require('../../scripts/vns-redeploy/packet');
+const { Interface, id } = require('ethers');
+const { factory } = require('../../scripts/deploy-vns-oracle-stack');
+const { assertPlausiblePrice, assertRecordedLimits, assertUnchanged, buildSteps } = require('../../scripts/vns-redeploy/packet');
 
 const deployment = JSON.parse(
   fs.readFileSync(path.join(__dirname, '../../contracts/vns/deployment-testnet.json'), 'utf8'),
@@ -13,7 +14,11 @@ const deployment = JSON.parse(
 const admin = deployment.roleOwners.namespaceAdmin.address;
 const updater = deployment.roleOwners.oracleUpdater.address;
 const OLD = '0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695';
-const build = (firstNonce) => buildSteps({ admin, updater, firstNonce, contracts: deployment.contracts, price: { usd: 0.0002, source: 'coingecko' } });
+const TEST_ACCOUNT = '0x00000000000000000000000000000000000cA11E';
+const price = { usd: 0.0002, source: 'coingecko' };
+const build = (firstNonce) => buildSteps({
+  admin, updater, firstNonce, contracts: deployment.contracts, price, testAccount: TEST_ACCOUNT, testLabel: 'some-test',
+});
 
 const abi = new Interface([
   'function transferOwnership(address)',
@@ -41,8 +46,27 @@ describe('VNS oracle redeploy packet (#129)', () => {
       [oracle, 'transferOwnership', updater], ...allow(controller), ...revoke(OLD),
     ]);
     expect(steps.filter((s) => s.gate).map((s) => s.step)).to.deep.equal([10]);
-    expect(rollback.revokeNewController.map(decode)).to.deep.equal(revoke(controller));
-    expect(rollback.restoreOldController.map(decode)).to.deep.equal(allow(OLD));
+    // The old controller comes back before the new one goes, so one of them always works.
+    expect(rollback.map(decode)).to.deep.equal([...allow(OLD), ...revoke(controller)]);
+    expect(rollback.map((s) => Boolean(s.gate))).to.deep.equal([false, false, false, false, true, false, false, false]);
+  });
+
+  it('deploys with the constructor arguments the record names', () => {
+    const { steps, addresses } = build(45);
+    const args = ['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'ETHRegistrarController', 'StaticBulkRenewal'].map((name, i) => {
+      const { bytecode, interface: contract } = factory(name);
+      expect(steps[i].data.startsWith(bytecode)).to.equal(true);
+      return contract._decodeParams(contract.deploy.inputs, `0x${steps[i].data.slice(bytecode.length)}`).toArray(true);
+    });
+    const { oracleStack: recorded } = deployment;
+    expect(args[0].map(String)).to.deep.equal(['20000', 'coingecko', recorded.oracleMaxAgeSeconds,
+      recorded.minOracleAnswer, recorded.maxOracleAnswer, recorded.maxOracleChangeBps]);
+    const rates = recorded.verification.priceOracle;
+    expect(args[1].flat().map(String)).to.deep.equal([addresses.oracle,
+      ...[1, 2, 3, 4, 5].map((n) => rates[`price${n}Letter`]), recorded.startPremium, recorded.premiumDays]);
+    expect(args[2].map(String)).to.deep.equal([registrars[0], addresses.premium, recorded.minCommitmentAge,
+      recorded.maxCommitmentAge, registrars[2], registrars[3], at('VNSRegistry')]);
+    expect(args[3]).to.deep.equal([addresses.controller]);
   });
 
   it('deploys at the addresses the registry record and the updater workflow name', () => {
@@ -52,5 +76,42 @@ describe('VNS oracle redeploy packet (#129)', () => {
     ]);
     const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/vns-oracle-update.yml'), 'utf8');
     expect(workflow).to.include(`VNS_USD_ORACLE_ADDRESS: '${addresses.oracle}'`);
+  });
+
+  it('registers the test name for the test account, for 28 days', () => {
+    const { testName, addresses } = build(45);
+    const controller = factory('ETHRegistrarController').interface;
+    const [commit, register] = testName.steps;
+    expect([commit.to, register.to]).to.deep.equal([addresses.controller, addresses.controller]);
+    const [registration] = controller.parseTransaction(register).args;
+    expect(registration.toArray(true)).to.deep.equal(['some-test', TEST_ACCOUNT, 2_419_200n, id('some-test'),
+      `0x${'0'.repeat(40)}`, [], 0n, `0x${'0'.repeat(64)}`]);
+    expect(controller.parseTransaction(commit).args[0]).to.equal(controller.parseTransaction(commit.check).args[0]);
+  });
+
+  it('refuses a price that is not from CoinGecko or is far from the old oracle, and changed limits', () => {
+    assertPlausiblePrice({ usd: 0.0002, source: 'coingecko+v3-spot' }, 24_000n);
+    expect(() => assertPlausiblePrice({ usd: 0.0002, source: 'v3-spot' }, 20_000n)).to.throw('must come from CoinGecko');
+    expect(() => assertPlausiblePrice(price, 26_000n)).to.throw('more than 20% away');
+    assertRecordedLimits(price, deployment);
+    const oracleStack = { ...deployment.oracleStack, oracleMaxAgeSeconds: '3600' };
+    expect(() => assertRecordedLimits(price, { oracleStack })).to.throw('limits differ');
+  });
+
+  it('refuses to serve a packet that was changed after it was built', () => {
+    const packet = JSON.parse(JSON.stringify({ chainId: 206, admin, updater, price, ...build(45) }));
+    assertUnchanged(packet);
+    for (const change of [
+      (p) => { p.steps[4].data = p.steps[4].data.replace(/.$/, '0'); },
+      (p) => { p.steps[4].call[1] = '  newOwner: someone else'; },
+      (p) => { p.rollback.reverse(); },
+      (p) => { delete p.steps[9].gate; },
+      (p) => { p.testName.steps[1].to = OLD; },
+      (p) => { p.admin = updater; },
+    ]) {
+      const changed = structuredClone(packet);
+      change(changed);
+      expect(() => assertUnchanged(changed)).to.throw('The packet file was changed');
+    }
   });
 });

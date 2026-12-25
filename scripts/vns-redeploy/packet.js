@@ -2,27 +2,33 @@
 /**
  * Unsigned transaction packet for the testnet VNS oracle redeploy (issue #129, chain 206).
  *
- *   node scripts/vns-redeploy/packet.js > packet.json    build it from the live chain
+ *   node scripts/vns-redeploy/packet.js <test account> > packet.json    build it from the live chain
  *   node scripts/vns-redeploy/packet.js --serve packet.json    open the signing page
  *
  * Read-only: it never takes a key and never sends. The namespace admin signs each step in
- * their own wallet, through sign.html.
+ * their own wallet, through sign.html. The test account registers one name on the new
+ * controller, so it needs VC and can't be the admin.
  *
  * The four contract addresses depend only on the admin's address and nonces, so the packet
- * pins the nonces. If the admin sends anything else first, build the packet again.
+ * pins the nonces of steps 1-4. If the admin sends anything else before step 4, build it again.
  */
+const assert = require('assert/strict');
+const { createHash } = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const { Interface, JsonRpcProvider, concat, getCreateAddress } = require('ethers');
+const { Interface, JsonRpcProvider, concat, formatEther, getAddress, getCreateAddress, id, keccak256 } = require('ethers');
 const stack = require('../deploy-vns-oracle-stack');
 const { assertChain, resolveVnsOraclePrice } = require('../update-vns-oracle');
 
 const CHAIN_ID = 206;
 const RPC_URL = process.env.VNS_ORACLE_RPC_URL || 'https://testnet-rpc.vinuchain.org';
 const PORT = 8129;
-// Pinned: this branch's deployment record already names the new controller as the active one.
+// Pinned: this branch's deployment record already names the new contracts as the active ones.
 const OLD_CONTROLLER = '0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695';
+const OLD_ORACLE = '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52';
+const TEST_DURATION = 28 * 86400; // the controller's minimum
+const USAGE = 'Usage: node scripts/vns-redeploy/packet.js <test account> > packet.json, or --serve packet.json';
 const AnswerUpdated = '0x3a6572ea1297bf24b7675df92b4da4e352b3b5ed22760d3d646122465e1af623';
 
 const abi = new Interface([
@@ -35,24 +41,34 @@ const abi = new Interface([
   'function addController(address controller)',
   'function removeController(address controller)',
   'function setController(address controller, bool active)',
+  'function latestStoredAnswer() view returns (int256)',
+  'function updatedAt() view returns (uint256)',
+  'function maxAge() view returns (uint256)',
 ]);
+const controllerAbi = stack.factory('ETHRegistrarController').interface;
+const readRecord = (file) => JSON.parse(fs.readFileSync(path.join(__dirname, '../../contracts/vns', file), 'utf8'));
+
+// What the page shows for a call, to compare with the wallet.
+const describe = (name, inputs, args) => [`${name}(`, ...inputs.map((input, i) => `  ${input.name || input.type}: ${args[i]}`), ')'];
 
 /** Every step in signing order. Pure: the same inputs always give the same packet. */
-function buildSteps({ admin, updater, firstNonce, contracts, price }) {
+function buildSteps({ admin, updater, firstNonce, contracts, price, testAccount, testLabel }) {
   const at = (name) => contracts[name].address;
   const [oracle, premium, controller, bulk] = [0, 1, 2, 3].map(
     (i) => getCreateAddress({ from: admin, nonce: firstNonce + i }),
   );
-  const gate = 'The VNS app uses the new controller. This page can\'t check that, so wait for the go-ahead. It does check that the updater has written a price to the new oracle and that a name has been registered on the new controller.';
+  const gate = 'The VNS app uses the new controller. This page can\'t check that, so wait for the go-ahead. It does check that an update that nobody started by hand has reached the new oracle, that its price stays valid for at least 6 hours, and that a name has been registered on the new controller.';
 
   const create = (title, name, args, address) => ({
     title,
+    call: describe(`new ${name}`, stack.factory(name).interface.deploy.inputs, args),
     data: concat([stack.factory(name).bytecode, stack.factory(name).interface.encodeDeploy(args)]),
     creates: address,
   });
   const call = (title, to, fn, args, view, viewArgs, expect) => ({
     title,
     to,
+    call: describe(fn, abi.getFunction(fn).inputs, args),
     data: abi.encodeFunctionData(fn, args),
     check: {
       to,
@@ -88,23 +104,79 @@ function buildSteps({ admin, updater, firstNonce, contracts, price }) {
     ...setController('old', OLD_CONTROLLER, false).map((step, i) => (i === 0 ? { ...step, gate } : step)),
   ].map((step, i) => ({ step: i + 1, nonce: firstNonce + i, value: '0x0', ...step }));
 
-  const undo = ({ title, to, data }) => ({ title, to, data, value: '0x0' });
+  const undo = (step) => ({ value: '0x0', ...step });
+  const undoGate = 'You were asked to withdraw the new controller too, and the VNS app uses the old controller again. This page can\'t check that. It does check that the old oracle\'s price stays valid for at least 6 hours.';
   return {
-    addresses: { oracle, premium, controller, bulk, oldController: OLD_CONTROLLER },
+    addresses: { oracle, premium, controller, bulk, oldController: OLD_CONTROLLER, oldOracle: OLD_ORACLE },
     steps,
-    rollback: {
-      revokeNewController: setController('new', controller, false).map(undo),
-      restoreOldController: setController('old', OLD_CONTROLLER, true).map(undo),
-    },
+    // Signed in this order, so the new controller can't be withdrawn while the old one isn't allowed.
+    rollback: [
+      ...setController('old', OLD_CONTROLLER, true),
+      ...setController('new', controller, false).map((step, i) => (i === 0 ? { ...step, gate: undoGate } : step)),
+    ].map(undo),
+    testName: buildTestName({ controller, account: testAccount, label: testLabel }),
   };
 }
 
-async function buildPacket() {
-  const deployment = JSON.parse(
-    fs.readFileSync(path.join(__dirname, '../../contracts/vns/deployment-testnet.json'), 'utf8'),
+/** The cheapest registration there is: a name of 5 or more characters, for the shortest time. */
+function buildTestName({ controller, account, label }) {
+  const registration = {
+    label, owner: account, duration: TEST_DURATION, secret: id(label), resolver: `0x${'0'.repeat(40)}`, data: [], reverseRecord: 0, referrer: `0x${'0'.repeat(64)}`,
+  };
+  const encode = (fn, args) => controllerAbi.encodeFunctionData(fn, args);
+  const commitment = keccak256(`0x${encode('makeCommitment', [registration]).slice(10)}`); // keccak256(abi.encode(registration))
+  const committed = { to: controller, data: encode('commitments', [commitment]) };
+  return {
+    account,
+    label,
+    steps: [
+      {
+        title: `Commit to the test name ${label}`,
+        to: controller,
+        value: '0x0',
+        call: describe('commit', [{ name: 'commitment' }], [commitment]),
+        data: encode('commit', [commitment]),
+        check: { ...committed, not: `0x${'0'.repeat(64)}` },
+      },
+      {
+        title: `Register the test name ${label}`,
+        to: controller,
+        call: describe('register', Object.keys(registration).map((name) => ({ name })), Object.values(registration)),
+        data: encode('register', [registration]),
+        check: { to: controller, data: encode('available', [label]), expect: controllerAbi.encodeFunctionResult('available', [false]) },
+        // The page reads the price and the commitment's age just before it asks the wallet.
+        quote: encode('rentPrice', [label, TEST_DURATION]),
+        after: { ...committed, seconds: Number(stack.MIN_COMMITMENT_AGE) },
+      },
+    ],
+  };
+}
+
+/** The limits come from environment variables with defaults, so a leftover variable must not change them. */
+function assertRecordedLimits(price, { oracleStack: recorded }) {
+  const limits = stack.vinuUsdOracleArgs(price).slice(2).map(String);
+  assert.deepEqual(
+    limits,
+    [recorded.oracleMaxAgeSeconds, recorded.minOracleAnswer, recorded.maxOracleAnswer, recorded.maxOracleChangeBps],
+    'The oracle limits differ from deployment-testnet.json; check the VNS_ORACLE_* environment variables',
   );
+}
+
+/** The updater keeps the old oracle near the market price, so a start price far from it is suspect. */
+function assertPlausiblePrice(price, oldAnswer) {
+  if (!price.source.startsWith('coingecko')) throw new Error(`The start price must come from CoinGecko, not ${price.source}. Try again later`);
+  const [answer] = stack.vinuUsdOracleArgs(price);
+  const difference = answer > oldAnswer ? answer - oldAnswer : oldAnswer - answer;
+  if (difference * 5n > oldAnswer) throw new Error(`The start price ${answer} is more than 20% away from the old oracle's ${oldAnswer}. Check both`);
+}
+
+async function buildPacket(account) {
+  const deployment = readRecord('deployment-testnet.json');
+  const info = readRecord('info.json');
   const admin = deployment.roleOwners.namespaceAdmin.address;
   const updater = deployment.roleOwners.oracleUpdater.address;
+  const testAccount = getAddress(account);
+  if ([admin, updater].includes(testAccount)) throw new Error('The test account must not be the admin or the updater');
   const provider = new JsonRpcProvider(RPC_URL);
   await assertChain(provider, CHAIN_ID, 'target');
 
@@ -116,19 +188,32 @@ async function buildPacket() {
   if (pending !== firstNonce) throw new Error(`The admin has ${pending - firstNonce} pending transaction(s); wait for them`);
 
   const price = await resolveVnsOraclePrice();
-  const built = buildSteps({ admin, updater, firstNonce, contracts: deployment.contracts, price });
+  assertRecordedLimits(price, deployment);
+  const oldAnswer = BigInt(await provider.call({ to: OLD_ORACLE, data: abi.encodeFunctionData('latestStoredAnswer') }));
+  assertPlausiblePrice(price, oldAnswer);
+
+  const built = buildSteps({
+    admin, updater, firstNonce, contracts: deployment.contracts, price, testAccount, testLabel: `redeploy-test-${block}`,
+  });
   // The old controller must be the one in use now, and the new one must not be allowed yet.
   for (const step of built.steps.filter((s) => s.check && s.to !== built.addresses.oracle)) {
     if ((await provider.call(step.check)) === step.check.expect) throw new Error(`Step ${step.step} is already done: ${step.title}`);
   }
   for (const step of built.steps.filter((s) => s.creates)) {
     if ((await provider.getCode(step.creates)) !== '0x') throw new Error(`${step.creates} already has code`);
+    // A simulated deployment returns the code that the page then expects on chain.
+    step.code = await provider.call({ from: admin, data: step.data });
+    const row = info.contracts.find((c) => c.chainId === CHAIN_ID && c.address === step.creates);
+    if (!row || row.codeHash !== keccak256(step.code)) throw new Error(`Step ${step.step}: the code differs from info.json's row for ${step.creates}`);
   }
   // Run every call that doesn't depend on an earlier step; the fork rehearsal covers the rest.
-  await provider.call({ from: admin, data: built.steps[0].data });
   for (const step of built.steps.filter((s) => s.to && s.to !== built.addresses.oracle)) {
     await provider.call({ from: admin, to: step.to, data: step.data });
   }
+  const [answer] = stack.vinuUsdOracleArgs(price);
+  const cost = (stack.RENT_PRICES[4] * BigInt(TEST_DURATION) * 10n ** 8n) / answer;
+  console.error(`${built.steps[0].call.join('\n')}\nThe old oracle's stored answer: ${oldAnswer}`);
+  console.error(`The test registration costs about ${formatEther(cost)} VC; ${testAccount} has ${formatEther(await provider.getBalance(testAccount))} VC`);
   return {
     issue: 'https://github.com/VinuChain/Vinuchain-Lists/issues/129',
     chainId: CHAIN_ID,
@@ -136,34 +221,72 @@ async function buildPacket() {
     block,
     admin,
     updater,
-    priceUsd: price.usd,
+    price: { usd: price.usd, source: price.source },
+    oldOracleAnswer: String(oldAnswer),
     answerUpdatedTopic: AnswerUpdated,
     nameRegisteredTopic: stack.factory('ETHRegistrarController').interface.getEvent('NameRegistered').topicHash,
+    selectors: { updatedAt: abi.getFunction('updatedAt').selector, maxAge: abi.getFunction('maxAge').selector },
     ...built,
   };
 }
 
+/** Stops if any address, argument, data or check in the file isn't what this code builds from its price and nonce. */
+function assertUnchanged(packet) {
+  const deployment = readRecord('deployment-testnet.json');
+  const admin = deployment.roleOwners.namespaceAdmin.address;
+  const updater = deployment.roleOwners.oracleUpdater.address;
+  assertRecordedLimits(packet.price, deployment);
+  const built = JSON.parse(JSON.stringify(
+    buildSteps({
+      admin, updater, firstNonce: packet.steps[0].nonce, contracts: deployment.contracts, price: packet.price, testAccount: packet.testName.account, testLabel: packet.testName.label,
+    }),
+  ));
+  assert.deepEqual(
+    { ...packet, steps: packet.steps.map(({ code, ...step }) => step) },
+    { ...packet, chainId: CHAIN_ID, admin, updater, ...built },
+    'The packet file was changed, or it was built from another version of this code. Build it again',
+  );
+}
+
 function serve(packetPath) {
+  const body = fs.readFileSync(packetPath);
+  assertUnchanged(JSON.parse(body));
   const files = {
-    '/': ['text/html; charset=utf-8', path.join(__dirname, 'sign.html')],
-    '/packet.json': ['application/json', packetPath],
+    '/': ['text/html; charset=utf-8', fs.readFileSync(path.join(__dirname, 'sign.html'))],
+    '/packet.json': ['application/json', body],
   };
   http.createServer((req, res) => {
     const file = files[req.url];
-    if (!file) return res.writeHead(404).end();
-    return res.writeHead(200, { 'content-type': file[0], 'cache-control': 'no-store' }).end(fs.readFileSync(file[1]));
-  }).listen(PORT, '127.0.0.1', () => console.log(`Open http://127.0.0.1:${PORT}/ in the browser that has the wallet`));
+    // The host check stops a website that points its own name at 127.0.0.1.
+    if (!file || req.headers.host !== `127.0.0.1:${PORT}`) return res.writeHead(404).end();
+    return res.writeHead(200, {
+      'content-type': file[0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'",
+    }).end(file[1]);
+  }).listen(PORT, '127.0.0.1', () => {
+    console.log(`Open http://127.0.0.1:${PORT}/ in the browser that has the wallet`);
+    console.log(`Test registration: http://127.0.0.1:${PORT}/#test-name  Rollback: http://127.0.0.1:${PORT}/#rollback`);
+    console.log(`The page must show SHA-256 ${createHash('sha256').update(body).digest('hex')}`);
+  });
 }
 
 if (require.main === module) {
   const i = process.argv.indexOf('--serve');
-  if (i > 0) serve(path.resolve(process.argv[i + 1]));
-  else {
-    buildPacket().then((packet) => console.log(JSON.stringify(packet, null, 2))).catch((error) => {
-      console.error(error.message);
-      process.exitCode = 1;
-    });
+  const fail = (error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  };
+  if (i > 0) {
+    try {
+      if (!process.argv[i + 1]) throw new Error(USAGE);
+      serve(path.resolve(process.argv[i + 1]));
+    } catch (error) {
+      fail(error);
+    }
+  } else if (!process.argv[2]) {
+    fail(new Error(USAGE));
+  } else {
+    buildPacket(process.argv[2]).then((packet) => console.log(JSON.stringify(packet, null, 2))).catch(fail);
   }
 }
 
-module.exports = { buildSteps };
+module.exports = { assertPlausiblePrice, assertRecordedLimits, assertUnchanged, buildSteps };

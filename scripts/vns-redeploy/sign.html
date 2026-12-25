@@ -8,111 +8,188 @@
   :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
   body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
   code { font-size: .85em; overflow-wrap: anywhere; }
-  li { margin: .4rem 0; } li[aria-current] { font-weight: 600; }
-  button { font: inherit; padding: .5rem 1rem; }
-  #status { border: 1px solid; border-radius: .4rem; padding: .75rem 1rem; white-space: pre-wrap; }
+  li { margin: .6rem 0; } li[aria-current] > strong { text-decoration: underline; }
+  li > strong { font-weight: 500; } li[aria-current] > strong { font-weight: 700; }
+  li code { display: block; }
+  button, select { font: inherit; padding: .5rem 1rem; }
+  #status { border: 1px solid; border-radius: .4rem; padding: .75rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
-<h1>VNS oracle redeploy, chain 206</h1>
-<p>This page asks your wallet to sign one transaction at a time. It never sees your key. Stop if anything in the wallet differs from what is shown here.</p>
+<h1 id="title">VNS oracle redeploy, chain 206</h1>
+<p>This page asks your wallet to sign one transaction at a time. It never sees your key. Stop if the wallet shows another network, account, contract, function, argument or data than this page.</p>
+<p id="packet"></p>
 <p id="status" role="status">Loading the packet…</p>
 <p><label id="gate" hidden><input type="checkbox"> <span></span></label></p>
+<p><label id="pick" hidden>Wallet <select></select></label></p>
 <p><button id="go" disabled>Connect wallet</button></p>
 <ol id="steps"></ol>
 <script type="module">
 const $ = (id) => document.getElementById(id);
 const say = (text) => { $('status').textContent = text; };
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
-const wallet = window.ethereum;
-const rpc = (method, params = []) => wallet.request({ method, params });
-const packet = await (await fetch('/packet.json')).json();
-const { steps, admin } = packet;
+const hex = (n) => `0x${n.toString(16)}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const add = (parent, tag, text) => Object.assign(parent.appendChild(document.createElement(tag)), { textContent: text });
 
-$('steps').append(...steps.map((s) => {
-  const li = document.createElement('li');
-  const to = document.createElement('code');
-  to.textContent = s.creates ? `new contract, expected at ${s.creates}` : `to ${s.to}`;
-  li.append(`${s.title} (nonce ${s.nonce}) `, to);
-  return li;
-}));
+const raw = await (await fetch('/packet.json')).arrayBuffer();
+const packet = JSON.parse(new TextDecoder().decode(raw));
+const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+// Without a hash, the page shows the redeploy.
+window.onhashchange = () => location.reload();
+const modes = {
+  '': ['VNS oracle redeploy', packet.steps, packet.admin],
+  '#test-name': ['Test registration', packet.testName.steps, packet.testName.account],
+  '#rollback': ['Rollback', packet.rollback, packet.admin],
+};
+if (!modes[location.hash]) { say(`There is no page ${location.hash}.`); throw new Error('Unknown page'); }
+const [title, steps, signer] = modes[location.hash];
+$('title').textContent = `${title}, chain 206`;
+$('packet').textContent = `Packet built ${packet.builtAt} at block ${packet.block}. SHA-256: ${digest}`;
+
+for (const s of steps) {
+  const li = add($('steps'), 'li', '');
+  add(li, 'strong', s.title);
+  add(li, 'code', s.creates ? `Deploys a contract with nonce ${s.nonce}, expected at ${s.creates}` : `To ${s.to}`);
+  for (const line of s.call) add(li, 'code', line);
+  const details = add(li, 'details', '');
+  add(details, 'summary', `Data (${s.data.length / 2 - 1} bytes)`);
+  add(details, 'code', s.data);
+}
+
+// Wallets announce themselves (EIP-6963). With more than one, the owner chooses.
+const wallets = new Map();
+window.addEventListener('eip6963:announceProvider', ({ detail }) => wallets.set(detail.info.uuid, [detail.info.name, detail.provider]));
+window.dispatchEvent(new Event('eip6963:requestProvider'));
+await sleep(200);
+const found = [...wallets.values()];
+if (!found.length && window.ethereum) found.push(['the browser wallet', window.ethereum]);
+found.forEach(([name], i) => { add($('pick').firstElementChild, 'option', name).value = i; });
+$('pick').hidden = found.length < 2;
+const rpc = (method, params = []) => found[$('pick').firstElementChild.value][1].request({ method, params });
+
+const call = (to, data) => rpc('eth_call', [{ to, data }, 'latest']);
+const read = async (to, data) => Number(await call(to, data));
+const now = async () => Number((await rpc('eth_getBlockByNumber', ['latest', false])).timestamp);
 
 // The chain is the only record of progress, so reloading the page is always safe.
-async function verify(step) {
+async function isDone(step) {
   if (step.creates) {
-    if ((await rpc('eth_getCode', [step.creates, 'latest'])) === '0x') throw new Error(`Step ${step.step}: no contract at ${step.creates}`);
-    return;
+    const code = await rpc('eth_getCode', [step.creates, 'latest']);
+    if (code !== '0x' && !same(code, step.code)) throw new Error(`Unexpected contract code at ${step.creates}. Sign nothing else`);
+    return code !== '0x';
   }
-  const got = await rpc('eth_call', [{ to: step.check.to, data: step.check.data }, 'latest']);
-  if (!same(got, step.check.expect)) throw new Error(`Step ${step.step} did not take effect: read ${got}, expected ${step.check.expect}`);
+  const { to, data, expect, not } = step.check;
+  const result = await call(to, data);
+  return not ? !same(result, not) : same(result, expect);
 }
 
-async function currentStep() {
+const nonceAt = async (tag) => Number(await rpc('eth_getTransactionCount', [signer, tag]));
+
+async function progress() {
   const [account] = await rpc('eth_requestAccounts');
-  if (!same(account, admin)) throw new Error(`Switch the wallet to ${admin}; it is on ${account}`);
+  if (!same(account, signer)) throw new Error(`Switch the wallet to ${signer}; it is on ${account}`);
   const chain = Number(await rpc('eth_chainId'));
   if (chain !== packet.chainId) throw new Error(`Switch the wallet to chain ${packet.chainId}; it is on ${chain}`);
-  const [latest, pending] = (await Promise.all(['latest', 'pending'].map((t) => rpc('eth_getTransactionCount', [admin, t])))).map(Number);
-  if (pending !== latest) throw new Error('A transaction is still pending. Wait for it, then reload this page');
-  const done = latest - steps[0].nonce;
-  if (done < 0 || done > steps.length) throw new Error(`The admin's nonce is ${latest}, outside this packet. Build a new packet`);
-  for (const step of steps.slice(0, done)) await verify(step);
-  return done;
+  const nonce = await nonceAt('latest');
+  if ((await nonceAt('pending')) !== nonce) throw new Error('A transaction is still pending. Wait for it, then check again');
+  if (location.hash === '#test-name' && (await Promise.all(packet.steps.slice(0, 9).map(isDone))).includes(false)) {
+    throw new Error('Steps 1 to 9 of the redeploy come first');
+  }
+  const done = await Promise.all(steps.map(isDone));
+  if (location.hash === '#test-name' && done[1]) done[0] = true; // registering uses up the commitment
+  const next = steps[done.indexOf(false)];
+  // A deployment's address depends on its nonce. The other steps work with any nonce.
+  if (next?.creates && next.nonce !== nonce) {
+    throw new Error(`"${next.title}" needs nonce ${next.nonce}, but the admin's nonce is ${nonce}, so the contract would get another address. Sign nothing else: this packet can't be used any more, and a new one is needed`);
+  }
+  return { done, next, nonce };
 }
 
-async function countLogs(address, topic) {
-  const fromBlock = `0x${packet.block.toString(16)}`;
-  return (await rpc('eth_getLogs', [{ address, topics: [topic], fromBlock, toBlock: 'latest' }])).length;
+async function checkPriceAge(name, oracle) {
+  const [updatedAt, maxAge, time] = await Promise.all([read(oracle, packet.selectors.updatedAt), read(oracle, packet.selectors.maxAge), now()]);
+  const hours = (updatedAt + maxAge - time) / 3600;
+  if (!(hours >= 6)) throw new Error(`The ${name} oracle's price must stay valid for at least 6 hours; it has ${hours.toFixed(1)}. Wait for the next update`);
 }
 
+// Before the old controller is revoked, the new one must work; before the new one is withdrawn, the old one must.
 async function checkGate() {
   if (!$('gate').firstElementChild.checked) throw new Error('Tick the box first');
-  // The first AnswerUpdated is the constructor's.
-  if ((await countLogs(packet.addresses.oracle, packet.answerUpdatedTopic)) < 2) throw new Error('The updater has not written to the new oracle yet');
-  if ((await countLogs(packet.addresses.controller, packet.nameRegisteredTopic)) < 1) throw new Error('No name has been registered on the new controller yet');
+  const { oracle, controller, oldOracle } = packet.addresses;
+  if (location.hash === '#rollback') return checkPriceAge('old', oldOracle);
+  const logs = (address, topic) => rpc('eth_getLogs', [{ address, topics: [topic], fromBlock: hex(packet.block), toBlock: 'latest' }]);
+  const updates = (await logs(oracle, packet.answerUpdatedTopic)).slice(1); // the first is the constructor's
+  if (!updates.length) throw new Error('The updater has not written to the new oracle yet');
+  // The updater adds "+manual" to the source of an update sent by hand.
+  if (updates.every((log) => log.data.includes('2b6d616e75616c'))) throw new Error('Every update of the new oracle so far was sent by hand. Wait for one that nobody started by hand');
+  await checkPriceAge('new', oracle);
+  if (!(await logs(controller, packet.nameRegisteredTopic)).length) throw new Error('No name has been registered on the new controller yet');
+  return undefined;
 }
 
-let shown = -1;
-function show(done) {
-  shown = done;
+// The test registration: the price moves, and the commitment has to be a minute old.
+async function valueOf({ to, value, quote, after }) {
+  if (!quote) return value;
+  const age = (await now()) - (await read(after.to, after.data));
+  if (age <= after.seconds) throw new Error(`The commitment must be more than ${after.seconds} seconds old; it is ${age}. Check again in a minute`);
+  const [base, premium] = (await call(to, quote)).slice(2).match(/.{64}/g).map((word) => BigInt(`0x${word}`));
+  return hex(((base + premium) * 105n) / 100n); // the controller sends back what is over the price
+}
+
+let shown = null;
+function show({ done, next }) {
+  shown = next ?? null;
   [...$('steps').children].forEach((li, i) => {
-    li.toggleAttribute('aria-current', i === done);
-    li.style.opacity = i < done ? 0.6 : 1;
+    li.toggleAttribute('aria-current', steps[i] === next);
+    li.style.opacity = done[i] ? 0.6 : 1;
   });
-  const next = steps[done];
   $('gate').hidden = !next?.gate;
   $('gate').firstElementChild.checked = false;
   $('gate').lastElementChild.textContent = next?.gate ?? '';
   $('go').disabled = !next;
-  $('go').textContent = next ? `Sign step ${next.step} of ${steps.length}` : 'Done';
-  say(next ? `${done} of ${steps.length} steps done and checked.\nNext: ${next.title}` : 'All steps are done and checked on chain.');
+  $('go').textContent = next ? `Sign step ${steps.indexOf(next) + 1} of ${steps.length}` : 'Done';
+  const count = done.filter(Boolean).length;
+  say(next ? `${count} of ${steps.length} steps done and checked.\nNext: ${next.title}` : 'All steps are done and checked on chain. Disconnect this page in your wallet.');
+}
+
+async function until(what, probe) {
+  for (let i = 0; i < 150; i += 1) {
+    const value = await probe();
+    if (value) return value;
+    await sleep(2000);
+  }
+  throw new Error(`${what} after 5 minutes. If you sped it up or cancelled it in the wallet, that is fine: check again`);
 }
 
 $('go').onclick = async () => {
   $('go').disabled = true;
   try {
-    const done = await currentStep();
-    if (done !== shown) return show(done); // sign only the step that is on screen
-    const next = steps[done];
+    const state = await progress();
+    if (!state.next || state.next !== shown) return show(state); // sign only the step that is on screen
+    const { next, nonce } = state;
     if (next.gate) await checkGate();
-    say(`Check step ${next.step} in your wallet, then confirm it.`);
-    const { to, data, value } = next;
-    const tx = { from: admin, to, data, value };
-    // 25% above the estimate: the exact figure can be too low, and unused gas isn't charged.
-    tx.gas = `0x${Math.ceil(Number(await rpc('eth_estimateGas', [tx])) * 1.25).toString(16)}`;
+    const value = await valueOf(next);
+    say(`Check "${next.title}" in your wallet, then confirm it.`);
+    const { to, data } = next;
+    const tx = { from: signer, ...(to && { to }), data, value, chainId: hex(packet.chainId), nonce: hex(nonce) };
+    // 25% above the estimate, because the exact figure can be too low. The chain charges 10% of the unused gas.
+    tx.gas = hex(Math.ceil(Number(await rpc('eth_estimateGas', [tx])) * 1.25));
     const hash = await rpc('eth_sendTransaction', [tx]);
     say(`Sent ${hash}\nWaiting for it to be mined…`);
-    let receipt;
-    while (!(receipt = await rpc('eth_getTransactionReceipt', [hash]))) await new Promise((r) => setTimeout(r, 2000));
-    if (Number(receipt.status) !== 1) throw new Error(`Step ${next.step} reverted: ${hash}`);
-    show(await currentStep());
+    const receipt = await until('No receipt', () => rpc('eth_getTransactionReceipt', [hash]));
+    if (Number(receipt.status) !== 1) throw new Error(`"${next.title}" reverted: ${hash}. Tell the agent before you try again`);
+    // An RPC that lags behind must not make the page offer the same step again.
+    await until('The wallet still reports the old nonce', async () => (await nonceAt('latest')) > nonce);
+    show(await progress());
   } catch (error) {
-    shown = -1;
-    say(`Stopped: ${error.message}`);
+    shown = null;
+    say(`Stopped: ${error?.message ?? error}`);
     $('go').textContent = 'Check again';
     $('go').disabled = false;
   }
+  return undefined;
 };
 
-if (!wallet) say('No wallet found. Open this page in the browser that has your wallet extension.');
-else { $('go').disabled = false; say(`Packet built ${packet.builtAt} at block ${packet.block}. Connect ${admin} on chain ${packet.chainId}.`); }
+if (!found.length) say('No wallet found. Open this page in the browser that has your wallet extension.');
+else { $('go').disabled = false; say(`Connect ${signer} on chain ${packet.chainId}, with ${found.length > 1 ? 'the wallet you choose below' : found[0][0]}.`); }
 </script>
 </html>

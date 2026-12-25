@@ -30,9 +30,9 @@ schema for the deployed VNS contracts.
 Where a deployed contract runs older code than the snapshot, its `info.json` row
 names an `artifact` holding the source and ABI it was deployed with, renamed
 only so the file declares that name: `ETHRegistrarControllerPrePause` (the
-controllers before the pause change), `VinuUsdOraclePreCeiling` (both testnet
-VC/USD oracles, deployed before the setter ceilings) and
-`ExponentialPremiumPriceOraclePreOwnable` (the Legacy and Previous premium
+controllers before the pause change), `VinuUsdOraclePreCeiling` (the Previous and
+Retired testnet VC/USD oracles, deployed before the setter ceilings) and
+`ExponentialPremiumPriceOraclePreOwnable` (the Legacy and Retired premium
 oracles, whose rent prices are immutable; the file inlines its parent
 `StablePriceOracle` too). The header of each file names the addresses it
 describes. For the two oracle files it also says how they were checked: the
@@ -43,7 +43,7 @@ controller file was checked by selectors only: all 21 functions in its ABI are
 in the three controllers' code (`npm run validate:package:live`).
 `npm run validate:package:live` compares every row's ABI with its deployed code
 on both chains. The active testnet oracle runs `VinuUsdOracle.sol`, with the
-setter ceilings (`docs/vns-oracle-redeploy.md` has the run that deployed it).
+setter ceilings; `deployment-testnet.json` records its deployment.
 
 The previous `ExponentialPremiumPriceOracle` (`0xf165…`) matches a build of
 `ExponentialPremiumPriceOracle.sol` from the committed build-info apart from
@@ -105,8 +105,8 @@ failed before that step, pass it again, or the default is deployed
 
 `VinuUsdOracle.sol` is the source of the VinuChain-specific VC/USD conversion
 oracle. The two earlier testnet oracles run its version from before the setter
-ceilings, `VinuUsdOraclePreCeiling.sol`, and what follows holds for both. It exposes the `latestAnswer()` interface
-expected by `StablePriceOracle`, stores VC/USD with 8 decimals, enforces
+ceilings, `VinuUsdOraclePreCeiling.sol`, and what follows holds for both. It
+exposes the `latestAnswer()` interface expected by `StablePriceOracle`, stores VC/USD with 8 decimals, enforces
 configured answer bounds and max-change limits, and reverts when the answer is
 stale. The registrar controller does not update this feed; it reads the active
 price oracle at quote, registration, and renewal time. That quote is the

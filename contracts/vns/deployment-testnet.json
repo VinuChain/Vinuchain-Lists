@@ -183,12 +183,12 @@
       "address": "0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695",
       "transactionHash": "0x4431bea3ae0d1245f311ec03de32674eb01a9d814277a1bb37515172d8db546e",
       "blockNumber": 1465346,
-      "note": "Alias of ETHRegistrarController: the pause-enabled controller since the F3 swap (2026-05-21). The pre-F3 controller is PreviousETHRegistrarController_2026_05_18."
+      "note": "Pause-enabled controller, in use from the F3 swap (2026-05-21) until the redeploy with the setter ceilings (#129). The controller before it is PreviousETHRegistrarController_2026_05_18."
     },
     "PreviousVNSBulkRenewal": {
       "address": "0xAF71860B1f2a7702b25A1d9E6C1E2cE4008aFf5C",
       "transactionHash": "0xcf439e1680cd5ad3b52715e80e76d5c867a0fc1f3fcdbd2b34b21a542aad1906",
-      "note": "Redeployed 2026-08-21 against the live pause-enabled controller 0x67f98dD4..."
+      "note": "Deployed 2026-08-21 for controller 0x67f98dD4..., which the redeploy with the setter ceilings (#129) replaces."
     },
     "PreviousStaticBulkRenewal_2026_05_18": {
       "address": "0xC3E55936B1014c41370A678ea22F986C1Ef57288",
@@ -304,21 +304,53 @@
       "hash": "FILL-AFTER-RUN",
       "blockNumber": "FILL-AFTER-RUN"
     },
-    "baseRegistrar.removeController(oldController)": {
-      "hash": "FILL-AFTER-RUN",
-      "blockNumber": "FILL-AFTER-RUN"
+    "vnsOracleStack.deploy.VinuUsdOracle_2026_05_18": {
+      "hash": "0x210d2e79077b0a35b2e0252bc063b58cdc20dba4b1ab19c9827757493efe61ea",
+      "blockNumber": 1462423
     },
-    "nameWrapper.removeController(oldController)": {
-      "hash": "FILL-AFTER-RUN",
-      "blockNumber": "FILL-AFTER-RUN"
+    "vnsOracleStack.deploy.ExponentialPremiumPriceOracle_2026_05_18": {
+      "hash": "0x5f5480f1d3e1b18b5771f06efa4db4edf7787b1f672484da822f3aea03e72312",
+      "blockNumber": 1462425
     },
-    "reverseRegistrar.removeController(oldController)": {
-      "hash": "FILL-AFTER-RUN",
-      "blockNumber": "FILL-AFTER-RUN"
+    "vnsOracleStack.deploy.ETHRegistrarController_2026_05_18": {
+      "hash": "0x9e2acfc4cd6facc86b661b406c739dfd19fa55c94a5b7cc4ebc5621f34758b35",
+      "blockNumber": 1462426
     },
-    "defaultReverseRegistrar.removeController(oldController)": {
-      "hash": "FILL-AFTER-RUN",
-      "blockNumber": "FILL-AFTER-RUN"
+    "vnsOracleStack.deploy.StaticBulkRenewal_2026_05_18": {
+      "hash": "0xcaef9dd329b94de4752a1ea00743488567d6ccf1548fe953ba07d0e29e5b6a2d",
+      "blockNumber": 1462427
+    },
+    "baseRegistrar.addController(newController)_2026_05_18": {
+      "hash": "0x95a027b96bcdaa804ca45ba9108fa41f153e25a739ee49a835219480431240d6",
+      "blockNumber": 1462428
+    },
+    "nameWrapper.setController(newController)_2026_05_18": {
+      "hash": "0x66ae7b564f2c649b2cf943e4574fb64e10203e73ca0c8ef7562be6f737983bc7",
+      "blockNumber": 1462429
+    },
+    "reverseRegistrar.setController(newController)_2026_05_18": {
+      "hash": "0x670e8fc7b0ce74ac566941f2f79f4b64640ab09df7edd4f1d77d3ccfb278fd11",
+      "blockNumber": 1462430
+    },
+    "defaultReverseRegistrar.setController(newController)_2026_05_18": {
+      "hash": "0xaa7021fc071af8fb4f368aee2fc0c723bfa141a5cf06919f3d2e51250360dbc8",
+      "blockNumber": 1462431
+    },
+    "baseRegistrar.removeController(oldController)_2026_05_18": {
+      "hash": "0x25fabf8b2c490ad5d7bc96b7f3e507ee0283716711cace4d1aa060fa4fe09626",
+      "blockNumber": 1462432
+    },
+    "nameWrapper.removeController(oldController)_2026_05_18": {
+      "hash": "0x9af848318c3af33232e3db252a531d811c29958be87c4c66c5ee9f80f199106e",
+      "blockNumber": 1462433
+    },
+    "reverseRegistrar.removeController(oldController)_2026_05_18": {
+      "hash": "0xee89befc8ab4ec58c7dbed7aaf6d275c6669984bfa3bfd5fe75be527c30678f4",
+      "blockNumber": 1462434
+    },
+    "defaultReverseRegistrar.removeController(oldController)_2026_05_18": {
+      "hash": "0xb753de44fe4bec4f52f7a820c4b88ae32250edb69e4420d1e55cf934a89dbf75",
+      "blockNumber": 1462435
     }
   },
   "smoke": {
@@ -356,7 +388,7 @@
     "newPriceOracle": "0x5fbF391bA9Cb5E856137a1A287CCFF4828FfB921",
     "oldController": "0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695",
     "newController": "0x3Ab5bfC6486395Ee144b8014da6590DF5b760aC6",
-    "oldControllerRevoked": true,
+    "oldControllerRevoked": false,
     "verification": {
       "oracle": {
         "latestAnswer": "FILL-AFTER-RUN",
@@ -406,13 +438,16 @@
         "ETHRegistrarController",
         "ReverseRegistrar",
         "DefaultReverseRegistrar",
-        "ExponentialPremiumPriceOracle"
+        "ExponentialPremiumPriceOracle",
+        "PreviousVNSRegistrarController"
       ]
     },
     "oracleUpdater": {
       "address": "0xD77b037c1F6F8Eb0D21629C97F6E330a7816557e",
       "owns": [
-        "VinuUsdOracle"
+        "VinuUsdOracle",
+        "PreviousVinuUsdOracle",
+        "PreviousExponentialPremiumPriceOracle"
       ],
       "githubSecret": "VNS_ORACLE_PRIVATE_KEY (env: vns-oracle-prod) — rotated 2026-05-21T03:45:42Z"
     },
@@ -421,7 +456,11 @@
         "hash": "FILL-AFTER-RUN",
         "block": "FILL-AFTER-RUN"
       },
-      "ExponentialPremiumPriceOracle": {
+      "PreviousVinuUsdOracle": {
+        "hash": "0x0eeb4068c88c57a20e1cef5b2e6265a1918b47fb39ab8cca8a8f07bd01c5928c",
+        "block": 1465240
+      },
+      "PreviousExponentialPremiumPriceOracle": {
         "hash": "0xf947018826e307035513ebdf359cc4b486879549414708a9e74af6affc994b06",
         "block": 1465241
       },

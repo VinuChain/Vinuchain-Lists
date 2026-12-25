@@ -103,7 +103,7 @@
       "address": "0x3Ab5bfC6486395Ee144b8014da6590DF5b760aC6",
       "type": "controller",
       "chainId": 206,
-      "description": "Active patched ENS registrar controller that registers .vinu names, reads the real VinuUsdOracle-backed price oracle, and writes VNS reverse records.",
+      "description": "Active pause-enabled ENS registrar controller that registers .vinu names, reads the VinuUsdOracle-backed price oracle, and writes VNS reverse records.",
       "codeHash": "0x8989079db868a0237ce692386ab624e2d064cbd92443006ea5e61334099cb895"
     },
     {
@@ -112,7 +112,7 @@
       "address": "0xD67cB7047542E0EC3ea8c33463E13894e7e82670",
       "type": "helper",
       "chainId": 206,
-      "description": "Bulk renewal helper for .vinu names that targets the active real-oracle VNS registrar controller.",
+      "description": "Bulk renewal helper for .vinu names, bound to the active VNS registrar controller.",
       "codeHash": "0x56c7c79aab3f9bfcb58ed47c1d86e06dfd02ae52fd452bcf8a767b902a1b0a4f"
     },
     {
@@ -185,7 +185,7 @@
       "address": "0xde7931dCA452Be9647e4AF13C92edCFac1f26d52",
       "type": "oracle",
       "chainId": 206,
-      "description": "Previous active VC/USD conversion oracle retained after the mutable USD-curve stack redeploy.",
+      "description": "Previous VC/USD conversion oracle, without the setter ceilings, kept after the redeploy with the setter ceilings (#129).",
       "codeHash": "0x5a2fa7e7d3b5c0b67b06fc0236107922dd8b1e86ce2eaa95aa02c209344d1024"
     },
     {
@@ -195,7 +195,7 @@
       "address": "0xf165a2a7858C6E215e56B27a3Bf4565Bcf16e226",
       "type": "oracle",
       "chainId": 206,
-      "description": "Previous active VNS price oracle retained after the mutable USD-curve stack redeploy.",
+      "description": "Previous VNS price oracle, bound to PreviousVinuUsdOracle, kept after the redeploy with the setter ceilings (#129).",
       "codeHash": "0x835a452717a00588777f21379b8174ac864a68d0c65e2c3a9414c0230e4ac853"
     },
     {
@@ -205,7 +205,7 @@
       "address": "0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695",
       "type": "controller",
       "chainId": 206,
-      "description": "Previous active VNS registrar controller retained after the mutable USD-curve stack redeploy.",
+      "description": "Previous pause-enabled VNS registrar controller (F3 swap, 2026-05-21), kept after the redeploy with the setter ceilings (#129).",
       "codeHash": "0xa4f6646b8042ad3009e765efa340211318fab7a52a532de6b28d6c9acd5c74cf"
     },
     {
@@ -215,7 +215,7 @@
       "address": "0xAF71860B1f2a7702b25A1d9E6C1E2cE4008aFf5C",
       "type": "helper",
       "chainId": 206,
-      "description": "Previous active VNS bulk renewal helper retained after the mutable USD-curve stack redeploy.",
+      "description": "Previous VNS bulk renewal helper, bound to PreviousVNSRegistrarController, kept after the redeploy with the setter ceilings (#129).",
       "codeHash": "0x56c7c79aab3f9bfcb58ed47c1d86e06dfd02ae52fd452bcf8a767b902a1b0a4f"
     },
     {
