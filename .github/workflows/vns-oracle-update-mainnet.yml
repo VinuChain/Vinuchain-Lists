@@ -62,8 +62,9 @@ jobs:
       # The manipulation defence lives on-chain and is stronger: maxChangeBps
       # caps any single update at +/-20% and minAnswer/maxAnswer clamp the range
       # absolutely, so a poisoned read cannot move price far or outside the band.
-      # If a pool's observation buffer is ever grown, the updater detects it and
-      # re-arms the guard with no change here.
+      # If all three pools ever keep a price history, the guard applies again,
+      # but only to sends that don't allow a single source. This workflow always
+      # allows one, so using the guard here means changing the settings below.
       VNS_ORACLE_REQUIRE_POOL_GUARD: '0'
       VNS_ORACLE_ALLOW_SINGLE_SOURCE: '1'
       VNS_ORACLE_MAX_DEVIATION_BPS: ${{ vars.VNS_MAINNET_ORACLE_MAX_DEVIATION_BPS || '500' }}

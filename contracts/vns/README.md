@@ -122,11 +122,39 @@ the new USD curve into the enforced VC amount using the current
 `VinuUsdOracle` price.
 
 The companion operator script `scripts/update-vns-oracle.js` prices VC from
-CoinGecko and guarded VinuSwap V3 TWAP reads. Normal sends require both sources
-to be fresh and within the configured deviation threshold; single-source updates
-require an explicit emergency flag. The script preflights the target oracle
-chain ID, VinuSwap pricing chain ID, oracle identity, signer ownership, answer
-bounds, and expected max age before any send.
+CoinGecko and compares that with the three VinuSwap V3 pools. A CoinGecko price
+older than 15 minutes counts as no price. The pools are advisory while any of
+them reports only a spot price; on 2026-12-25 all three did
+(`observationCardinality` 1 on chain 207). While that is so, a large difference
+is only logged and CoinGecko's price is used, and if CoinGecko gives no price,
+the pools' price is used, in a send by hand too, with no extra setting.
+
+A send by hand stops in these cases, unless it allows a single source
+(`allow_single_source` in the testnet workflow,
+`VNS_ORACLE_ALLOW_SINGLE_SOURCE=1` in a local run):
+
+* any of the three pools can't be read or has too little liquidity, or their
+  prices differ from each other by more than the cap
+* all three pools report a real average, and CoinGecko gives no price or differs
+  from them by more than the cap
+
+The cap is 5%, unless `VNS_ORACLE_MAX_DEVIATION_BPS` changes it (a repository
+variable for the testnet workflow; the mainnet workflow reads
+`VNS_MAINNET_ORACLE_MAX_DEVIATION_BPS`). Scheduled testnet runs, and all runs of
+the mainnet workflow, always allow a single source. A dry run stops in these
+cases only with `VNS_ORACLE_REQUIRE_POOL_GUARD=1`, so without it a send can stop
+after its dry run has passed. Without any price, every run stops.
+
+A move of more than 20% also stops a send by hand, unless it sets
+`step_recovery` in the testnet workflow or `VNS_ORACLE_STEP_RECOVERY=1` in a
+local run. It then moves in steps of at most 20%, and stops if it would need more
+than five (`VNS_ORACLE_MAX_RECOVERY_STEPS` changes that in a local run). On
+testnet, all this works only with CoinGecko's price.
+
+Before any send, the script checks the target oracle's chain ID and identity,
+that the signer owns it, that the new price is within its bounds, and that its
+max age is the expected one. If the pricing RPC is on the wrong chain, the pools
+count as unreadable.
 
 For read-only health checks, run `npm run vns:oracle:check`
 (`scripts/check-vns-oracle.js`) from the root of a Vinuchain-Lists checkout
@@ -156,21 +184,22 @@ only as provenance. Public registration should remain disabled on
 vinuchain.org until the full stack is reviewed and approved for public launch.
 
 `.github/workflows/vns-oracle-update.yml` runs the VC/USD updater automatically
-every hour at 17 minutes past the hour. The scheduled run performs the
-same guarded price resolution and then submits
+every hour at 17 minutes past the hour. The scheduled run resolves the price as
+described above, with a single source allowed, and then submits
 `VinuUsdOracle.setLatestAnswer(...)` using the `VNS_ORACLE_PRIVATE_KEY`
 secret of the `vns-oracle-prod` environment. Manual workflow dispatch defaults
-to dry-run mode, with an explicit send mode and a separate emergency-only
-single-source flag if CoinGecko or the guarded pool fallback is unavailable.
+to dry-run mode, with an explicit send mode and `allow_single_source`, for the
+cases listed above.
 
 If the market is more than 20% away from the stored price, a scheduled testnet
 run takes one step of at most 20% towards CoinGecko's price, and the next run
 continues. Scheduled updates can at most double or halve the price in 24 hours,
 counted from the oracle's `AnswerUpdated` events. Past that, the run fails and
-its summary says what a person has to check. A move over 20% that isn't priced
-by CoinGecko also fails, by hand too, until CoinGecko is back.
-An update sent by hand is stored with `+manual` in `source`, and the limit
-starts again from it. On mainnet, any move over 20% stops the update.
+its summary says what a person has to check. On testnet, a move over 20% that
+isn't priced by CoinGecko also fails, by hand too, until CoinGecko is back.
+On testnet, an update sent by hand is stored with `+manual` in `source`, and the
+limit starts again from it. In the mainnet workflow, any move over 20% stops the
+update.
 
 #### When an update fails
 
@@ -199,8 +228,8 @@ anything is sent.
    good update. That is safer than registering names at a wrong price.
 4. If the price is right, run the workflow with `mode: send` and
    `step_recovery: true`. The 24-hour limit then starts again from that update,
-   so check the price first. If the pools can't be read, or for a very large
-   move, see the [Oracle refresh runbook](https://github.com/VinuChain/VinuChain-Docs/blob/Main/technical-docs/smart-contracts/vinuchain-name-service.md#oracle-refresh-runbook)
+   so check the price first. If the run then stops because of the pools, or for a
+   very large move, see the [Oracle refresh runbook](https://github.com/VinuChain/VinuChain-Docs/blob/Main/technical-docs/smart-contracts/vinuchain-name-service.md#oracle-refresh-runbook)
    for `allow_single_source` and the limit of five steps per run.
 
 The VNS port patch is recorded in `vns-port.patch`. It changes the ENS `.eth`

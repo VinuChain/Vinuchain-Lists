@@ -456,7 +456,7 @@ function applyInfoUpdates(info, { chainId, contracts, previousActive, archived, 
     codeHash: deployed.VinuUsdOracle.codeHash,
     type: 'oracle',
     description:
-      'Automated VC/USD conversion oracle used by the active VNS price oracle to enforce current VC name costs. Scheduled updates are sourced from CoinGecko and guarded by VinuSwap V3 TWAP fallback pricing.',
+      'Automated VC/USD conversion oracle used by the active VNS price oracle to enforce current VC name costs. Updates use the CoinGecko price, or the price in the VinuSwap V3 pools if CoinGecko gives none.',
   });
   upsertInfoContract(info, chainId, 'LegacyExponentialPremiumPriceOracle', {
     artifact: artifactOf(contracts.LegacyExponentialPremiumPriceOracle.address, 'ExponentialPremiumPriceOracle'),

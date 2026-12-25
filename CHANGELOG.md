@@ -242,6 +242,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   summary (#161).
 - The VNS scripts that read a private key from the environment no longer repeat a malformed key in
   their error.
+- The description of the active testnet `VinuUsdOracle` no longer says that the VinuSwap pools guard
+  its price. They are advisory, and are used as the price only if CoinGecko gives none.
 - Testnet VNS oracle stack redeployed (#129): `VinuUsdOracle` now has the setter ceilings, with a new
   premium oracle, registrar controller and bulk renewal helper. The contracts they replace are the
   `Previous*` rows, and the rows those replace are kept as `Retired*`.
