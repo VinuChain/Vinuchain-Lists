@@ -255,6 +255,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When testnet VNS oracle updates fail, the workflow opens one issue per outage, assigns it to the
   account in the `VNS_ORACLE_ALERT_ASSIGNEE` repository variable, and closes it after the next
   successful update. It used to add a comment to a single unassigned issue on every failure (#161).
+- Testnet VNS oracle stack redeployed (#129): `VinuUsdOracle` now has the setter ceilings, with a new
+  premium oracle, registrar controller and bulk renewal helper. The contracts they replace are the
+  `Previous*` rows, and the rows those replace are kept as `Retired*`.
 - On both networks, a VNS oracle update that has finished now exits even if an RPC has stopped
   answering, RPC URLs are hidden in its errors, and a failed update writes its error to the run
   summary (#161).
@@ -262,9 +265,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their error.
 - The description of the active testnet `VinuUsdOracle` no longer says that the VinuSwap pools guard
   its price. They are advisory, and are used as the price only if CoinGecko gives none.
-- Testnet VNS oracle stack redeployed (#129): `VinuUsdOracle` now has the setter ceilings, with a new
-  premium oracle, registrar controller and bulk renewal helper. The contracts they replace are the
-  `Previous*` rows, and the rows those replace are kept as `Retired*`.
+- The contract submission form can now be used. GitHub rejected the whole form because of an empty
+  default value (#183).
+- The submission forms state the rules the checks enforce: contract types and names, character
+  limits, and the dApp's need for a contract and a network. The token logo has an upload field, and
+  the forms no longer ask for labels that do not exist (#184).
+- The README lists every contract type, says that the automatic checks run on the pull request and
+  not on the issue, and no longer links to Discussions, which are off (#184).
 
 ### Removed
 
