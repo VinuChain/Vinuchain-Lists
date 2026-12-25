@@ -21,6 +21,7 @@ jobs:
   validate:
     name: Validate JSON and Contract Files
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout code
@@ -81,6 +82,7 @@ jobs:
   test:
     name: Run Test Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout code
@@ -110,21 +112,30 @@ jobs:
   onchain:
     name: On-chain Cross-check
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # about 1 minute, or a few when RPC calls are retried
     # BLOCKING: this is the AUD-01 defense — a deliberately substituted but
     # correctly-checksummed address passes every off-chain check and only this
     # job catches it, so it must gate merges. Flake tolerance lives inside the
-    # validator, in the right places: testnet (206) outages are skipped with a
-    # loud warning, and each chain probes multiple RPC endpoints before
-    # failing. A hard failure here means a real mismatch, a full mainnet RPC
-    # outage, an RPC or explorer (either chain's) still rate-limited after the retries,
-    # a mainnet explorer outage that outlasts the retries, or, for a
-    # chain in registry/external-tokens.json, an RPC that answers another
-    # chain's ID or every RPC refusing the reads — all are reasons not to merge
-    # registry changes.
+    # validator, in the right places: testnet (206) outages, at the start or
+    # partway, are a loud warning naming the entries not checked, and each chain
+    # can list several RPC endpoints. A hard failure here means a real mismatch, a
+    # mainnet RPC or explorer outage, an RPC or explorer (either chain's) still
+    # rate-limited after the retries or refusing (a JSON-RPC error that is not a
+    # failed execution, or an HTTP 4xx), or, for a chain in
+    # registry/external-tokens.json, an RPC that answers another chain's ID, every
+    # RPC refusing the reads, or a row or RPC URL this pull request adds or edits
+    # that could not be read. All are reasons not to merge registry changes, though
+    # an RPC failure is not the change's fault: the message says to re-run.
+    outputs:
+      onchain: ${{ steps.onchain.outputs.unchecked }}
+      package: ${{ steps.package.outputs.unchecked }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # The merge commit and its parents: the first is the base (see "Get the base version").
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -138,15 +149,22 @@ jobs:
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
 
-      # The public RPC seems to rate-limit bursts, so retries (HTTP 429, 502, 503, 504) back
-      # off from 3000 ms, the setting #116 passed with. This step sends its requests unpaced.
+      # The public RPC seems to rate-limit bursts, so retries (a rate limit, HTTP 5xx, a body that
+      # is not JSON, or a JSON-RPC error that asking again can clear) back off from 3000 ms, the
+      # setting #116 passed with. This step sends its requests unpaced.
       # Asserts every entry's address has code on the chain it declares (and that
       # token decimals/symbol match) against the live RPC. Catches a deliberately
       # substituted-but-checksummed address that all off-chain checks miss.
       - name: Run on-chain cross-check
+        id: onchain
         run: npm run validate:onchain
         env:
           ONCHAIN_RPC_RETRY_BASE_MS: '3000'
+
+      # Tells the live check below which external-token rows this pull request adds or edits.
+      - name: Get the base version of the external tokens
+        if: github.event_name == 'pull_request'
+        run: git show HEAD^1:registry/external-tokens.json > "$RUNNER_TEMP/external-tokens.base.json"
 
       # Same VinuChain RPCs, package view: chain metadata, multicall3, blacklisted
       # tokens/pools, the Controller's live fee-tier tick spacings, and, for
@@ -160,10 +178,14 @@ jobs:
       # public RPCs (BNB Smart Chain): every listed RPC must answer its chain
       # ID, and each token's code hash, symbol, name, decimals and EIP-1967 slot
       # must match. An outage or rate limit of those RPCs is a warning, but every RPC of a chain
-      # refusing (a JSON-RPC error that is not a rate limit) is an error.
+      # refusing (a JSON-RPC error that is not a rate limit, or an HTTP 4xx) is an error, and so is
+      # a row or RPC URL this pull request adds or edits that could not be read, as nothing else
+      # checks it on chain.
       - name: Run package live check
+        id: package
         run: npm run validate:package:live
         env:
+          EXTERNAL_TOKENS_BASE: ${{ github.event_name == 'pull_request' && format('{0}/external-tokens.base.json', runner.temp) || '' }}
           ONCHAIN_RPC_RETRY_BASE_MS: '3000'
           # 250 ms (the script's default) before each contract row and each later contract
           # read keeps those reads under ~12 requests/s; the RPC probes and explorer requests
@@ -176,6 +198,7 @@ jobs:
   comment:
     name: Comment on PR
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [validate, test, onchain]
     # Run after a failed check too, so the failure comment can be posted (a plain
     # `needs` skips this job when any dependency fails). A cancelled run (a newer
@@ -202,8 +225,17 @@ jobs:
         # object's own SHA is not a commit, so pinning that would break this
         # AUD-09 invariant and stop dependabot matching the pin to a release.
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          UNCHECKED_ONCHAIN: ${{ needs.onchain.outputs.onchain }}
+          UNCHECKED_PACKAGE: ${{ needs.onchain.outputs.package }}
         with:
           script: |
+            // What an outage left unchecked, one line each. The lines repeat text from RPC servers,
+            // so they are shown as code, where nothing is a link or a mention.
+            const unchecked = [process.env.UNCHECKED_ONCHAIN, process.env.UNCHECKED_PACKAGE]
+              .flatMap(list => JSON.parse(list || '[]'))
+              .map(line => `    ${line.replace(/\s+/g, ' ').slice(0, 1000)}`);
+            const at = `at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha})`;
             github.rest.issues.createComment({
               issue_number: context.issue.number,
               owner: context.repo.owner,
@@ -211,7 +243,9 @@ jobs:
               // Name the commit, so a comment from an older run is not read as the
               // current head's (Codex WH-AI R37b 8), and the merge commit the checks
               // ran on, which changes with the base (Neon substitute R9 4).
-              body: `✅ All validations and tests passed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha})! This submission looks good.`
+              body: unchecked.length
+                ? `⚠️ Validation and tests passed ${at}, but an RPC or explorer did not answer, so this was not checked:\n\n${unchecked.join('\n')}\n\nThat is not an error in this submission. Re-run the "On-chain Cross-check" job to check it.`
+                : `✅ All validations and tests passed ${at}! This submission looks good.`
             })
 
       - name: Comment failure
@@ -223,5 +257,5 @@ jobs:
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `❌ Validation or tests failed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha}). Please check the errors above and update your submission. If only "Audit dependencies" failed and this pull request doesn't change dependencies, your data is not the cause: see "Security audit failures" in the README.`
+              body: `❌ Validation or tests failed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha}). Please check the errors above and update your submission. If only "Audit dependencies" failed and this pull request doesn't change dependencies, your data is not the cause: see "Security audit failures" in the README. The same goes for an "On-chain Cross-check" error that says it is not an error in the registry: re-run that job.`
             })

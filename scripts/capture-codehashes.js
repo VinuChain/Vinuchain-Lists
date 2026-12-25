@@ -138,7 +138,7 @@ function collectTargets(tokensDir, contractsDir) {
  * testnet outage, and not with strict testnet. A reachable endpoint answering another chain's ID
  * or a malformed value (`badAnswer`, including one in a fallback list) always fails, as in
  * validate:onchain (Opus review of #131, R2 1), and so does one still rate-limited after the
- * retries or refusing with a JSON-RPC error (issue #167).
+ * retries or refusing with a JSON-RPC error or an HTTP 4xx (issue #167).
  */
 function rpcFailureTolerated(chainId, error, strictTestnet) {
   return chainId === TESTNET_CHAIN_ID && !strictTestnet && isOutage(error);
@@ -179,7 +179,7 @@ async function main() {
           : e.rateLimited
           ? `\n❌ Chain ${chainId} RPC still rate-limited after the retries; nothing was captured: ${e.message}`
           : e.refused
-          ? `\n❌ Chain ${chainId} RPC refused with a JSON-RPC error; nothing was captured: ${e.message}`
+          ? `\n❌ Chain ${chainId} RPC refused the request; nothing was captured: ${e.message}`
           : `\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`
       );
       process.exit(EXIT_CODES.VALIDATION_ERROR);
@@ -197,6 +197,8 @@ async function main() {
   // outage that left the entry as it was.
   const leaveUnpinned = (target, line, error, rewritten = false) => {
     unpinned.push(line);
+    // Every later read would wait through the same retries.
+    if (error?.rateLimited) rpcByChain.delete(target.chainId);
     const outage = error?.rpcFailure && rpcFailureTolerated(target.chainId, error, STRICT_TESTNET);
     if (!outage || rewritten) incomplete = true;
   };

@@ -24,7 +24,7 @@
  *                                             with a warning (an error with
  *                                             ONCHAIN_STRICT_TESTNET=1, or when the RPC is still
  *                                             rate-limited after the retries or refuses with a
- *                                             JSON-RPC error). RPC methods:
+ *                                             JSON-RPC error or an HTTP 4xx). RPC methods:
  *                                             eth_chainId, eth_blockNumber, eth_getCode,
  *                                             eth_getStorageAt, eth_call. A labelled mainnet account must have no
  *                                             code. Then fetches each chain's explorer site,
@@ -42,7 +42,11 @@
  *                                             of gas, is an error on that token. Every RPC of a
  *                                             chain failing or rate-limiting is a warning that
  *                                             says which, or an error when every failure is a
- *                                             JSON-RPC error that is not a rate limit.
+ *                                             refusal (a JSON-RPC error that is not a rate limit,
+ *                                             or an HTTP 4xx). With EXTERNAL_TOKENS_BASE, the path
+ *                                             of that file before the change being checked, a row
+ *                                             or RPC URL the change adds or edits that cannot be
+ *                                             read is an error too.
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
@@ -62,6 +66,9 @@ const {
   checkRegistry, checkRegistryLive, checkExplorersLive, checkExternalTokensLive, checkSchemas,
 } = require('./validators/package-validator');
 const { bindingProblems } = require('./package/build-package');
+const { safeReadJSON } = require('./utils/safe-json');
+const { collectUnchecked } = require('./utils/unchecked');
+const { NOT_A_REGISTRY_ERROR } = require('./validators/onchain-validator');
 
 async function main() {
   const live = process.argv.includes('--live');
@@ -80,21 +87,16 @@ async function main() {
   if (!live) return;
   console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207) and testnet (206):');
   const liveModel = loadRegistry(ROOT);
-  const liveErrors = await checkRegistryLive(liveModel, {
-    log: line => console.log(line),
-    warn: line => console.warn(`WARN ${line}`),
-  });
+  const warn = line => console.warn(`WARN ${line}`);
+  const collect = collectUnchecked();
+  const report = { log: line => console.log(line), warn, unchecked: line => { warn(line); collect(line); } };
+  const liveErrors = await checkRegistryLive(liveModel, report);
   console.log('\nExplorers (read-only): each site, its coinsupply and its REST API stats:');
-  liveErrors.push(...await checkExplorersLive(liveModel, {
-    log: line => console.log(line),
-    warn: line => console.warn(`WARN ${line}`),
-  }));
+  liveErrors.push(...await checkExplorersLive(liveModel, report));
   console.log('\nExternal-chain tokens (read-only): code hash, symbol, name, decimals and EIP-1967 slot:');
   try {
-    liveErrors.push(...await checkExternalTokensLive(liveModel, {
-      log: line => console.log(line),
-      warn: line => console.warn(`WARN ${line}`),
-    }));
+    const base = process.env.EXTERNAL_TOKENS_BASE ? safeReadJSON(process.env.EXTERNAL_TOKENS_BASE) : undefined;
+    liveErrors.push(...await checkExternalTokensLive(liveModel, { ...report, base }));
   } catch (e) {
     // Keep what the VinuChain checks found (they finished): printed before the failure.
     if (e && typeof e === 'object') {
@@ -116,7 +118,7 @@ main().catch(e => {
   // Every error found before the failure is printed, then the failure and what was being
   // checked, so a real mismatch is never hidden behind it (#131 review).
   (e.collectedErrors || []).forEach(line => console.error(`FAIL ${line}`));
-  console.error(`FATAL${e.checking ? ` while checking ${e.checking}` : ''}: ${e.message}`);
+  console.error(`FATAL${e.checking ? ` while checking ${e.checking}` : ''}: ${e.message}${e.rpcFailure ? `. ${NOT_A_REGISTRY_ERROR}` : ''}`);
   // Say plainly that the run is incomplete: every check after this one, on either chain, was
   // skipped (Opus review of #131, R4 4), and so were the external-chain tokens, which come last.
   if (e.externalTokens) console.error('The external-chain token check did not finish.');
