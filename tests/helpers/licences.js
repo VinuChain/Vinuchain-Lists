@@ -18,11 +18,53 @@ const EXCLUDED_SOURCES = [
 // Text found only in the excluded sources (and in files that embed them), so a copy of one
 // inside another file, such as a compiler input JSON, is caught too. Function declarations
 // never appear in ABI JSON, which ships.
-const CONTENT_MARKERS = {
-  'SFC.sol, NodeDriver.sol, NodeDriverAuth.sol': 'function _calcRawValidatorEpochBaseReward(',
-  'EmergencyWithdrawal.sol': 'function collectEmergency(',
-  'UniversalSigValidator.sol': 'function isValidSigImpl(',
-};
+const CONTENT_MARKERS = [
+  {
+    marker: 'function _calcRawValidatorEpochBaseReward(',
+    sources: ['contracts/vinuchain/SFC.sol', 'contracts/vinuchain/NodeDriver.sol', 'contracts/vinuchain/NodeDriverAuth.sol'],
+  },
+  { marker: 'function collectEmergency(', sources: ['contracts/vinufinance/EmergencyWithdrawal.sol'] },
+  { marker: 'function isValidSigImpl(', sources: ['contracts/vns/source/contracts/utils/UniversalSigValidator.sol'] },
+];
+
+// The Solidity files of the VNS build tree, which only the release archive carries.
+const VNS_SOURCE_ROOT = 'contracts/vns/source/contracts/';
+
+// The files in that tree with no SPDX line; ens-contracts' licence is that of the repository
+// they come from. Every other file there says MIT, so one under another licence fails the
+// archive test.
+const VNS_SOURCES_WITHOUT_SPDX = [
+  'dnsregistrar/PublicSuffixList.sol',
+  'dnsregistrar/SimplePublicSuffixList.sol',
+  'dnsregistrar/TLDPublicSuffixList.sol',
+  'dnsregistrar/mocks/DummyDnsRegistrarDNSSEC.sol',
+  'dnssec-oracle/Owned.sol',
+  'dnssec-oracle/SHA1.sol',
+  'dnssec-oracle/algorithms/Algorithm.sol',
+  'dnssec-oracle/algorithms/DummyAlgorithm.sol',
+  'dnssec-oracle/algorithms/ModexpPrecompile.sol',
+  'dnssec-oracle/algorithms/P256Precompile.sol',
+  'dnssec-oracle/algorithms/RSAPKCS1Verify.sol',
+  'dnssec-oracle/algorithms/RSASHA1Algorithm.sol',
+  'dnssec-oracle/algorithms/RSASHA256Algorithm.sol',
+  'dnssec-oracle/algorithms/RSAVerify.sol',
+  'dnssec-oracle/digests/Digest.sol',
+  'dnssec-oracle/digests/DummyDigest.sol',
+  'dnssec-oracle/digests/SHA1Digest.sol',
+  'dnssec-oracle/digests/SHA256Digest.sol',
+  'ethregistrar/BaseRegistrarImplementation.sol',
+  'ethregistrar/DummyOracle.sol',
+  'registry/ENSRegistry.sol',
+  'registry/ENSRegistryWithFallback.sol',
+  'registry/FIFSRegistrar.sol',
+  'registry/TestRegistrar.sol',
+  'resolvers/mocks/DummyNameWrapper.sol',
+  'reverseRegistrar/IReverseRegistrar.sol',
+  'reverseRegistrar/ReverseRegistrar.sol',
+  'root/Controllable.sol',
+  'root/Ownable.sol',
+  'root/Root.sol',
+].map(f => VNS_SOURCE_ROOT + f);
 
 // Shipped sources that are VinuChain's own and under the repository's MIT licence. Every other
 // shipped source needs a row in THIRD_PARTY_NOTICES.md, so a new or missed third-party file fails.
@@ -60,4 +102,6 @@ function noticeRows(root) {
 
 const spdxOf = text => (text.match(/SPDX-License-Identifier:\s*([^\s*]+)/) || [])[1];
 
-module.exports = { EXCLUDED_SOURCES, CONTENT_MARKERS, OWN_SOURCES, REPO_ONLY_HEADING, noticeRows, spdxOf };
+module.exports = {
+  EXCLUDED_SOURCES, CONTENT_MARKERS, VNS_SOURCE_ROOT, VNS_SOURCES_WITHOUT_SPDX, OWN_SOURCES, REPO_ONLY_HEADING, noticeRows, spdxOf,
+};

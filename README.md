@@ -995,9 +995,10 @@ dependencies and no `scripts/`.
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) for full text. It does not cover a source file whose
-SPDX header names another licence; third-party sources and their licences are listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the texts in [LICENSES/](LICENSES/).
+MIT License - see [LICENSE](LICENSE) for full text. It is not offered for the files that
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists as coming from other projects, whatever
+their SPDX line says, nor for any source file whose SPDX header names another licence. That page
+gives each file's origin and licence, with the texts in [LICENSES/](LICENSES/).
 
 Copyright © 2025 VinuChain Community
 

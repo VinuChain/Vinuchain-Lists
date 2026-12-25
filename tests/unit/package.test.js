@@ -1772,8 +1772,8 @@ module.exports = fakeFetch;
       // Nor does any shipped file embed an excluded source.
       for (const file of shipped) {
         const text = fs.readFileSync(path.join(ROOT, file), 'latin1');
-        for (const [source, marker] of Object.entries(lic.CONTENT_MARKERS)) {
-          expect(text.includes(marker), `${file} contains text of ${source}`).to.equal(false);
+        for (const { marker, sources } of lic.CONTENT_MARKERS) {
+          expect(text.includes(marker), `${file} contains text of ${sources.join(', ')}`).to.equal(false);
         }
       }
 

@@ -44,7 +44,8 @@ function tarEntries(file) {
   return entries;
 }
 
-// A throwaway git repository holding the given files, for checks that must not touch this one.
+// A throwaway git repository with the given files in its index, for checks that must not touch
+// this one.
 function fixtureRepo(dir, files) {
   fs.mkdirSync(dir, { recursive: true });
   execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'pipe' });
@@ -52,6 +53,7 @@ function fixtureRepo(dir, files) {
     fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
     fs.writeFileSync(path.join(dir, name), text);
   }
+  execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'pipe' });
   return dir;
 }
 
@@ -102,12 +104,55 @@ describe('release archive', function () {
   });
 
   it('leaves out every copy of an excluded source by content', () => {
-    for (const file of listed) {
-      const text = fs.readFileSync(path.join(tmp, 'x', file), 'latin1');
-      for (const [source, marker] of Object.entries(lic.CONTENT_MARKERS)) {
-        expect(text.includes(marker), `${file} contains text of ${source}`).to.equal(false);
+    // A marker that no longer occurs in its source would check nothing.
+    for (const { marker, sources } of lic.CONTENT_MARKERS) {
+      for (const source of sources) {
+        expect(EXCLUDED, source).to.include(source);
+        expect(fs.readFileSync(path.join(ROOT, source), 'utf8').includes(marker), `${source} has "${marker}"`).to.equal(true);
       }
     }
+    // The compiled form of UniversalSigValidator.sol: 200 bytes from the middle of its runtime code.
+    const artifact = 'contracts/vns/source/artifacts/contracts/utils/UniversalSigValidator.sol/UniversalSigValidator.json';
+    const { deployedBytecode } = JSON.parse(fs.readFileSync(path.join(ROOT, artifact), 'utf8'));
+    const code = deployedBytecode.slice(deployedBytecode.length / 2 - 200, deployedBytecode.length / 2 + 200);
+    expect(code).to.match(/^[0-9a-f]{400}$/);
+    for (const file of listed) {
+      const text = fs.readFileSync(path.join(tmp, 'x', file), 'latin1');
+      for (const { marker, sources } of lic.CONTENT_MARKERS) {
+        expect(text.includes(marker), `${file} contains text of ${sources.join(', ')}`).to.equal(false);
+      }
+      expect(text.includes(code), `${file} contains bytecode of UniversalSigValidator.sol`).to.equal(false);
+    }
+  });
+
+  it('covers every Solidity file: own, listed in the notices, or MIT or known in the VNS build tree', () => {
+    const { packageRows } = lic.noticeRows(ROOT);
+    const withoutSpdx = [];
+    for (const file of listed.filter(f => f.endsWith('.sol'))) {
+      if (!file.startsWith(lic.VNS_SOURCE_ROOT)) {
+        expect(lic.OWN_SOURCES.includes(file) || packageRows.has(file), `${file} has no row in THIRD_PARTY_NOTICES.md`).to.equal(true);
+        continue;
+      }
+      const spdx = lic.spdxOf(fs.readFileSync(path.join(tmp, 'x', file), 'utf8'));
+      if (spdx === undefined) withoutSpdx.push(file);
+      else expect(spdx, file).to.equal('MIT');
+    }
+    expect(withoutSpdx.sort()).to.deep.equal([...lic.VNS_SOURCES_WITHOUT_SPDX].sort());
+  });
+
+  it('names every npm package compiled into the VNS artifacts in the notices', () => {
+    const { notices } = lic.noticeRows(ROOT);
+    const dir = path.join(ROOT, 'contracts/vns/source/artifacts/build-info');
+    const packages = new Set();
+    for (const file of fs.readdirSync(dir)) {
+      for (const source of Object.keys(JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')).input.sources)) {
+        const m = source.match(/^npm\/((?:@[^/]+\/)?[^/@]+)@([^/]+)\//);
+        if (m) packages.add(`\`${m[1]}\` ${m[2]}`);
+        else expect(source, 'a source outside npm/ and project/').to.match(/^project\//);
+      }
+    }
+    expect(packages.size).to.be.at.least(5);
+    for (const p of packages) expect(notices, p).to.include(p);
   });
 
   it('carries every licence text the notices link to', () => {
@@ -140,20 +185,34 @@ describe('release archive', function () {
       'scripts/release/archive-files.js': "process.stdout.write('tokens/run.json\\0');\n",
     });
     fs.chmodSync(path.join(repo, 'tokens', 'run.json'), 0o775);
+    execFileSync('git', ['update-index', '--chmod=+x', 'tokens/run.json'], { cwd: repo, stdio: 'pipe' });
     const out = path.join(tmp, 'mode.tar.gz');
     execFileSync('bash', [BUNDLE, out], { cwd: repo, env: { ...process.env, SOURCE_DATE_EPOCH: String(EPOCH) }, stdio: 'pipe' });
     expect(tarEntries(out).map(e => [e.name, e.mode.toString(8)])).to.deep.equal([['tokens/run.json', '644']]);
   });
 
+  it('packs the committed bytes, not the line endings of the checkout', () => {
+    const repo = fixtureRepo(path.join(tmp, 'eol'), {
+      'tokens/a.json': '{\n}\n',
+      'scripts/release/archive-files.js': "process.stdout.write('tokens/a.json\\0');\n",
+    });
+    // What a Windows checkout with core.autocrlf=true looks like.
+    execFileSync('git', ['config', 'core.autocrlf', 'true'], { cwd: repo, stdio: 'pipe' });
+    fs.writeFileSync(path.join(repo, 'tokens', 'a.json'), '{\r\n}\r\n');
+    const env = { ...process.env, SOURCE_DATE_EPOCH: String(EPOCH) };
+    execFileSync('bash', [BUNDLE, path.join(tmp, 'eol.tar.gz')], { cwd: repo, env, stdio: 'pipe' });
+    const text = execFileSync('tar', ['-xzOf', 'eol.tar.gz', 'tokens/a.json'], { cwd: tmp, encoding: 'utf8' });
+    expect(text).to.equal('{\n}\n');
+  });
+
   it('lists only tracked files, never an untracked one in the same folders', () => {
     const repo = fixtureRepo(path.join(tmp, 'untracked'), { 'tokens/a.json': '{}\n', 'LICENSE': 'x\n' });
-    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
     fs.writeFileSync(path.join(repo, 'tokens', 'b.json'), '{}\n');
     fs.writeFileSync(path.join(repo, 'LICENSES.txt'), 'x\n');
     expect(archiveFiles(repo)).to.deep.equal(['LICENSE', 'tokens/a.json']);
   });
 
-  it('fails when the list step fails or tar cannot read a listed file', () => {
+  it('fails when the list step fails or a listed file is not in the index', () => {
     const env = { ...process.env, SOURCE_DATE_EPOCH: String(EPOCH) };
     const run = (repo, out) => {
       try {
@@ -166,11 +225,11 @@ describe('release archive', function () {
     // No archive-files.js: node fails before tar runs.
     const noList = fixtureRepo(path.join(tmp, 'nolist'), { 'tokens/a.json': '{}\n' });
     expect(run(noList, path.join(tmp, 'nolist.tar.gz')), 'missing list script').to.not.equal(0);
-    // The list names a file that is not there: tar fails inside the pipe to gzip.
+    // The list names a file git doesn't have, so there is nothing to pack.
     const missing = fixtureRepo(path.join(tmp, 'missing'), {
       'scripts/release/archive-files.js': "process.stdout.write('tokens/gone.json\\0');\n",
     });
-    expect(run(missing, path.join(tmp, 'missing.tar.gz')), 'tar failure in the pipe').to.not.equal(0);
+    expect(run(missing, path.join(tmp, 'missing.tar.gz')), 'missing listed file').to.not.equal(0);
   });
 
   it('is the only way release.yml builds the archive, and a change to it cuts a release', () => {

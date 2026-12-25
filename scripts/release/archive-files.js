@@ -5,7 +5,7 @@
  * The archive holds the registry data (tokens/, contracts/, schemas/, registry/) and the licence
  * files, as committed: the list comes from `git ls-files`, so an untracked file in a working
  * tree never gets in. It leaves out the sources whose upstream licence is not stated clearly,
- * and the compiler files that embed one of them (EXCLUDED, below).
+ * and the compiler output that contains one of them, as text or as bytecode (EXCLUDED, below).
  *
  * Run as a script, it prints the list NUL-separated and sorted by byte value, for
  * `tar --null -T -` in bundle-registry.sh; release.yml builds the archive only through that
@@ -25,6 +25,8 @@ const EXCLUDED = [
   'contracts/vinuchain/verification/',
   'contracts/vinufinance/EmergencyWithdrawal.sol',
   'contracts/vns/source/contracts/utils/UniversalSigValidator.sol',
+  // Its artifacts, which hold its bytecode. The ABI copies under contracts/vns/abis/ stay.
+  'contracts/vns/source/artifacts/contracts/utils/UniversalSigValidator.sol/',
   // The solc 0.8.26 build-info file embeds UniversalSigValidator.sol, with sources of other npm
   // packages.
   'contracts/vns/source/artifacts/build-info/solc-0_8_26-1202656001d821082cbbfd9e195672a31750ff6c.json',
