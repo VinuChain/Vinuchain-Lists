@@ -3,10 +3,6 @@
 Everything needed to reproduce and verify the SFC bytecode that is live on chain, and to
 verify the contract on a Blockscout explorer.
 
-> **The `out/` directory at the repo root is NOT this.** Those artifacts are compiled with the
-> optimizer **disabled** (`runs: 200`), which produces a 76,447-byte SFC that has never been
-> deployed anywhere. Deployed SFC bytecode is always compiled with the pinned settings below.
-
 ## Canonical compiler settings
 
 Every SFC cycle (158 onward) is compiled identically. Changing any of these produces different
@@ -39,7 +35,7 @@ its first `SfcV2` activation via the node's `GetLatestContractBin()`.
 | Address | `0xFC00FACE00000000000000000000000000000000` |
 | Predecessor | Cycle-164, 48,336 bytes, sha256 `b25a749f…4344af`, keccak `0xa7bf8de1…39ac4` |
 
-Storage layout is **identical slot-for-slot** to Cycle-164 and the ABI is unchanged (129
+Storage layout is **identical slot-for-slot** to Cycle-164 and the ABI is unchanged (127
 function selectors, zero diff) — see `SFC-cycle165-storage-layout.json` and
 `SFC-cycle165-method-identifiers.json`.
 
@@ -58,7 +54,7 @@ function selectors, zero diff) — see `SFC-cycle165-storage-layout.json` and
 # 1. recompile from source and confirm the digest
 solc --optimize --optimize-runs=10000 --evm-version=istanbul --bin-runtime \
      -o /tmp/sfcbuild --overwrite contracts/vinuchain/SFC.sol
-sha256sum /tmp/sfcbuild/SFC.bin-runtime   # compare to the table above
+xxd -r -p /tmp/sfcbuild/SFC.bin-runtime | sha256sum   # compare to the table above
 
 # 2. confirm it matches what is deployed
 curl -s -X POST https://testnet-rpc.vinuchain.org -H 'Content-Type: application/json' \

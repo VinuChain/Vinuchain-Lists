@@ -133,7 +133,7 @@
       "address": "0xEed635Fa2343355d9bA726C379F2B5dEa70fE65C",
       "type": "periphery",
       "chainId": 207,
-      "description": "Off-chain quoter — simulates swaps to return expected output/input amounts and price impact without executing a trade",
+      "description": "Off-chain quoter — simulates swaps to return the expected input or output amount, the price after the swap, the ticks crossed and a gas estimate, without executing a trade",
       "codeHash": "0xbd0be5933eb0d903d46cc0f407dcd55220208a576da6f953eb324add64b28816"
     },
     {

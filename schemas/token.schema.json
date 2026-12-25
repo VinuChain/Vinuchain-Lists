@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/VinuChain/vinuchain-lists/schemas/token.schema.json",
   "title": "Token",
-  "description": "Schema for VinuChain token entries. NOTE: A logo file ({address}.png/jpg/webp) is REQUIRED in the token directory alongside this JSON file.",
+  "description": "Schema for VinuChain token entries. NOTE: A logo file ({address}.png, .jpg, .jpeg or .webp) is REQUIRED in the token directory alongside this JSON file.",
   "type": "object",
   "required": [
     "symbol",
@@ -52,7 +52,7 @@
     },
     "implCodeHash": {
       "type": "string",
-      "description": "Optional EIP-1967 implementation pin for proxy token contracts: keccak256 of the implementation contract's runtime bytecode (eth_getCode on the address found at EIP-1967 slot 0x360894...). When present, the on-chain validator reads the implementation slot via eth_getStorageAt and hard-errors if the implementation's bytecode hash differs \u2014 catches an implementation upgrade or replacement without touching the proxy shell. Also hard-errors if this field is present but the on-chain EIP-1967 slot is zero (implementation cleared or address substituted). Capture/refresh with `npm run capture:codehashes`.",
+      "description": "Implementation pin: required for an EIP-1967 proxy, absent otherwise. keccak256 of the implementation contract's runtime bytecode (eth_getCode on the address found at EIP-1967 slot 0x360894...). The on-chain validator reads the implementation slot via eth_getStorageAt and hard-errors if the implementation's bytecode hash differs \u2014 catches an implementation upgrade or replacement without touching the proxy shell. Also hard-errors if this field is present but the on-chain EIP-1967 slot is zero (implementation cleared or address substituted). Capture/refresh with `npm run capture:codehashes`.",
       "pattern": "^0x[a-fA-F0-9]{64}$"
     },
     "description": {
@@ -70,7 +70,7 @@
     },
     "logoURI": {
       "type": "string",
-      "description": "Optional external HTTPS URL to token logo (physical logo file in directory is REQUIRED - see schema description)",
+      "description": "HTTPS URL of the token logo; prefer this repository's copy. The logo file in the token's directory is required either way",
       "pattern": "^https://[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*(/[^\\s]*)?$",
       "maxLength": 500
     },
