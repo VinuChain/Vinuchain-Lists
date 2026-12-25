@@ -250,6 +250,8 @@ async function main() {
     await runScript(['-r', './rehearsal/impersonate-updater.cjs', 'scripts/update-vns-oracle.js', '--send'], {
       VNS_USD_ORACLE_ADDRESS: address, VNS_ORACLE_PRIVATE_KEY: 'no-key', REHEARSAL_UPDATER: UPDATER,
       VNS_ORACLE_SCHEDULED: scheduled, VNS_ORACLE_ALLOW_SINGLE_SOURCE: scheduled,
+      // The old oracle is updated with the old record, which is on main before the merge and after a revert.
+      ...(address === OLD_ORACLE && { VNS_EXPECTED_ORACLE_MAX_AGE_SECONDS: '86400' }),
     }, `update-${how}.log`);
     assert.ok((await at(address).updatedAt()) > before);
     const source = await at(address).source();
