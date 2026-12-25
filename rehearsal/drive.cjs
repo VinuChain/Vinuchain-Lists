@@ -303,8 +303,8 @@ async function main() {
   });
   await check('a packet file that was changed is not served', async () => {
     for (const [message, change] of [
-      [/The packet file was changed/, (p) => { p.steps[4].data = p.steps[4].data.replace(UPDATER.slice(2).toLowerCase(), BUYER.slice(2).toLowerCase()); }],
-      [/The packet file was changed/, (p) => { p.answerUpdatedTopic = p.nameRegisteredTopic; }],
+      [/built from another version of this code\. Build it again/, (p) => { p.steps[4].data = p.steps[4].data.replace(UPDATER.slice(2).toLowerCase(), BUYER.slice(2).toLowerCase()); }],
+      [/built from another version of this code\. Build it again/, (p) => { p.answerUpdatedTopic = p.nameRegisteredTopic; }],
       [/Step 1: the code differs/, (p) => { p.steps[0].code = p.steps[1].code; }],
       [/Step 3: the code differs/, (p) => { delete p.steps[2].code; }],
     ]) {
