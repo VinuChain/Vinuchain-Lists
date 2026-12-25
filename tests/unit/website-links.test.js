@@ -26,7 +26,9 @@ const grep = (pattern, { ignoreCase = true, paths = DEFAULT_PATHS } = {}) => {
 // Each pattern ends at a character that is not a letter, digit or hyphen, so vinuchain.community
 // or vinunft.organic don't match, while an address followed by a full stop or a path still does
 // (as would vinuchain.com.example, a false alarm in the safe direction).
-describe('contact and website addresses', () => {
+describe('contact and website addresses', function () {
+  this.timeout(30000); // git grep reads every tracked file, which can take seconds on a busy disk
+
   it('use vinuchain.org, not vinuchain.com', () => {
     expect(grep('vinuchain\\.com([^a-z0-9-]|$)')).to.equal('');
   });

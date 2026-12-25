@@ -6,12 +6,13 @@
  * Checks:
  *   - Required fields are present
  *   - categories are drawn from the permitted whitelist
- *   - logo and url are HTTPS URLs
+ *   - url, logo and site are public HTTPS URLs (no IP address, local name, port or login)
+ *   - networks is an array of known chain IDs
  *   - id values are unique per network (no two entries claim the same slug on
  *     the same chainId)
  *
  * Usage:
- *   node scripts/validate-marketplace.js
+ *   node scripts/validate-marketplace.js [contracts directory]
  *
  * Exit codes:
  *   0  all validations passed (warnings allowed)
@@ -22,8 +23,9 @@ const fs = require('fs');
 const path = require('path');
 
 const { safeReadJSON } = require('./utils/safe-json');
+const { validateURLs } = require('./utils/url-validator');
 
-const CONTRACTS_DIR = path.join(__dirname, '../contracts');
+const CONTRACTS_DIR = process.argv[2] || path.join(__dirname, '../contracts');
 
 const CATEGORY_WHITELIST = new Set([
   'DEX', 'Lending', 'NFT', 'Bridge', 'Governance', 'Staking', 'Tools', 'Other',
@@ -60,17 +62,10 @@ function validateEntry(slug, mp) {
     err(`${slug}: marketplace.id "${mp.id}" is not a valid lowercase slug`);
   }
 
-  if (mp.url && !mp.url.startsWith('https://')) {
-    err(`${slug}: marketplace.url must start with https://`);
+  for (const message of validateURLs(mp, ['url', 'logo', 'site']).errors) {
+    err(`${slug}: marketplace.${message}`);
   }
-
-  if (mp.logo && !mp.logo.startsWith('https://')) {
-    err(`${slug}: marketplace.logo must start with https://`);
-  }
-
-  if (mp.site !== undefined && !mp.site.startsWith('https://')) {
-    err(`${slug}: marketplace.site must start with https://`);
-  }
+  if (mp.site === null) err(`${slug}: marketplace.site must be a URL when present`);
 
   if (Array.isArray(mp.categories)) {
     for (const cat of mp.categories) {
@@ -92,6 +87,8 @@ function validateEntry(slug, mp) {
     if (mp.networks.length === 0) {
       err(`${slug}: marketplace.networks must have at least one entry`);
     }
+  } else if (mp.networks != null) {
+    err(`${slug}: marketplace.networks must be an array`);
   }
 
   if (mp.external !== undefined && typeof mp.external !== 'boolean') {

@@ -283,6 +283,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the forms no longer ask for labels that do not exist (#184).
 - The README lists every contract type, says that the automatic checks run on the pull request and
   not on the issue, and no longer links to Discussions, which are off (#184).
+- URL checks reject every IP address, and local names written with a trailing dot or as a subdomain.
+  Marketplace `url`, `logo` and `site` get the same URL checks.
+- The Solidity check needs a pragma and a declaration of exactly the contract's name, both outside
+  comments: `PoolFactory` no longer counts as `Pool`.
+- `build:marketplace` fails on an unreadable `info.json` or missing, empty or unknown `networks`,
+  instead of leaving the app out.
 
 ### Removed
 

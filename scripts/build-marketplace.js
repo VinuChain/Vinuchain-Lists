@@ -41,23 +41,22 @@ function parseArgs(argv) {
  * Read all contracts/{slug}/info.json files and return those with a `marketplace`
  * block.
  */
-function loadMarketplaceEntries() {
-  if (!fs.existsSync(CONTRACTS_DIR)) {
-    throw new Error(`Contracts directory not found: ${CONTRACTS_DIR}`);
+function loadMarketplaceEntries(dir = CONTRACTS_DIR) {
+  if (!fs.existsSync(dir)) {
+    throw new Error(`Contracts directory not found: ${dir}`);
   }
 
   const entries = [];
 
-  for (const slug of fs.readdirSync(CONTRACTS_DIR).sort()) {
-    const infoPath = path.join(CONTRACTS_DIR, slug, 'info.json');
+  for (const slug of fs.readdirSync(dir).sort()) {
+    const infoPath = path.join(dir, slug, 'info.json');
     if (!fs.existsSync(infoPath)) continue;
 
     let data;
     try {
       data = safeReadJSON(infoPath);
     } catch (e) {
-      process.stderr.write(`WARN: could not read ${infoPath}: ${e.message}\n`);
-      continue;
+      throw new Error(`${slug}: ${e.message}`, { cause: e });
     }
 
     if (!data || !data.marketplace) continue;
@@ -106,15 +105,13 @@ function buildNetworkMaps(entries) {
   }
 
   for (const { slug, marketplace: mp } of entries) {
-    if (!Array.isArray(mp.networks)) {
-      process.stderr.write(`WARN: ${slug} marketplace.networks is missing or not an array — skipping\n`);
-      continue;
+    if (!Array.isArray(mp.networks) || mp.networks.length === 0) {
+      throw new Error(`${slug}: marketplace.networks must be an array with at least one entry`);
     }
 
     for (const chainId of new Set(mp.networks)) {
       if (!maps.has(chainId)) {
-        process.stderr.write(`WARN: ${slug} lists unknown chainId ${chainId} in marketplace.networks — skipping\n`);
-        continue;
+        throw new Error(`${slug}: marketplace.networks lists unknown chainId ${chainId}`);
       }
       maps.get(chainId).push(toOutputEntry(mp));
     }
@@ -151,3 +148,5 @@ if (require.main === module) {
     process.exit(1);
   }
 }
+
+module.exports = { loadMarketplaceEntries, buildNetworkMaps };

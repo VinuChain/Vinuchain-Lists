@@ -2,11 +2,11 @@
  * URL validation utilities with SSRF protection
  */
 
+const net = require('net');
 const {
   MAX_URL_LENGTH,
   URL_HTTPS_PATTERN,
-  BLOCKED_HOSTS,
-  BLOCKED_IP_PATTERNS,
+  BLOCKED_HOSTNAMES,
 } = require('./constants');
 
 /**
@@ -42,24 +42,15 @@ function validateURLFormat(urlString) {
 }
 
 /**
- * Check if hostname is blocked for SSRF protection
+ * Check if hostname is blocked for SSRF protection: any IP address, or a local or metadata name
  * @param {string} hostname - Hostname to check
  * @returns {boolean} True if hostname is blocked
  */
 function isBlockedHost(hostname) {
-  const lowerHostname = hostname.toLowerCase();
+  // URL.hostname keeps the brackets on IPv6 and any trailing dots
+  const host = hostname.toLowerCase().replace(/^\[|\]$|\.+$/g, '');
 
-  if (BLOCKED_HOSTS.includes(lowerHostname)) {
-    return true;
-  }
-
-  for (const pattern of BLOCKED_IP_PATTERNS) {
-    if (pattern.test(lowerHostname)) {
-      return true;
-    }
-  }
-
-  return false;
+  return net.isIP(host) !== 0 || BLOCKED_HOSTNAMES.some(name => host === name || host.endsWith(`.${name}`));
 }
 
 /**
@@ -85,7 +76,7 @@ function validateURL(urlString, fieldName = 'URL') {
     if (isBlockedHost(url.hostname)) {
       return {
         valid: false,
-        error: `${fieldName} hostname is blocked (potential SSRF): ${url.hostname}`,
+        error: `${fieldName} hostname is blocked (potential SSRF): ${url.hostname}. IP addresses and local names are not allowed`,
       };
     }
 

@@ -91,7 +91,7 @@ describe('registry/apps.json (#139)', function () {
       ['https://x.example:99999', 'is not a valid URL: Invalid URL'],
       ['https://[', 'is not a valid URL: Invalid URL'],
       ['https://a%zz', 'is not a valid URL: Invalid URL'],
-      ['https://127.0.0.1/', 'hostname is blocked (potential SSRF): 127.0.0.1'],
+      ['https://127.0.0.1/', 'hostname is blocked (potential SSRF): 127.0.0.1. IP addresses and local names are not allowed'],
       ['https://www.vinuchain.org@evil.example/', 'must not contain a username or password'],
     ]) {
       expect(withCopy(d => { Object.assign(d.apps[2], { url, logo: 'assets/apps/none.png' }); }), url)

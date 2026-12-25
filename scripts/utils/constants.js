@@ -37,29 +37,11 @@ module.exports = {
   MAX_URL_LENGTH: 500,
   URL_HTTPS_PATTERN: /^https:\/\/[^\s]+$/,
 
-  // SSRF Protection - Blocked hosts
-  BLOCKED_HOSTS: [
+  // SSRF protection. These block their subdomains too; url-validator.js blocks every IP address.
+  BLOCKED_HOSTNAMES: [
     'localhost',
-    '127.0.0.1',
-    '0.0.0.0',
-    '::1',
-    '169.254.169.254', // AWS metadata
     'metadata.google.internal', // GCP metadata
     'metadata', // Generic metadata
-  ],
-
-  // SSRF Protection - Blocked IP patterns
-  BLOCKED_IP_PATTERNS: [
-    /^10\./,  // Private IP range 10.0.0.0/8
-    /^172\.(1[6-9]|2[0-9]|3[0-1])\./,  // Private IP range 172.16.0.0/12
-    /^192\.168\./,  // Private IP range 192.168.0.0/16
-    /^127\./,  // Loopback
-    /^0\./,  // "This" network
-    /^169\.254\./,  // Link-local
-    /^::1$/,  // IPv6 loopback
-    /^fe80:/,  // IPv6 link-local
-    /^fc00:/,  // IPv6 unique local fc00::/8
-    /^fd00:/,  // IPv6 unique local fd00::/8
   ],
 
   DISPOSABLE_EMAIL_DOMAINS: [
