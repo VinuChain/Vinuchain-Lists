@@ -622,6 +622,10 @@ describe('on-chain validator', () => {
         expect(r.errors, `${method} ${reply}`).to.equal(1);
         expect(r.skippedChains, `${method} ${reply}`).to.deep.equal([]);
       }
+      // The whole body is `null`: valid JSON with no result.
+      const r = await runOnchainChecks({ tokens: [testnetToken], fetchImpl: async () => ({ ok: true, status: 200, text: async () => 'null' }), log: silentLog });
+      expect(r.errors, 'null body').to.equal(1);
+      expect(r.skippedChains, 'null body').to.deep.equal([]);
     });
 
     it('fails testnet outage when ONCHAIN_STRICT_TESTNET is forced', async () => {

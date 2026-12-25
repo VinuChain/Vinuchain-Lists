@@ -148,12 +148,13 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
       } catch (e) {
         throw new Error(`invalid JSON-RPC response for ${method}: ${e.message}`);
       }
-      if (payload.error) {
+      // A body of `null` is valid JSON with no result: a malformed answer, not an outage.
+      if (payload?.error) {
         throw new Error(
           `${method} JSON-RPC error ${payload.error.code ?? 'unknown'}: ${payload.error.message ?? ''}`.trim()
         );
       }
-      return payload.result;
+      return payload?.result;
     } catch (e) {
       // Every failure here is the RPC's, not the registry's: tag it so a caller can tell an
       // outage from a mismatch (Codex review of #131, R2 1 and 3).

@@ -490,10 +490,10 @@ describe('@vinu/registry package', function () {
       const A = '0x' + '0a'.repeat(20);
       const B = '0x' + '0b'.repeat(20);
       // Without a deployBlock, the head is read only by the RPC probes; with any number of them,
-      // once more for the chain, not once per row. Block 0 (the lower bound) passes.
+      // once more for the chain, not once per row.
       const none = await run([row(A, code), row(B, code)], { [A]: code, [B]: code });
       expect(none.errors).to.deep.equal([]);
-      const ok = await run([row(A, code, { deployBlock: 0 }), row(B, code, { deployBlock: 1 })], { [A]: code, [B]: code });
+      const ok = await run([row(A, code, { deployBlock: 1 }), row(B, code, { deployBlock: 1 })], { [A]: code, [B]: code });
       expect(ok.errors).to.deep.equal([]);
       expect(ok.blockNumberCalls).to.equal(none.blockNumberCalls + 1);
       const one = await run([row(A, code, { deployBlock: 1 }), row(B, code)], { [A]: code, [B]: code });
@@ -1041,6 +1041,20 @@ module.exports = fakeFetch;
         const thrown = await runBoth([testRow(T, codeWith(['a']), { deployBlock: 1 })], { test: {}, main: {} }, { testnetBlock: n => (n > 1 ? '0x' : '0x1') }).then(() => null, e => e);
         expect(thrown.message).to.equal('expected hex quantity, got "0x"');
         expect(thrown.checking).to.equal('the chain 206 head block');
+      });
+
+      it('treats a refused testnet head read as an outage: a warning, or an error in strict mode', async () => {
+        // The probe's block read answers; the head read after it is refused.
+        const testnetBlock = n => { if (n > 1) throw new Error('ECONNREFUSED'); return '0x1'; };
+        const rows = [testRow(T, codeWith(['a']), { deployBlock: 1 })];
+        const loose = await runBoth(rows, { test: {}, main: {} }, { testnetBlock });
+        expect(loose.errors).to.deep.equal([]);
+        expect(loose.warnings).to.have.length(1);
+        expect(loose.warnings[0]).to.include('chain 206').and.include('ECONNREFUSED');
+        const strict = await runBoth(rows, { test: {}, main: {} }, { testnetBlock, extra: { strictTestnet: true } });
+        expect(strict.errors).to.have.length(1);
+        expect(strict.errors[0]).to.include('chain 206').and.include('ECONNREFUSED');
+        expect(strict.warnings).to.deep.equal([]);
       });
 
       it('errors when the testnet RPC answers another chain', async () => {

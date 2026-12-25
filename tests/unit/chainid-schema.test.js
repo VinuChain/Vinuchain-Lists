@@ -122,8 +122,8 @@ describe('chainId schema enforcement', () => {
         ...baseContract,
         contracts: [{ ...baseContract.contracts[0], deployBlock }],
       });
-      for (const ok of [0, 1, 14616227]) expect(validateContract(withBlock(ok)), String(ok)).to.be.true;
-      for (const bad of [-1, 1.5, '14616227', '0xdf0763', null, true]) {
+      for (const ok of [1, 14616227]) expect(validateContract(withBlock(ok)), String(ok)).to.be.true;
+      for (const bad of [0, -1, 1.5, '14616227', '0xdf0763', null, true]) {
         expect(validateContract(withBlock(bad)), JSON.stringify(bad)).to.be.false;
       }
     });

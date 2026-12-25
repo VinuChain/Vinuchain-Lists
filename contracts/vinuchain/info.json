@@ -83,7 +83,7 @@
       "chainId": 207,
       "deployBlock": 763003,
       "generation": "legacy-2024-05",
-      "description": "Mainnet Quota/Payback V1 proxy (2024-05). Retired by site policy (the app offers withdraw only), not by the contract: stake() still accepts deposits",
+      "description": "Mainnet Quota/Payback V1 proxy, replaced by QuotaContractV2. The network rules no longer name it, so stake in it earns no fee refunds. stake() still accepts deposits: withdraw only",
       "codeHash": "0x1e71c4a5b01c61a4b1a4afa98257a085e472bfc63a362efa77be9a23e714cdc9",
       "implCodeHash": "0x73711ebcc33887dd6ce29edfb3e1eaa97e72e5abde5510685246083e337d3b8d"
     },
@@ -125,7 +125,7 @@
       "type": "staking",
       "chainId": 207,
       "deployBlock": 14616227,
-      "description": "Mainnet PaybackV2 non-proxy contract, deployed 2026-08-20. Replaces the Quota proxy 0x1c4269fb...0acda6 (ProxyAdmin key lost). Params mirror V1. Load-bearing only after the ELEMONT seal rebinds.",
+      "description": "Active mainnet PaybackV2 (non-proxy, deployed 2026-08-20), named as the payback contract in the network rules. Replaces the V1 proxy 0x1c4269fb...0acda6 (ProxyAdmin key lost). Params mirror V1.",
       "codeHash": "0x6e8935d60f28814c2feff1b076d8225cde134bfd2ed7ac467b31e9a69838c649"
     },
     {

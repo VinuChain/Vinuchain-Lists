@@ -116,8 +116,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `THIRD_PARTY_NOTICES.md` and `LICENSES/` (shipped in the package): the origin and licence of
   third-party sources, starting with `StakerInfo.sol` (MIT, block42),
   `OptimizedTransparentUpgradeableProxy.sol` (MIT, hardhat-deploy) and `EntryPoint.sol`
-  (GPL-3.0). The repo's MIT licence does not cover a file whose SPDX header names another
-  licence; the remaining such files are tracked in #146.
+  (GPL-3.0), with the OpenZeppelin code in the first two credited. The repo's MIT licence does
+  not cover a file whose SPDX header names another licence; the remaining such files are tracked
+  in #146. The release archive carries both and `LICENSE`, and a change to them cuts a release.
 
 ### Changed
 

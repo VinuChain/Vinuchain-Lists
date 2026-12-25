@@ -457,12 +457,12 @@ published with:
   `name`, `decimals`, `logoURI`) suitable for direct consumption by wallets and
   DEX frontends;
 - `vinuchain-lists-registry-<tag>.tar.gz` — the full `tokens/`, `contracts/`,
-  `schemas/` and `registry/` tree;
+  `schemas/` and `registry/` tree, with `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/`;
 - `SHA256SUMS` — checksums for both artifacts.
 
 Releases are cut **automatically**: each push to `main` compares `main` with the commit of
 the latest published release, and when `tokens/`, `contracts/`, `schemas/`, `registry/`,
-`scripts/build-tokenlist.js` or `scripts/utils/safe-json.js` differ, publishes a new patch
+`LICENSES/`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `scripts/build-tokenlist.js` or `scripts/utils/safe-json.js` differ, publishes a new patch
 version, gated on `npm run validate`, the on-chain cross-check and the package live check
 (`npm run validate:package:live`). A release therefore lags `main` by one CI run when those
 checks pass. When one fails (an RPC outage, say, or rate limiting the checks' pacing and
@@ -501,7 +501,7 @@ Only then read the latest release's `Registry commit`. It must contain the merge
 `main` itself pointed at, and carry the registry `main` carries now: after `git fetch origin main`,
 `git merge-base --is-ancestor <merge> <registry commit>`, `git rev-list --first-parent origin/main |
 grep -qx <registry commit>` and `git diff --quiet --no-renames <registry commit> origin/main -- :/tokens :/contracts
-:/schemas :/registry :/scripts/build-tokenlist.js :/scripts/utils/safe-json.js` all succeed (those
+:/schemas :/registry :/LICENSES :/LICENSE :/THIRD_PARTY_NOTICES.md :/scripts/build-tokenlist.js :/scripts/utils/safe-json.js` all succeed (those
 paths are the ones the workflow's change check reads; `:/` makes them start at the repository root
 from any folder). A push run releases the tip of `main`, so its commit is on that first-parent line. A push
 after the merge, before its run read `main`, is released instead and already contains the merge. A

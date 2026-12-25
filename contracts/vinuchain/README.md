@@ -36,12 +36,14 @@ unlocked withdrawal request (id 1, unlocked 2026-05-22) that its delegator can t
 - Proxy `0x1c4269fBBD4a8254F69383eeF6aF720bCD0aCda6` was created at block 763,003 on 2024-05-24.
   Its implementation `0x9D6Aa03a8D4AcF7b43c562f349Ee45b3214c3bbF` was created at block 763,001.
 - The EIP-1967 implementation slot of the proxy holds `0x9d6a…3bbf`.
-- The proxy is retired by site policy: the site offers withdraw only. The contract itself
-  still takes deposits. Read with `eth_call` at block 15,724,588, from
+- It is replaced by QuotaContractV2 `0x5D98…44AB`. A node takes the payback contract from the
+  network rules, and `eth_getRules` at `latest` (2026-12-25) names `0x5D98…44AB` as
+  `Economy.QuotaCacheAddress`, with the `PaybackV2` upgrade on. Stake in V1 therefore no longer
+  earns fee refunds: only withdraw from it.
+- The V1 contract itself still takes deposits. Read with `eth_call` at block 15,724,588, from
   `0xFC00FACE00000000000000000000000000000000` (which holds a balance), `stake()`
   (`0x3a4b66f1`) with value 0 reverts with "zero amount", and with 1 wei it returns `0x`.
   The public RPC keeps only recent state, so repeat it at `latest`.
-- Mainnet QuotaContractV2 `0x5D98…44AB` replaces it.
 
 ## `deployBlock`
 
