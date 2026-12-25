@@ -8,4 +8,7 @@ It is independent of the live testnet VNS (its own ENSRegistry and Root), touche
 live stack owns, and is not listed in `contracts/vns/info.json`. The live testnet deployment
 remains `deployment-testnet.json`.
 
+Every step is recorded as done, so a `--send` re-run only checks the stack. It exits 1: the oracle
+answer is older than its 12-hour limit, so `rentPrice` reverts.
+
 Do not treat these addresses as canonical for anything.
