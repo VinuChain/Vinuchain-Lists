@@ -10,6 +10,7 @@ The namespace admin `0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd` signs **13 tran
 - [ ] #159 is merged, so the price is updated every hour instead of every four.
 - [ ] #162 is merged, so a price move of more than 20% no longer stops scheduled updates (#161).
 - [ ] The failure alert is proven end to end. The `VNS_ORACLE_ALERT_ASSIGNEE` repository variable is set. A run of `vns-oracle-update` on `main` with `test_alert` opens an issue assigned to that account, the owner confirms that the notification arrived, and the next successful update closes the issue.
+- [ ] The hourly watch (#164) is merged and has completed a scheduled run, so that somebody is also told when no update runs at all.
 - [ ] VinuChain-Landing#117 is live. Until then, every registration from the site reverts, on the new controller too, because the resolver trusts only the legacy controller (#132).
 - [ ] The VNS app's address change (VinuChain-Landing#194) is reviewed and ready. It needs at least 24 hours' notice of the date.
 - [ ] After #159, the current oracle's `AnswerUpdated` events show at least 3 days with no gap over 6 hours (#158). If they don't, move the update to a scheduler that doesn't skip runs first.
