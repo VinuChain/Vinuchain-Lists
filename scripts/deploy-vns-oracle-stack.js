@@ -193,6 +193,33 @@ function archivePreviousActiveContract(contracts, previousKey, record) {
   }
 }
 
+/**
+ * A redeploy reuses the Previous* names. The contracts that hold them move on to Retired<name>,
+ * or Retired<name>2 and so on when that is taken, in the record and in info.json.
+ */
+function retirePreviousContracts(contracts, info, chainId) {
+  const rows = info.contracts.filter((row) => row.chainId === chainId);
+  for (const name of ['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'VNSRegistrarController', 'VNSBulkRenewal']) {
+    const previous = `Previous${name}`;
+    let retired = `Retired${name}`;
+    for (let n = 2; contracts[retired] || rows.some((row) => row.name === retired); n += 1) retired = `Retired${name}${n}`;
+    if (contracts[previous]) {
+      contracts[retired] = contracts[previous];
+      delete contracts[previous];
+    }
+    const row = rows.find((candidate) => candidate.name === previous);
+    if (row) row.name = retired;
+  }
+}
+
+/** Keeps the transactions of the stack that is being replaced, under names with its date. */
+function archiveTransactions(transactions, keys, switchedAt) {
+  const date = String(switchedAt).slice(0, 10).replaceAll('-', '_');
+  for (const key of keys) {
+    if (transactions[key]) transactions[`${key}_${date}`] = transactions[key];
+  }
+}
+
 const sameAddress = (a, b) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
 
 // Fields that describe one deployment (its bytecode and its creation block): they never
@@ -421,7 +448,7 @@ function applyInfoUpdates(info, { chainId, contracts, previousActive, archived, 
       address: previousActive.VinuUsdOracle.address,
       type: 'oracle',
       description:
-        'Previous active VC/USD conversion oracle retained after the mutable USD-curve stack redeploy.',
+        'Previous VC/USD conversion oracle, kept after a later redeploy of the oracle stack.',
     });
     upsertInfoContract(info, chainId, 'PreviousExponentialPremiumPriceOracle', {
       artifact: artifactOf(previousActive.ExponentialPremiumPriceOracle.address, 'ExponentialPremiumPriceOracle'),
@@ -430,7 +457,7 @@ function applyInfoUpdates(info, { chainId, contracts, previousActive, archived, 
       address: previousActive.ExponentialPremiumPriceOracle.address,
       type: 'oracle',
       description:
-        'Previous active VNS price oracle retained after the mutable USD-curve stack redeploy.',
+        'Previous VNS price oracle, kept after a later redeploy of the oracle stack.',
     });
     upsertInfoContract(info, chainId, 'PreviousVNSRegistrarController', {
       artifact: artifactOf(previousActive.VNSRegistrarController.address, 'ETHRegistrarController'),
@@ -439,7 +466,7 @@ function applyInfoUpdates(info, { chainId, contracts, previousActive, archived, 
       address: previousActive.VNSRegistrarController.address,
       type: 'controller',
       description:
-        'Previous active VNS registrar controller retained after the mutable USD-curve stack redeploy.',
+        'Previous VNS registrar controller, kept after a later redeploy of the oracle stack.',
     });
     upsertInfoContract(info, chainId, 'PreviousVNSBulkRenewal', {
       artifact: artifactOf(previousActive.VNSBulkRenewal.address, 'StaticBulkRenewal'),
@@ -448,7 +475,7 @@ function applyInfoUpdates(info, { chainId, contracts, previousActive, archived, 
       address: previousActive.VNSBulkRenewal.address,
       type: 'helper',
       description:
-        'Previous active VNS bulk renewal helper retained after the mutable USD-curve stack redeploy.',
+        'Previous VNS bulk renewal helper, kept after a later redeploy of the oracle stack.',
     });
   }
   upsertInfoContract(info, chainId, 'VinuUsdOracle', {
@@ -489,7 +516,7 @@ function applyInfoUpdates(info, { chainId, contracts, previousActive, archived, 
     codeHash: deployed.VNSRegistrarController.codeHash,
     type: 'controller',
     description:
-      'Active patched ENS registrar controller that registers .vinu names, reads the real VinuUsdOracle-backed price oracle, and writes VNS reverse records.',
+      'Active pause-enabled ENS registrar controller that registers .vinu names, reads the VinuUsdOracle-backed price oracle, and writes VNS reverse records.',
   });
   upsertInfoContract(info, chainId, 'LegacyVNSBulkRenewal', {
     artifact: artifactOf(contracts.LegacyVNSBulkRenewal.address, 'StaticBulkRenewal'),
@@ -506,7 +533,7 @@ function applyInfoUpdates(info, { chainId, contracts, previousActive, archived, 
     codeHash: deployed.VNSBulkRenewal.codeHash,
     type: 'helper',
     description:
-      'Bulk renewal helper for .vinu names that targets the active real-oracle VNS registrar controller.',
+      'Bulk renewal helper for .vinu names, bound to the active VNS registrar controller.',
   });
 
   return info;
@@ -856,6 +883,7 @@ async function main() {
   archiveContract(contracts, 'StaticBulkRenewal', 'LegacyStaticBulkRenewal');
   archiveContract(contracts, 'VNSBulkRenewal', 'LegacyVNSBulkRenewal');
   if (isOracleStackRedeploy) {
+    retirePreviousContracts(contracts, info, targetChainId);
     archivePreviousActiveContract(
       contracts,
       'PreviousVinuUsdOracle',
@@ -910,6 +938,15 @@ async function main() {
   );
 
   const transactions = deployment.transactions || {};
+  archiveTransactions(
+    transactions,
+    [
+      ...['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'ETHRegistrarController', 'StaticBulkRenewal']
+        .map((name) => `vnsOracleStack.deploy.${name}`),
+      ...Object.keys(permissionTransactions),
+    ],
+    deployment.oracleStack?.switchedAt,
+  );
   transactions['vnsOracleStack.deploy.VinuUsdOracle'] = {
     hash: oracleDeployment.transactionHash,
     blockNumber: oracleDeployment.blockNumber,
@@ -1038,5 +1075,7 @@ module.exports = {
   mergeInfoContract,
   upsertInfoContract,
   renameInfoContract,
+  retirePreviousContracts,
+  archiveTransactions,
   vinuUsdOracleArgs,
 };

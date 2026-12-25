@@ -14,7 +14,9 @@ Hardhat artifacts for every contract in that snapshot are under
 `abis/contracts/`. `artifacts-manifest.json` records the artifact path, ABI
 path, and SHA-256 hashes for each compiled output. `build-provenance.json`
 also pins the bytecode and deployed-bytecode hashes for the compiled artifact
-set used by the deploy scripts. `deployment-testnet.json` remains the source
+set used by the deploy scripts: the committed artifacts, which a unit test
+checks. The contracts deployed on 17 May 2026 came from earlier builds of them
+(commit 1a36daa); `codeHash` in `info.json` pins the code on chain. `deployment-testnet.json` remains the source
 of truth for active live addresses and parameters, and is updated only after
 an authorized on-chain deployment. All 17 deployable contracts (16
 ENS-derived plus the VinuChain-specific `VinuUsdOracle`) are pinned together

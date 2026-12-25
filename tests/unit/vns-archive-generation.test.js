@@ -2,6 +2,7 @@
  * archivedGeneration / archivedGenerations / mergeInfoContract in
  * scripts/deploy-vns-oracle-stack.js: a superseded VNS contract is tagged by the month
  * it was deployed and pinned to its own code hash, never guessed or inherited.
+ * retirePreviousContracts / archiveTransactions: a redeploy drops nothing from the record.
  */
 
 const { expect } = require('chai');
@@ -12,12 +13,14 @@ const addFormats = require('ajv-formats');
 const { keccak256 } = require('ethers');
 const {
   applyInfoUpdates,
+  archiveTransactions,
   archivedArtifact,
   archivedGeneration,
   archivedGenerations,
   mergeInfoContract,
   upsertInfoContract,
   renameInfoContract,
+  retirePreviousContracts,
 } = require('../../scripts/deploy-vns-oracle-stack');
 
 // 2026-05-17T16:49:26Z and 2026-08-21T00:00:00Z
@@ -229,6 +232,32 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
     expect(() => renameInfoContract(existing, '206', 'Old', 'New', archive(A, 'New'))).to.throw('chainId');
     expect(JSON.stringify(existing)).to.equal(before);
     expect(() => renameInfoContract({ contracts: [] }, undefined, 'Old', 'New', archive(A, 'New'))).to.throw('chainId');
+  });
+
+  it('a second redeploy keeps the contracts and transactions that it replaces', () => {
+    const info = realInfo();
+    const { contracts } = JSON.parse(fs.readFileSync(path.join(__dirname, '../../contracts/vns/deployment-testnet.json'), 'utf8'));
+    const names = ['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'VNSRegistrarController', 'VNSBulkRenewal'];
+    const records = names.map((name) => contracts[`Previous${name}`]);
+    const rows = names.map((name) => info.contracts.find((row) => row.chainId === 206 && row.name === `Previous${name}`));
+    const [size, facts] = [info.contracts.length, rows.map(({ name, ...row }) => row)];
+    const taken = info.contracts.find((row) => row.name === 'RetiredVNSRegistrarController').address;
+
+    retirePreviousContracts(contracts, info, 206);
+    const retired = rows.map((row) => row.name);
+    for (const [i, name] of names.entries()) {
+      expect(retired[i]).to.match(new RegExp(`^Retired${name}\\d?$`));
+      expect(contracts[retired[i]]).to.equal(records[i]);
+      expect(contracts[`Previous${name}`]).to.equal(undefined);
+    }
+    expect(retired[2]).to.not.equal('RetiredVNSRegistrarController');
+    expect(info.contracts.find((row) => row.name === 'RetiredVNSRegistrarController').address).to.equal(taken);
+    expect(rows.map(({ name, ...row }) => row)).to.deep.equal(facts);
+    expect(info.contracts.length).to.equal(size);
+
+    const transactions = { 'a.deploy': { hash: '0x1' }, other: { hash: '0x2' } };
+    archiveTransactions(transactions, ['a.deploy', 'b.deploy'], '2026-05-18T15:59:54.738Z');
+    expect(transactions).to.deep.equal({ 'a.deploy': { hash: '0x1' }, other: { hash: '0x2' }, 'a.deploy_2026_05_18': { hash: '0x1' } });
   });
 
   describe('archivedArtifact (Opus review of #131, finding 1)', () => {

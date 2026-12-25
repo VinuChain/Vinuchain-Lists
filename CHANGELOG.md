@@ -262,6 +262,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their error.
 - The description of the active testnet `VinuUsdOracle` no longer says that the VinuSwap pools guard
   its price. They are advisory, and are used as the price only if CoinGecko gives none.
+- `scripts/deploy-vns-oracle-stack.js` keeps the contracts and transactions that a further redeploy
+  replaces: the `Previous*` rows move to `Retired*` names, and the old transactions to dated ones.
+- The hashes in `contracts/vns/build-provenance.json` match the committed artifacts again, and a test
+  checks them. 15 of 17 were those of the artifacts before the refresh of 21 May 2026.
+- The example in `scripts/transfer-vns-ownership.js` no longer gives `ExponentialPremiumPriceOracle` to
+  the oracle updater, which never needs it.
 
 ### Removed
 
