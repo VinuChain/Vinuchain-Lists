@@ -13,21 +13,33 @@ function rpcOrigin(url) {
   return !origin || origin === 'null' ? '<invalid RPC URL>' : origin;
 }
 
+/** Each secret replaced in `text`, longest first, in any case: ethers prints some URLs in lowercase. */
+function hideAll(text, secrets, shown) {
+  return secrets
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .reduce((result, secret) => result.replace(new RegExp(secret.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&'), 'gi'), () => shown), text);
+}
+
+function decoded(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 /**
  * `text` with every copy of the RPC URL, as given or as a URL parser writes it, cut to its origin.
- * Long parts of the URL are hidden on their own too: an error page can repeat the request path.
+ * Long parts of the URL are hidden on their own too, also decoded: an error page can repeat the request path.
  */
 function hideRpcUrl(text, url) {
   const given = url.trim();
   const parsed = parse(given);
-  const origin = rpcOrigin(given);
-  const hidden = [given, parsed?.href ?? '']
-    .map(form => form.replace(/\/+$/, ''))
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length)
-    .reduce((result, form) => result.replaceAll(form, origin), text);
-  const parts = parsed ? [parsed.username, parsed.password, ...(parsed.pathname + parsed.search).split(/[/?&=]/)] : [];
-  return parts.filter(part => part.length >= 16).reduce((result, part) => result.replaceAll(part, '[hidden]'), hidden);
+  const forms = [given, parsed?.href ?? ''].map(form => form.replace(/\/+$/, ''));
+  const rest = parsed ? `${parsed.username}/${parsed.password}/${parsed.pathname}${parsed.search}` : given;
+  const long = rest.split(/[/?&=@]/).flatMap(part => [part, decoded(part)]).filter(part => part.length >= 16);
+  return hideAll(hideAll(text, forms, rpcOrigin(given)), long, '[hidden]');
 }
 
 /** Hides the RPC URL in an error's message, and in its stack, which repeats the message. */

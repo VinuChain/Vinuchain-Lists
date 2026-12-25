@@ -1,0 +1,66 @@
+name: Watch VNS VC/USD Oracle
+
+# The updater's own alert needs a failed run. This one raises the same alert
+# when no update arrived, for example because GitHub skipped the updater's
+# schedule or somebody disabled it (#164). It only reads the oracle and holds
+# no key. The updater closes the alert after its next successful update.
+#
+# It can't catch what holds up both schedules, such as a GitHub outage.
+
+on:
+  schedule:
+    # Away from the updaters' minutes (:17 and :43).
+    - cron: '57 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: vns-oracle-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Check the price's age
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout code
+        # actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Node.js
+        # actions/setup-node@v7.2.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        timeout-minutes: 2
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      # From setup-node on, every step has its own timeout, and together they stay
+      # below the job's, because a job timeout would skip the alert.
+      - name: Install dependencies
+        timeout-minutes: 5
+        run: npm ci
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
+
+      - name: Check that less than half of the price's lifetime has passed
+        id: check
+        timeout-minutes: 9
+        env:
+          VNS_ORACLE_RPC_URLS: ${{ vars.VNS_ORACLE_RPC_URLS || vars.VNS_ORACLE_RPC_URL || 'https://testnet-rpc.vinuchain.org' }}
+        run: node scripts/check-vns-oracle.js --watch
+
+      - name: Alert a person
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VNS_ORACLE_ALERT_ASSIGNEE: ${{ vars.VNS_ORACLE_ALERT_ASSIGNEE }}
+          # No reason from the check means that it never read the oracle.
+          VNS_ORACLE_ALERT_REASON: ${{ steps.check.outputs.reason || 'unreadable' }}
+        run: node scripts/vns-oracle-alert.js failure

@@ -46,21 +46,26 @@ describe('VNS pricing oracle registry', () => {
     expect(updater.rpcUrlsWithFallback('https://default.example/rpc', '')).to.deep.equal([
       'https://default.example/rpc',
     ]);
-    expect(updater.describeRpcUrl('https://rpc.example/secret-token')).to.equal(
-      'https://rpc.example',
-    );
     expect(
       updater.sanitizeRpcError(
         new Error('failed https://rpc.example/secret-token'),
         ['https://rpc.example/secret-token'],
       ),
-    ).to.equal('failed [rpc-1]');
+    ).to.equal('failed https://rpc.example');
     expect(
       updater.sanitizeRpcError(
         new Error('failed https://rpc.example/secret-token-extra'),
         ['https://rpc.example/secret-token', 'https://rpc.example/secret-token-extra'],
       ),
-    ).to.equal('failed [rpc-2]');
+    ).to.equal('failed https://rpc.example');
+    // A server's error page can repeat the request path without the host.
+    const key = 'secret-key-0123456789';
+    expect(
+      updater.sanitizeRpcError(new Error(`Cannot POST /v1/${key}`), [
+        'https://rpc.example',
+        `https://backup.example/v1/${key}`,
+      ]),
+    ).to.equal('Cannot POST /v1/[hidden]');
   });
 
   it('keeps the USD rent curve owner-governed and VC-enforced through the oracle', () => {
@@ -677,6 +682,46 @@ describe('VNS oracle health check script', () => {
     expect(future.ok).to.equal(false);
     expect(future.errors.join(' ')).to.match(/must be > 0/);
     expect(future.errors.join(' ')).to.match(/in the future/);
+  });
+
+  it('fails the watch once half of the lifetime has passed, and only the watch (#164)', () => {
+    const check = (ageSeconds, watch) =>
+      evaluateOracleHealth({
+        answer: 25867n,
+        storedAnswer: 25867n,
+        updatedAt: 1_797_939_812n,
+        maxAge: 43_200n,
+        decimals: 8,
+        source: 'coingecko',
+        nowSeconds: 1_797_939_812 + ageSeconds,
+        watch,
+      });
+    expect(check(21_599, true).ok).to.equal(true);
+    expect(check(21_600, true).errors).to.deep.equal([
+      'no update for 6.0 h: the price expires in 6.0 h',
+    ]);
+    expect(check(21_600, false).ok).to.equal(true);
+    expect(check(43_201, true).errors.join()).to.match(/stale/).and.not.match(/no update for/);
+  });
+
+  it('retries a failed read before the watch gives up, and names the right reason (#164)', async () => {
+    const { alertReason, checkWithRetries } = require('../../scripts/check-vns-oracle');
+    const attempts = [];
+    const failing = (failures) => async (attempt) => {
+      attempts.push(attempt);
+      if (attempt < failures) throw new Error('RPC down');
+      return 'report';
+    };
+    const wait = async () => {};
+    expect(await checkWithRetries({ check: failing(3), wait })).to.equal('report');
+    expect(attempts).to.deep.equal([0, 1, 2, 3]);
+    const error = await checkWithRetries({ check: failing(4), wait }).catch((e) => e);
+    expect(error.message).to.equal('RPC down');
+
+    const reason = (ageSeconds, isFresh) => alertReason({ ageSeconds, isFresh, maxAgeSeconds: 43_200 });
+    expect(reason(43_201, false)).to.equal('expired');
+    expect(reason(21_600, true)).to.equal('overdue');
+    expect(reason(60, true)).to.equal('invalid');
   });
 
   it('warns when on-chain maxAge diverges from recorded deployment metadata', () => {

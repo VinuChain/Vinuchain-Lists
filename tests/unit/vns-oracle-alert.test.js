@@ -1,13 +1,13 @@
 const { expect } = require('chai');
 const fs = require('fs');
 const path = require('path');
-const { MARKER, reportFailure, reportSuccess } = require('../../scripts/vns-oracle-alert');
+const { MARKER, REASONS, reportFailure, reportSuccess } = require('../../scripts/vns-oracle-alert');
 
 const BOT = { login: 'github-actions[bot]' };
 const NOW = Date.parse('2026-12-25T12:00:00Z');
 const hoursAgo = (hours) => new Date(NOW - hours * 3_600_000).toISOString();
 const alert = (extra) => ({
-  number: 7, user: BOT, body: `${MARKER}\n...`, assignees: [], updated_at: hoursAgo(1), ...extra,
+  number: 7, user: BOT, body: `${MARKER}\n${REASONS.failed}`, assignees: [], updated_at: hoursAgo(1), ...extra,
 });
 
 // A GitHub that can assign only `assignable`, and records every write.
@@ -58,6 +58,17 @@ describe('VNS oracle failure alert (#161)', () => {
     const quiet = github([alert({ updated_at: hoursAgo(12) })]);
     expect(await fail(quiet, 'someone')).to.equal('Issue #7 got a reminder. A person is assigned to it.');
     expect(quiet.writes).to.deep.equal(['POST /issues/7/comments', 'POST /issues/7/assignees']);
+  });
+
+  it('tells a person at once when the reason is new, and only once (#164)', async () => {
+    const writes = async (body) => {
+      const gh = github([alert({ body, assignees: [{ login: 'someone' }] })]);
+      await reportFailure({ api: gh.api, runUrl: 'RUN', reason: 'expired', now: NOW });
+      return gh.writes;
+    };
+    const told = `${MARKER}\n${REASONS.unreadable}`;
+    expect(await writes(told)).to.deep.equal(['POST /issues/7/comments', 'PATCH /issues/7']);
+    expect(await writes(`${told}\n\n**Later:** ${REASONS.expired}`)).to.deep.equal([]);
   });
 
   it('closes only the issues the workflow opened for testnet', async () => {
