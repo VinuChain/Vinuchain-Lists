@@ -110,12 +110,10 @@ body:
     id: networks
     attributes:
       label: Networks
-      description: Which VinuChain networks should this entry appear on?
+      description: Which VinuChain networks should this entry appear on? Select at least one.
       options:
         - label: "Mainnet (Chain ID 207)"
         - label: "Testnet (Chain ID 206)"
-    validations:
-      required: false
 
   - type: markdown
     attributes:
@@ -128,8 +126,6 @@ body:
       label: Twitter / X
       description: Twitter/X profile URL
       placeholder: "https://x.com/myproject"
-    validations:
-      required: false
 
   - type: input
     id: telegram
@@ -137,8 +133,6 @@ body:
       label: Telegram
       description: Telegram group or channel URL
       placeholder: "https://t.me/myproject"
-    validations:
-      required: false
 
   - type: input
     id: discord
@@ -146,8 +140,6 @@ body:
       label: Discord
       description: Discord server invite URL
       placeholder: "https://discord.gg/myproject"
-    validations:
-      required: false
 
   - type: input
     id: github
@@ -155,8 +147,6 @@ body:
       label: GitHub
       description: GitHub organisation or repository URL
       placeholder: "https://github.com/my-org"
-    validations:
-      required: false
 
   - type: checkboxes
     id: terms
