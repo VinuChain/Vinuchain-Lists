@@ -679,6 +679,26 @@ describe('VNS oracle health check script', () => {
     expect(future.errors.join(' ')).to.match(/in the future/);
   });
 
+  it('fails the watch once half of the lifetime has passed, and only the watch (#164)', () => {
+    const check = (ageSeconds, watch) =>
+      evaluateOracleHealth({
+        answer: 25867n,
+        storedAnswer: 25867n,
+        updatedAt: 1_797_939_812n,
+        maxAge: 43_200n,
+        decimals: 8,
+        source: 'coingecko',
+        nowSeconds: 1_797_939_812 + ageSeconds,
+        watch,
+      });
+    expect(check(21_599, true).ok).to.equal(true);
+    expect(check(21_600, true).errors).to.deep.equal([
+      'no update for 6.0 h: the price expires in 6.0 h',
+    ]);
+    expect(check(21_600, false).ok).to.equal(true);
+    expect(check(43_201, true).errors.join()).to.match(/stale/).and.not.match(/no update for/);
+  });
+
   it('warns when on-chain maxAge diverges from recorded deployment metadata', () => {
     const result = evaluateOracleHealth({
       answer: 25867n,

@@ -222,7 +222,15 @@ someone if nobody is. The next successful update closes it. The assignee's name
 is public. Choose an account with write access or a member of the organization;
 GitHub may not be able to assign others. A failed manual dry run opens no issue.
 
-To test this, run the workflow by hand with `test_alert`. It fails before
+**When no update runs at all.** GitHub can skip scheduled runs, and then nothing
+fails. `.github/workflows/vns-oracle-watch.yml` checks the oracle every hour and
+raises the same alert once half of the price's lifetime has passed without an
+update. If its summary says so, check that the updater's workflow is enabled,
+then run it by hand. The watch can't catch a GitHub outage that holds up both
+workflows, or GitHub turning off every schedule in a repository that has had no
+activity for 60 days.
+
+To test the alert, run `vns-oracle-update` by hand with `test_alert`. It fails before
 anything is sent.
 
 **What to check before sending an update by hand:**

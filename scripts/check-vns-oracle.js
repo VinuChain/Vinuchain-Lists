@@ -8,10 +8,15 @@ const {
   resolveCheckedProvider,
   rpcUrlsWithFallback,
   sanitizeRpcError,
+  writeRunSummary,
 } = require('./update-vns-oracle');
 
 const DEFAULT_TESTNET_ORACLE = '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52';
 const TESTNET_CHAIN_ID = 206;
+
+// Used by vns-oracle-watch.yml: also fail once half of the price's lifetime has
+// passed without an update, while there is time left to act.
+const WATCH = process.argv.includes('--watch');
 
 // Public RPC used when no VNS_ORACLE_RPC_URL(S) / VINUCHAIN_RPC_URL is set, so
 // VNS_ORACLE_CHAIN_ID=207 alone reaches mainnet instead of failing the
@@ -46,6 +51,7 @@ function evaluateOracleHealth({
   source,
   nowSeconds = Math.floor(Date.now() / 1000),
   recordedMaxAgeSeconds = null,
+  watch = false,
 }) {
   // latestAnswer() reverts StaleAnswer(updatedAt, maxAge) once stale, so a
   // revert is reported alongside the freshness math rather than aborting it.
@@ -87,6 +93,10 @@ function evaluateOracleHealth({
   if (updatedAtNum > 0 && maxAgeNum > 0 && !isFresh) {
     errors.push(
       `oracle answer is stale: age ${ageSeconds}s > maxAge ${maxAgeNum}s`,
+    );
+  } else if (watch && ageSeconds * 2 >= maxAgeNum) {
+    errors.push(
+      `no update for ${(ageSeconds / 3600).toFixed(1)} h: the price expires in ${(remainingSeconds / 3600).toFixed(1)} h`,
     );
   }
   if (
@@ -223,6 +233,7 @@ async function checkOracleHealth() {
       decimals,
       source,
       recordedMaxAgeSeconds,
+      watch: WATCH,
     });
 
     return {
@@ -247,15 +258,16 @@ async function main() {
     logger.info('oracle health check passed', report);
   } else {
     logger.error('oracle health check failed', report);
+    writeRunSummary(`### The oracle needs attention\n\n${report.errors.join('\n\n')}`);
     process.exitCode = 1;
   }
 }
 
 if (require.main === module) {
   main().catch((error) => {
-    logger.error('oracle health check errored', {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    const message = error instanceof Error ? error.message : String(error);
+    logger.error('oracle health check errored', { error: message });
+    writeRunSummary(`### The oracle could not be checked\n\n${message}`);
     process.exitCode = 1;
   });
 }

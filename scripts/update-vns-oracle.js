@@ -1232,4 +1232,5 @@ module.exports = {
   toOracleAnswer,
   toOracleSourceTag,
   verifyOracleForUpdate,
+  writeRunSummary,
 };

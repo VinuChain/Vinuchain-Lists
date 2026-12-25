@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
-// Tells a person when testnet oracle updates fail. Called by
-// .github/workflows/vns-oracle-update.yml with `failure` or `success`:
+// Tells a person when testnet oracle updates fail or don't arrive. Called with
+// `failure` or `success` by vns-oracle-update.yml, and with `failure` by
+// vns-oracle-watch.yml:
 //
 // - The first failed run opens an issue and assigns it to the login in the
 //   VNS_ORACLE_ALERT_ASSIGNEE repository variable.
@@ -53,7 +54,7 @@ async function reportFailure({ api, assignee, runUrl, now = Date.now() }) {
       title: 'Testnet VNS price updates are failing',
       labels: [LABEL],
       body: `${MARKER}
-An update of the testnet VC/USD oracle failed. If updates keep failing, the price expires and \`.vinu\` registrations and renewals on testnet stop.
+The testnet VC/USD oracle is not being updated: an update failed, or none arrived in time. If this goes on, the price expires and \`.vinu\` registrations and renewals on testnet stop.
 
 - **Run:** ${runUrl}. Its summary or log gives the error and, for some errors, what to do.
 - **Before you send an update by hand:** follow "When an update fails" in \`contracts/vns/README.md\`.
