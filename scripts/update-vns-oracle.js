@@ -308,6 +308,11 @@ function sanitizeRpcError(error, urls) {
   return message;
 }
 
+// The run's log and summary are public, and an RPC URL can hold a key.
+function hideRpcUrls(error) {
+  return sanitizeRpcError(error, [...TARGET_RPC_URLS, ...PRICE_RPC_URLS]);
+}
+
 function parseQuantity(value, label, method) {
   if (typeof value !== 'string' || !/^0x[0-9a-fA-F]+$/.test(value)) {
     throw new Error(`${label} RPC returned invalid ${method} result ${value}`);
@@ -761,7 +766,7 @@ async function resolveVnsOraclePrice(targetChainId = EXPECTED_TARGET_CHAIN_ID) {
     coingeckoError:
       coingeckoResult.status === 'rejected' ? coingeckoResult.reason?.message : null,
     poolError:
-      poolResult.status === 'rejected' ? poolResult.reason?.message : null,
+      poolResult.status === 'rejected' ? hideRpcUrls(poolResult.reason) : null,
     requirePoolGuard: REQUIRE_POOL_GUARD,
     allowSingleSource: ALLOW_SINGLE_SOURCE,
     maxDeviationBps: MAX_DEVIATION_BPS,
@@ -1085,11 +1090,10 @@ async function broadcastWithRetries(provider, signer, oracle, answer, sourceTag)
       return { txHash: tx.hash, attempt, blockNumber: receipt?.blockNumber || null };
     } catch (error) {
       lastError = error;
-      const message = error instanceof Error ? error.message : String(error);
       logger.warn('oracle update attempt failed', {
         attempt,
         maxAttempts: BROADCAST_MAX_ATTEMPTS,
-        error: message,
+        error: hideRpcUrls(error),
       });
       if (attempt >= BROADCAST_MAX_ATTEMPTS) break;
       const delayMs = Math.round(
@@ -1188,7 +1192,7 @@ async function main() {
 if (require.main === module) {
   main().catch((error) => {
     // Both are public, and an ethers error can quote the full RPC URL.
-    const message = sanitizeRpcError(error, [...TARGET_RPC_URLS, ...PRICE_RPC_URLS]);
+    const message = hideRpcUrls(error);
     logger.error('oracle update failed', { error: message });
     writeRunSummary(
       `### Oracle update failed\n\n${[message, error?.advice].filter(Boolean).join('\n\n')}`,

@@ -40,7 +40,7 @@ jobs:
   update:
     name: Update oracle
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     # Required reviewers + secret scoping live on the `vns-oracle-prod`
     # GitHub Environment. The repo admin must create this environment
     # manually under Settings -> Environments and attach the
@@ -68,7 +68,8 @@ jobs:
       # Ordered comma/newline/space-separated RPC fallbacks. The updater
       # health-checks each endpoint with chainId + blockNumber before using it,
       # so operators can add a temporary chain-206 fallback without a code
-      # deploy when the official testnet ELB is unavailable.
+      # deploy when the official testnet ELB is unavailable. Actions prints these
+      # variables in the public log, so never use a URL that contains a key.
       VNS_ORACLE_RPC_URLS: ${{ vars.VNS_ORACLE_RPC_URLS || vars.VNS_ORACLE_RPC_URL || 'https://testnet-rpc.vinuchain.org' }}
       VNS_PRICE_RPC_URLS: ${{ vars.VNS_PRICE_RPC_URLS || vars.VNS_PRICE_RPC_URL || 'https://rpc.vinuchain.org' }}
       # Testnet posture: the VinuSwap V3 TWAP cross-check is ADVISORY here (thin
@@ -106,7 +107,10 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
+      # Every step that can hang has its own timeout, and together they stay below
+      # the job's, because a job timeout would skip the alert.
       - name: Install dependencies
+        timeout-minutes: 5
         run: npm ci
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
@@ -117,10 +121,10 @@ jobs:
           echo 'This run failed on purpose, to test the failure alert. Nothing was sent.' >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
-      # The step timeouts are below the job's, because a job timeout would skip
-      # the alert.
+      # 6 minutes: ethers waits up to 5 for an RPC that hangs, and the script can
+      # then go on with CoinGecko alone.
       - name: Dry-run price resolution
-        timeout-minutes: 2
+        timeout-minutes: 6
         run: npm run vns:oracle:dry-run
 
       - name: Submit oracle update
@@ -135,9 +139,11 @@ jobs:
         run: npm run vns:oracle:update
 
       # continue-on-error: a problem with the alert must not change the result of
-      # the run. The script reports it in the run summary.
+      # the run. The script reports it in the run summary, except when the checkout
+      # failed, because the script is then missing too. A failed manual dry run
+      # alerts nobody: no update was due, and the person who started it sees it.
       - name: Alert a person after a failure
-        if: failure()
+        if: failure() && (github.event_name == 'schedule' || inputs.mode == 'send' || inputs.test_alert == true)
         continue-on-error: true
         timeout-minutes: 2
         env:

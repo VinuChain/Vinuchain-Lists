@@ -48,8 +48,12 @@ describe('VNS oracle failure alert (#161)', () => {
 
   it('adds nothing for later failures until 12 quiet hours have passed', async () => {
     const recent = github([alert({ updated_at: hoursAgo(11) })]);
-    expect(await fail(recent, 'someone')).to.match(/#7 is already open.*Nobody is assigned/);
-    expect(recent.writes).to.deep.equal([]);
+    expect(await fail(recent, 'someone')).to.match(/#7 is already open.*A person is assigned/);
+    // Assigning is tried again on every failure until someone is assigned.
+    expect(recent.writes).to.deep.equal(['POST /issues/7/assignees']);
+    const assigned = github([alert({ updated_at: hoursAgo(11), assignees: [{ login: 'other' }] })]);
+    await fail(assigned, 'someone');
+    expect(assigned.writes).to.deep.equal([]);
 
     const quiet = github([alert({ updated_at: hoursAgo(12) })]);
     expect(await fail(quiet, 'someone')).to.equal('Issue #7 got a reminder. A person is assigned to it.');

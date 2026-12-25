@@ -5,7 +5,8 @@
 //
 // - The first failed run opens an issue and assigns it to the login in the
 //   VNS_ORACLE_ALERT_ASSIGNEE repository variable.
-// - Later failures add a reminder only after 12 quiet hours.
+// - Later failures add a reminder only after 12 quiet hours, but each one tries
+//   again to assign a person if nobody is assigned yet.
 // - The next successful update closes the issue, so every outage gets its own.
 //
 // Only issues opened by the workflow itself are ever touched. Uses no
@@ -40,33 +41,29 @@ async function assign(api, issue, login) {
 }
 
 async function reportFailure({ api, assignee, runUrl, now = Date.now() }) {
-  const [open] = await openAlerts(api);
-  if (open && now - Date.parse(open.updated_at) < REMINDER_MS) {
-    return `Issue #${open.number} is already open for this outage.${
-      open.assignees?.length ? '' : ' **Nobody is assigned to it.**'
-    }`;
-  }
-
-  let issue = open;
-  if (open) {
-    await api('POST', `/issues/${open.number}/comments`, {
+  let [issue] = await openAlerts(api);
+  let done = 'is already open for this outage';
+  if (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS) {
+    await api('POST', `/issues/${issue.number}/comments`, {
       body: `Updates are still failing. Latest run: ${runUrl}`,
     });
-  } else {
+    done = 'got a reminder';
+  } else if (!issue) {
     issue = await api('POST', '/issues', {
       title: 'Testnet VNS price updates are failing',
       labels: [LABEL],
       body: `${MARKER}
 An update of the testnet VC/USD oracle failed. If updates keep failing, the price expires and \`.vinu\` registrations and renewals on testnet stop.
 
-- **Run:** ${runUrl}. Its summary gives the error and, for some errors, what to do.
+- **Run:** ${runUrl}. Its summary or log gives the error and, for some errors, what to do.
 - **Before you send an update by hand:** follow "When an update fails" in \`contracts/vns/README.md\`.
 
 This issue closes by itself after the next successful update.`,
     });
+    done = 'was opened';
   }
   const problem = await assign(api, issue, assignee);
-  return `Issue #${issue.number} ${open ? 'got a reminder' : 'was opened'}.${
+  return `Issue #${issue.number} ${done}.${
     problem ? ` **Nobody was assigned:** ${problem}.` : ' A person is assigned to it.'
   }`;
 }
