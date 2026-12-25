@@ -8,7 +8,11 @@ registry, `.vinu` base registrar, commit/reveal registrar controller, public
 resolver, reverse registrar, default reverse registrar, name wrapper, bulk
 renewal, gateway provider, and universal resolver contracts.
 
-The full patched source snapshot is under `source/contracts/`. Compiled
+The full patched source snapshot is under `source/contracts/` in the repository. The release
+archive leaves out `source/contracts/utils/UniversalSigValidator.sol` (UNLICENSED, as upstream),
+its artifacts and the build-info file that embeds it, so `artifacts-manifest.json` names two
+artifacts that only the repository has. The npm package leaves out `source/` and
+`abis/`; see `THIRD_PARTY_NOTICES.md`. Compiled
 Hardhat artifacts for every contract in that snapshot are under
 `source/artifacts/contracts/`, with ABI-only copies mirrored under
 `abis/contracts/`. `artifacts-manifest.json` records the artifact path, ABI

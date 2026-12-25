@@ -467,15 +467,18 @@ published with:
   format file (one entry per token, with `chainId`, `address`, `symbol`,
   `name`, `decimals`, `logoURI`) suitable for direct consumption by wallets and
   DEX frontends;
-- `vinuchain-lists-registry-<tag>.tar.gz` — the full `tokens/`, `contracts/`,
-  `schemas/` and `registry/` tree, with `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/`.
+- `vinuchain-lists-registry-<tag>.tar.gz` — the committed `tokens/`, `contracts/`,
+  `schemas/` and `registry/` trees with `LICENSE`, `THIRD_PARTY_NOTICES.md` and `LICENSES/`,
+  leaving out the sources whose upstream licence is not stated clearly (the list is
+  `scripts/release/archive-files.js`; see `THIRD_PARTY_NOTICES.md`).
   The logos in `assets/`, which `registry/apps.json` points to, are not in it: load them from
   this repository at the release tag;
 - `SHA256SUMS` — checksums for both artifacts.
 
 Releases are cut **automatically**: each push to `main` compares `main` with the commit of
 the latest published release, and when `tokens/`, `contracts/`, `schemas/`, `registry/`,
-the images in `assets/`, `LICENSES/`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `scripts/build-tokenlist.js` or `scripts/utils/safe-json.js` differ, publishes a new patch
+the images in `assets/`, `LICENSES/`, `scripts/release/`, `LICENSE`, `THIRD_PARTY_NOTICES.md`,
+`scripts/build-tokenlist.js` or `scripts/utils/safe-json.js` differ, publishes a new patch
 version, gated on `npm run validate`, the on-chain cross-check and the package live check
 (`npm run validate:package:live`). A release therefore lags `main` by one CI run when those
 checks pass. When one fails (a mainnet RPC or explorer outage, say, or rate limiting the checks' pacing
@@ -514,7 +517,8 @@ Only then read the latest release's `Registry commit`. It must contain the merge
 `main` itself pointed at, and carry the registry `main` carries now: after `git fetch origin main`,
 `git merge-base --is-ancestor <merge> <registry commit>`, `git rev-list --first-parent origin/main |
 grep -qx <registry commit>` and `git diff --quiet --no-renames <registry commit> origin/main -- :/tokens :/contracts
-:/schemas :/registry ':/assets/*.png' ':/assets/*.jpg' ':/assets/*.jpeg' ':/assets/*.webp' :/LICENSES :/LICENSE :/THIRD_PARTY_NOTICES.md :/scripts/build-tokenlist.js :/scripts/utils/safe-json.js` all succeed (those
+:/schemas :/registry ':/assets/*.png' ':/assets/*.jpg' ':/assets/*.jpeg' ':/assets/*.webp' :/LICENSES :/scripts/release :/LICENSE :/THIRD_PARTY_NOTICES.md
+:/scripts/build-tokenlist.js :/scripts/utils/safe-json.js` all succeed (those
 paths are the ones the workflow's change check reads; `:/` makes them start at the repository root
 from any folder). A push run releases the tip of `main`, so its commit is on that first-parent line. A push
 after the merge, before its run read `main`, is released instead and already contains the merge. A
@@ -991,9 +995,10 @@ dependencies and no `scripts/`.
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) for full text. It does not cover a source file whose
-SPDX header names another licence; third-party sources and their licences are listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the texts in [LICENSES/](LICENSES/).
+MIT License - see [LICENSE](LICENSE) for full text. It is not offered for the files that
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists as coming from other projects, whatever
+their SPDX line says, nor for any source file whose SPDX header names another licence. That page
+gives each file's origin and licence, with the texts in [LICENSES/](LICENSES/).
 
 Copyright © 2025 VinuChain Community
 
