@@ -191,7 +191,7 @@ function viemChain(chain) {
 }
 
 // Registry text placed inside a generated JSDoc comment: a `*/` in a schema-valid name or URL would
-// end the comment early and break the build (Neon substitute R8 3).
+// end the comment early and break the build.
 const docText = (value) => String(value).replace(/\*\//g, '*\\/');
 
 function chainsModule(model) {
@@ -469,18 +469,12 @@ const RESERVED = new Set(('break case catch class const continue debugger defaul
   'while with yield let static implements interface package private protected public await arguments eval').split(' '));
 
 // The names a generated module's top-level statements export, read from TypeScript's parse of it, so text
-// inside a comment or string (a registry name with a line break, Neon substitute R10 2) is never counted.
+// inside a comment or string (a registry name with a line break) is never counted.
 function exportedNames(source, file) {
   const ts = require('typescript');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
   const names = [];
   for (const statement of tree.statements) {
-    if (ts.isExportDeclaration(statement)) {
-      if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
-        for (const element of statement.exportClause.elements) names.push(element.name.text);
-      }
-      continue;
-    }
     const modifiers = ts.canHaveModifiers(statement) ? ts.getModifiers(statement) || [] : [];
     if (!modifiers.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
     if (ts.isVariableStatement(statement)) {
@@ -492,12 +486,8 @@ function exportedNames(source, file) {
   return names;
 }
 
-// Chain keys become `export const` bindings in chains.mts, re-exported from the package root beside every
-// other module's exports, so a schema-valid key can still break the build: a reserved word (`class`), a name
-// chains.mts itself declares (`getChain`), or one another root module exports (`tokens`) (Neon substitute
-// R9 3). Returns one message per problem; `validate:package` and the build both report them.
 // ABI module paths a project's `abis/<slug>.mts` must not take, compared case-insensitively (Windows and
-// macOS checkouts): `index` is the shared `abis` namespace (Neon substitute R12 1).
+// macOS checkouts): `index` is the shared `abis` namespace.
 const RESERVED_ABI_FILES = new Set(['index']);
 
 function abiPathProblems(model) {
@@ -514,6 +504,10 @@ function abiPathProblems(model) {
   return problems;
 }
 
+// Chain keys become `export const` bindings in chains.mts, re-exported from the package root beside every
+// other module's exports, so a schema-valid key can still break the build: a reserved word (`class`), a name
+// chains.mts itself declares (`getChain`), or one another root module exports (`tokens`). Project slugs and
+// ABI names can clash too. Returns one message per problem; `validate:package` and the build both report them.
 function bindingProblems(model) {
   // A path collision overwrites a generated module, so nothing below can be read from the output.
   const paths = abiPathProblems(model);
@@ -531,8 +525,8 @@ function bindingProblems(model) {
     if (where.length > 1) problems.push(`chain ${chain.id}: key "${chain.key}" collides with another export of the package root (${where.join(', ')})`);
   }
   // Project slugs become `<slug>Contracts` in contracts.mts and `abis.<slug>` namespaces: a schema-valid slug
-  // that starts with a digit (`3d-nft`), or two slugs that give one name (`a-1`, `a1`), would not compile
-  // (Neon substitute R11 1). So would two ABI files of one project whose names give one `<name>Abi`.
+  // that starts with a digit (`3d-nft`), or two slugs that give one name (`a-1`, `a1`), would not
+  // compile. Nor would two ABI files of one project whose names give one `<name>Abi`.
   const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
   const bySlugName = new Map();
   for (const slug of new Set([...Object.keys(model.projects), ...Object.keys(model.abis)])) {
@@ -591,26 +585,22 @@ function compile(srcDir, outDir) {
   });
 }
 
-// Always writes build/registry-ts and lib/ under root: both are deleted and recreated.
-function buildPackage({ root = ROOT } = {}) {
-  const schemaErrors = checkSchemas(root);
+// Always writes build/registry-ts and lib/ under the repository root: both are deleted and recreated.
+function buildPackage() {
+  const schemaErrors = checkSchemas(ROOT);
   if (schemaErrors.length) {
-    const err = new Error(`registry JSON fails its schemas:\n  ${schemaErrors.join('\n  ')}`);
-    err.errors = schemaErrors;
-    throw err;
+    throw new Error(`registry JSON fails its schemas:\n  ${schemaErrors.join('\n  ')}`);
   }
-  const model = loadRegistry(root);
-  const errors = [...checkRegistry(model, root), ...bindingProblems(model)];
+  const model = loadRegistry(ROOT);
+  const errors = [...checkRegistry(model, ROOT), ...bindingProblems(model)];
   if (errors.length) {
-    const err = new Error(`registry failed package checks:\n  ${errors.join('\n  ')}`);
-    err.errors = errors;
-    throw err;
+    throw new Error(`registry failed package checks:\n  ${errors.join('\n  ')}`);
   }
-  const src = path.join(root, 'build', 'registry-ts');
-  const out = path.join(root, 'lib');
+  const src = path.join(ROOT, 'build', 'registry-ts');
+  const out = path.join(ROOT, 'lib');
   writeTree(src, generateSources(model));
   compile(src, out);
-  return { model, srcDir: src, outDir: out };
+  return { model, outDir: out };
 }
 
 function main() {
@@ -618,7 +608,7 @@ function main() {
   const contractCount = Object.values(model.projects).reduce((n, p) => n + p.contracts.length, 0);
   const abiCount = Object.values(model.abis).reduce((n, a) => n + Object.keys(a).length, 0);
   // A diagnostic, on stderr: `npm pack --json` runs this through prepare and prepack, and its
-  // stdout must be only the JSON manifest (Neon substitute R1 5).
+  // stdout must be only the JSON manifest.
   console.error(
     `Built @vinu/registry into ${path.relative(process.cwd(), out) || '.'}: ` +
       `${model.chains.length} chains, ${model.tokens.length} tokens, ${model.blacklistedTokens.length} blacklisted, ${model.external.tokens.length} external tokens, ` +
