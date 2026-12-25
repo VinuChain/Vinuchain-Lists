@@ -103,6 +103,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   endings and the npm dependencies (OpenZeppelin 3.4.2, v3-core 1.0.1) as published (the
   metadata hash depends on them), it reproduces the deployed runtime code byte for byte.
   `vinuswapDeployments['legacy-2024-06'].controller` is now set.
+- VinuChain core rows the staking and payback pages read: SFC and StakerInfo on testnet,
+  StakerInfo on mainnet, the mainnet Quota/Payback V1 proxy and implementation
+  (`legacy-2024-05`), the superseded testnet QuotaContractV2 (`legacy-2026-05`, artifact
+  `QuotaContractV2Legacy202605`) and the testnet ERC-4337 EntryPoint v0.7, with sources and
+  evidence in `contracts/vinuchain/README.md`.
+- Optional `deployBlock` on contract entries (the creation transaction's block), passed through
+  to the package; set on both active QuotaContractV2 rows.
 
 ### Changed
 

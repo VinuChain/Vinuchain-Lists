@@ -29,6 +29,45 @@ describe('@vinu/registry package', function () {
   const model = loadRegistry(ROOT);
 
   describe('loader', () => {
+    it('lists the staking and chain rows the landing reads (#133)', () => {
+      const rows = model.projects.vinuchain.contracts;
+      const row = (name, chainId, generation = 'current') =>
+        rows.filter(c => c.name === name && c.chainId === chainId && c.generation === generation);
+      for (const [chainId, address] of [
+        [207, '0xb914a0b16111BaB228ae6214e6E1FD4a5EaE877C'],
+        [206, '0x6b39bcd174DddF5A17d065822BDC43353eB6112A'],
+      ]) {
+        const [info] = row('StakerInfo', chainId);
+        expect(info.address).to.equal(address);
+        expect(info.codeHash).to.equal('0xf3e1867d3e6e8e16196a59be838a510eabf05d5fe7081733d32fafc20171f9c5');
+      }
+      // SFC: the same cycle-165 code on both chains.
+      expect(row('SFC', 206)[0].codeHash).to.equal(row('SFC', 207)[0].codeHash);
+      // Mainnet Quota V1: tagged by deployment month (its creation blocks are in 2024-05).
+      const [proxy] = row('OptimizedTransparentUpgradeableProxy', 207, 'legacy-2024-05');
+      expect(proxy.address).to.equal('0x1c4269fBBD4a8254F69383eeF6aF720bCD0aCda6');
+      expect(proxy.implCodeHash).to.equal(row('QuotaContract', 207, 'legacy-2024-05')[0].codeHash);
+      // The superseded testnet PaybackV2 has its own artifact and generation.
+      const [old] = row('QuotaContractV2', 206, 'legacy-2026-05');
+      expect(old.artifact).to.equal('QuotaContractV2Legacy202605');
+      expect(model.abis.vinuchain.QuotaContractV2Legacy202605.map(e => e.name)).to.not.include('unstakeFor');
+      expect(row('EntryPoint', 206)).to.have.length(1);
+      expect(row('EntryPoint', 207)).to.have.length(0);
+    });
+
+    it('carries deployBlock only where it is recorded', () => {
+      const withBlock = Object.values(model.projects)
+        .flatMap(p => p.contracts)
+        .filter(c => c.deployBlock !== undefined)
+        .map(c => [c.name, c.chainId, c.deployBlock]);
+      expect(withBlock).to.deep.equal([
+        ['QuotaContractV2', 206, 1459977],
+        ['QuotaContractV2', 207, 14616227],
+      ]);
+      const sfc = model.projects.vinuchain.contracts.find(c => c.name === 'SFC');
+      expect(sfc).to.not.have.property('deployBlock');
+    });
+
     it('loads one token per tokens/0x* directory, all verified', () => {
       const dirs = fs.readdirSync(path.join(ROOT, 'tokens')).filter(d => d.startsWith('0x'));
       expect(model.tokens).to.have.length(dirs.length);
@@ -1122,9 +1161,12 @@ module.exports = fakeFetch;
 
     it('keeps superseded deployments out of the current generation', () => {
       // Testnet quota: only PaybackV2 is current; the 2024-04 proxy and implementation are legacy.
-      expect(lib.getContracts('vinuchain', { chainId: 206, generation: 'current' }).map(c => c.name)).to.deep.equal([
-        'QuotaContractV2',
-      ]);
+      const currentTestnet = lib.getContracts('vinuchain', { chainId: 206, generation: 'current' }).map(c => c.name);
+      expect(currentTestnet.filter(n => /Quota|Payback/.test(n))).to.deep.equal(['QuotaContractV2']);
+      // The superseded 2026-05 testnet V2 stays out of the current generation.
+      expect(lib.getContracts('vinuchain', { chainId: 206, generation: 'legacy-2026-05' }).map(c => c.name)).to.include(
+        'QuotaContractV2'
+      );
       // VNS: the pause-enabled controller is current; the pre-F3 one is legacy.
       expect(lib.getContract('vns', 'VNSRegistrarController', { chainId: 206 }).address).to.equal(
         '0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695'

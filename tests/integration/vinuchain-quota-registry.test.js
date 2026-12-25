@@ -160,14 +160,27 @@ describe("VinuChain quota registry receiver metadata", () => {
     const info = readJson("contracts/vinuchain/info.json");
     const v2Abi = readJson("contracts/vinuchain/QuotaContractV2_abi.json");
     const v2Source = readText("contracts/vinuchain/QuotaContractV2.sol");
-    const v2 = getContract(info, "QuotaContractV2");
+    const v2 = info.contracts.find(
+      (entry) =>
+        entry.name === "QuotaContractV2" &&
+        entry.chainId === 206 &&
+        (entry.generation || "current") === "current",
+    );
 
-    expect(
-      info.contracts.find(
-        (entry) =>
-          entry.address.toLowerCase() === KNOWN_BUG_PAYBACK_V2.toLowerCase(),
-      ),
-    ).to.equal(undefined);
+    // The superseded 2026-05-14 deployment is listed only as a legacy row with its own
+    // artifact, never as the current generation and never bound to the V2 artifacts.
+    const superseded = info.contracts.filter(
+      (entry) =>
+        entry.address.toLowerCase() === KNOWN_BUG_PAYBACK_V2.toLowerCase(),
+    );
+    expect(superseded).to.have.length(1);
+    expect(superseded[0].generation).to.equal("legacy-2026-05");
+    expect(superseded[0].artifact).to.equal("QuotaContractV2Legacy202605");
+    const supersededAbi = readJson(
+      "contracts/vinuchain/QuotaContractV2Legacy202605_abi.json",
+    );
+    expect(hasUnstakeFor(supersededAbi)).to.equal(false);
+    expect(hasGetFundedStake(supersededAbi)).to.equal(false);
     expect(v2).to.exist;
     expect(v2.address).to.equal(CORRECTED_PAYBACK_V2);
     expect(v2.artifact).to.equal("QuotaContractV2");

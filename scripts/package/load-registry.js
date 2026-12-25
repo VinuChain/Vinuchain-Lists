@@ -88,6 +88,7 @@ function loadProjects(root) {
           codeHash: c.codeHash,
         };
         if (c.implCodeHash) contract.implCodeHash = c.implCodeHash;
+        if (c.deployBlock !== undefined) contract.deployBlock = c.deployBlock;
         return contract;
       }),
     };
