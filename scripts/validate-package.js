@@ -42,11 +42,12 @@
  *                                             of gas, is an error on that token. Every RPC of a
  *                                             chain failing or rate-limiting is a warning that
  *                                             says which, or an error when every failure is a
- *                                             refusal (a JSON-RPC error that is not a rate limit,
- *                                             or an HTTP 4xx). With EXTERNAL_TOKENS_BASE, the path
- *                                             of that file before the change being checked, a row
- *                                             or RPC URL the change adds or edits that cannot be
- *                                             read is an error too.
+ *                                             JSON-RPC error that is not a rate limit. With
+ *                                             REGISTRY_BASE, a folder holding tokens/, contracts/
+ *                                             and registry/ as they were before the change being
+ *                                             checked, a row, RPC URL or explorer URL the change
+ *                                             adds or edits that an outage leaves unread is an
+ *                                             error on every chain.
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
@@ -66,7 +67,7 @@ const {
   checkRegistry, checkRegistryLive, checkExplorersLive, checkExternalTokensLive, checkSchemas,
 } = require('./validators/package-validator');
 const { bindingProblems } = require('./package/build-package');
-const { safeReadJSON } = require('./utils/safe-json');
+const { changesSince } = require('./utils/registry-rows');
 const { collectUnchecked } = require('./utils/unchecked');
 const { NOT_A_REGISTRY_ERROR } = require('./validators/onchain-validator');
 
@@ -89,14 +90,13 @@ async function main() {
   const liveModel = loadRegistry(ROOT);
   const warn = line => console.warn(`WARN ${line}`);
   const collect = collectUnchecked();
-  const report = { log: line => console.log(line), warn, unchecked: line => { warn(line); collect(line); } };
+  const report = { log: line => console.log(line), warn, unchecked: line => { warn(line); collect(line); }, isNew: changesSince(process.env.REGISTRY_BASE, ROOT) };
   const liveErrors = await checkRegistryLive(liveModel, report);
   console.log('\nExplorers (read-only): each site, its coinsupply and its REST API stats:');
   liveErrors.push(...await checkExplorersLive(liveModel, report));
   console.log('\nExternal-chain tokens (read-only): code hash, symbol, name, decimals and EIP-1967 slot:');
   try {
-    const base = process.env.EXTERNAL_TOKENS_BASE ? safeReadJSON(process.env.EXTERNAL_TOKENS_BASE) : undefined;
-    liveErrors.push(...await checkExternalTokensLive(liveModel, { ...report, base }));
+    liveErrors.push(...await checkExternalTokensLive(liveModel, report));
   } catch (e) {
     // Keep what the VinuChain checks found (they finished): printed before the failure.
     if (e && typeof e === 'object') {

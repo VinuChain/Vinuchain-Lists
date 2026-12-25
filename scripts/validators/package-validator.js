@@ -44,13 +44,16 @@
  * from one that does (falling back to the next when one fails partway): code hash, symbol(),
  * name(), decimals() and its EIP-1967 slot must match the row. An unreachable RPC, or every RPC
  * failing, is a warning (another chain's outage is not a registry error, nor is its rate limit),
- * except when every failure on that chain is a refusal (a JSON-RPC error that is not a rate limit,
- * or an HTTP 4xx), or when the change being checked adds or edits the row: then it is an error.
+ * except when every failure on that chain is a JSON-RPC error that is not a rate limit: then it is
+ * an error.
+ *
+ * In all three, `options.isNew(key)` says whether the change being checked adds or edits a row or
+ * URL (utils/registry-rows.js). This is its only live check, so an outage that leaves it unread is
+ * an error on every chain.
  */
 
 const fs = require('fs');
 const path = require('path');
-const { isDeepStrictEqual } = require('util');
 const Ajv = require('ajv');
 const addFormats = require('ajv-formats');
 const { getAddress, Fragment, id: keccakId, AbiCoder, keccak256, getCreate2Address } = require('ethers');
@@ -58,6 +61,7 @@ const { getAddress, Fragment, id: keccakId, AbiCoder, keccak256, getCreate2Addre
 const { safeReadJSON } = require('../utils/safe-json');
 const { validateURL, validateURLs } = require('../utils/url-validator');
 const { CURRENT } = require('../package/load-registry');
+const { rowKey } = require('../utils/registry-rows');
 
 const MAINNET = 207;
 const TESTNET = 206;
@@ -552,7 +556,7 @@ function checkRegistry(model, root) {
 
 // --- live ---------------------------------------------------------------
 
-// Ends an error about a listed RPC URL that failed: the URL itself may be what is wrong.
+// Ends an error about a listed URL that failed: the URL itself may be what is wrong.
 const CHECK_THE_URL = '. If the URL is right, this is not an error in the registry: re-run the check.';
 
 const DEFAULT_TICK_SPACING = keccakId('defaultTickSpacing(address,uint24)').slice(0, 10);
@@ -569,6 +573,7 @@ async function checkRegistryLive(model, options = {}) {
   const log = options.log || (() => {});
   const warn = options.warn || (line => log(`WARN ${line}`));
   const unchecked = options.unchecked || warn; // for a warning about something left unchecked
+  const isNew = options.isNew || (() => false);
 
   // Error reporting has one mechanism (#131 review): every check below pushes into `errors`, and
   // `checking` names what is being checked. Any exception that ends the run gets both attached
@@ -595,44 +600,43 @@ async function checkRegistryLive(model, options = {}) {
     // URL pointing at mainnet). Any failure on mainnet is an error; on another chain an
     // endpoint answering the wrong chain or a malformed value, still rate-limited after the
     // retries or refusing (a JSON-RPC error or an HTTP 4xx), is an error and an unreachable one a
-    // warning (testnet outages are not registry errors).
+    // warning (testnet outages are not registry errors), unless the change being checked adds it.
     for (const chain of model.chains) {
       for (const rpc of chain.rpcUrls || []) {
         try {
           await onchain.probeEndpoint(rpc, chain.id, fetchImpl, timeoutMs);
           log(`ok   rpc ${rpc} (chain ${chain.id})`);
         } catch (e) {
-          if (chain.id === MAINNET || !onchain.isOutage(e)) errors.push(`chain ${chain.id} rpcUrl ${rpc}: ${e.message}${e.rpcFailure ? CHECK_THE_URL : ''}`);
+          if (chain.id === MAINNET || !onchain.isOutage(e) || isNew(rowKey(chain.id, rpc))) errors.push(`chain ${chain.id} rpcUrl ${rpc}: ${e.message}${e.rpcFailure ? CHECK_THE_URL : ''}`);
           else unchecked(`chain ${chain.id} rpcUrl ${rpc} unreachable: ${e.message}`);
         }
       }
     }
 
-    // How far checkRows got, for a message about the rows it did not reach.
-    let rowsLeft = '';
+    // The contract rows on one chain, as { slug, contract }.
+    const rowsOn = chain => [
+      ...Object.entries(chain.contracts || {}).map(([key, c]) => ({ slug: 'chains', contract: { name: key, chainId: chain.id, ...c } })),
+      ...Object.entries(model.projects).flatMap(([slug, p]) => p.contracts.filter(c => c.chainId === chain.id).map(contract => ({ slug, contract }))),
+    ];
+    // The rows checkRows has not finished, for a message about where it stopped.
+    let rowsLeft = [];
 
     // Each contract row's code (and codeHash pins) and its ABI's selectors, on one chain.
     const checkRows = async (rpcUrl, chain) => {
-      const rows = [];
-      for (const [key, c] of Object.entries(chain.contracts || {})) {
-        rows.push({ slug: 'chains', contract: { name: key, chainId: chain.id, ...c } });
-      }
-      for (const [slug, p] of Object.entries(model.projects)) {
-        for (const c of p.contracts) if (c.chainId === chain.id) rows.push({ slug, contract: c });
-      }
+      const rows = rowsOn(chain);
       // A deployBlock is where a consumer starts scanning the contract's logs. It can only be
       // checked against the chain head here (a creation receipt needs the transaction hash,
       // and the public RPC no longer serves old state); the creation evidence for each value
       // is recorded next to the rows (contracts/vinuchain/README.md).
       let head;
-      rowsLeft = `${rows.length} of ${rows.length}`;
+      rowsLeft = rows;
       if (rows.some(r => r.contract.deployBlock !== undefined)) {
         checking = `the chain ${chain.id} head block`;
         await pace();
         head = await onchain.blockNumber(rpcUrl, fetchImpl, timeoutMs);
       }
       for (const [i, { slug, contract }] of rows.entries()) {
-        rowsLeft = `${rows.length - i} of ${rows.length}`;
+        rowsLeft = rows.slice(i);
         checking = `${slug}/${contract.name} ${contract.address}`;
         const beforeRow = errors.length;
         if (contract.deployBlock !== undefined && !(contract.deployBlock <= head)) {
@@ -844,20 +848,28 @@ async function checkRegistryLive(model, options = {}) {
     // which must not read as a pass (Codex review of #131, 6).
     if (!testnet && testnetRows) errors.push(`registry/chains.json has no chain ${TESTNET}, but contract rows are on it`);
     if (testnet) {
-      const outage = (line, e) => (strictTestnet || !onchain.isOutage(e) ? errors.push(`${line}. ${onchain.NOT_A_REGISTRY_ERROR}`) : unchecked(line));
+      const outage = (line, e, rows) => {
+        if (strictTestnet || !onchain.isOutage(e)) {
+          errors.push(`${line}. ${onchain.NOT_A_REGISTRY_ERROR}`);
+          return;
+        }
+        unchecked(line);
+        const mine = rows.filter(({ slug, contract: c }) => isNew(rowKey(c.chainId, `${slug}/${c.name}`, c.address)));
+        if (mine.length) errors.push(onchain.unreadChange(`chain ${TESTNET}`, mine.map(r => `${r.slug}/${r.contract.name}`)));
+      };
       let testnetUrl;
       try {
         testnetUrl = await onchain.resolveCheckedRpc(TESTNET, fetchImpl, timeoutMs);
       } catch (e) {
         if (e.badAnswer) errors.push(`chain ${TESTNET}: ${e.message}`);
-        else outage(`chain ${TESTNET} contract rows not checked: ${e.message}`, e);
+        else outage(`chain ${TESTNET} contract rows not checked: ${e.message}`, e, rowsOn(testnet));
       }
       if (testnetUrl) {
         try {
           await checkRows(testnetUrl, testnet);
         } catch (e) {
           if (!e.rpcFailure) throw e;
-          outage(`chain ${TESTNET} check stopped at ${checking}; it and the rows after it were not checked (${rowsLeft}): ${e.message}`, e);
+          outage(`chain ${TESTNET} check stopped at ${checking}; it and the rows after it were not checked (${rowsLeft.length} of ${rowsOn(testnet).length}): ${e.message}`, e, rowsLeft);
         }
       }
     }
@@ -896,6 +908,7 @@ async function checkExplorersLive(model, options = {}) {
   const retryBaseMs = options.retryBaseMs === undefined ? onchain.DEFAULT_RETRY_BASE_MS : options.retryBaseMs;
   const log = options.log || (() => {});
   const unchecked = options.unchecked || options.warn || (line => log(`WARN ${line}`));
+  const isNew = options.isNew || (() => false);
   const errors = [];
   const get = async (url) => {
     const retry = (res, attempt, reason) => onchain.waitToRetry(res, attempt, {
@@ -921,27 +934,28 @@ async function checkExplorersLive(model, options = {}) {
   for (const chain of model.chains) {
     for (const explorer of chain.blockExplorers) {
       const checks = [
-        [`${explorer.url}/`, () => true, 'the site'],
-        [`${explorer.apiUrl}?module=stats&action=coinsupply`, (body) => {
+        [explorer.url, `${explorer.url}/`, () => true, 'the site'],
+        [explorer.apiUrl, `${explorer.apiUrl}?module=stats&action=coinsupply`, (body) => {
           const value = JSON.parse(body);
           return typeof value === 'number' && Number.isFinite(value);
         }, 'a bare JSON number'],
-        [`${explorer.restApiUrl}/stats`, (body) => {
+        [explorer.restApiUrl, `${explorer.restApiUrl}/stats`, (body) => {
           const value = JSON.parse(body);
           return value !== null && typeof value === 'object' && !Array.isArray(value);
         }, 'a JSON object'],
       ];
       // A testnet outage is not a registry error (as for its RPCs): unreachable or a 5xx after the
-      // retries is a warning there, an error under strictTestnet.
-      const lenient = chain.id !== MAINNET && !strictTestnet;
-      for (const [url, shapeOk, shape] of checks) {
+      // retries is a warning there, an error under strictTestnet or for a URL the change being
+      // checked adds.
+      for (const [listed, url, shapeOk, shape] of checks) {
+        const lenient = chain.id !== MAINNET && !strictTestnet && !isNew(rowKey(chain.id, listed));
         const label = `chain ${chain.id} explorer ${url}`;
         let res;
         try {
           res = await get(url);
         } catch (e) {
           const line = `${label}: unreachable: ${e.message}`;
-          if (lenient) unchecked(line); else errors.push(line);
+          if (lenient) unchecked(line); else errors.push(`${line}${CHECK_THE_URL}`);
           continue;
         }
         if (lenient && res.status >= 500) {
@@ -953,7 +967,7 @@ async function checkExplorersLive(model, options = {}) {
           continue;
         }
         if (res.status !== 200) {
-          errors.push(`${label}: answered ${res.status}${res.location ? ` (redirect to ${res.location})` : ''}, expected 200 with no redirect`);
+          errors.push(`${label}: answered ${res.status}${res.location ? ` (redirect to ${res.location})` : ''}, expected 200 with no redirect${res.status >= 500 ? CHECK_THE_URL : ''}`);
           continue;
         }
         let ok = false;
@@ -978,9 +992,10 @@ async function checkExplorersLive(model, options = {}) {
 // that goes wrong is the RPC's and is tagged `transport`, so the caller can try another RPC:
 // unreachable, a timeout, a status that is not a 2xx, a body that is not a JSON-RPC object, a
 // result that is missing or not well-formed hex (32 bytes for a storage slot), or any other
-// JSON-RPC error. Replies are read and retried as the VinuChain RPC client does (classifyReply). A
-// refusal (a JSON-RPC error that is not a rate limit, or an HTTP 4xx) is also tagged `nodeError`:
-// when every RPC fails that way, the caller reports an error rather than an outage. A rate limit
+// JSON-RPC error. Failures are read and retried as the VinuChain RPC client does (classifyReply). A
+// JSON-RPC error that is not a rate limit is also tagged `nodeError`: when every RPC fails that way,
+// the caller reports an error rather than an outage. An HTTP 4xx without one is not: a firewall in
+// front of another chain's public RPCs must not block a change here. A rate limit
 // that outlasts the retries is tagged `rateLimited`, so the caller can say so.
 const RESULT_SHAPE = {
   eth_chainId: /^0x[0-9a-f]+$/i,
@@ -1012,7 +1027,7 @@ async function externalRpcOnce(url, method, params, fetchImpl, timeoutMs) {
     });
     text = await res.text();
   } catch (e) {
-    throw transport(e && e.name === 'TimeoutError' ? `${method} timed out after ${timeoutMs}ms` : String(e && e.message));
+    throw transport(e && e.name === 'TimeoutError' ? `${method} timed out after ${timeoutMs}ms` : String(e && e.message), { retry: true, reason: String(e && e.message) });
   }
   const { kind, reason, retry, error, body } = require('./onchain-validator').classifyReply(res.status, text, method);
   if (kind) {
@@ -1023,7 +1038,7 @@ async function externalRpcOnce(url, method, params, fetchImpl, timeoutMs) {
       message = `${method}: RPC error ${standard ? `${code}: ` : ''}${standard ? text2 : String(text2).slice(0, 120)}${typeof data === 'string' && data ? ` (${data.slice(0, 120)})` : ''}`;
     }
     if (kind === 'execution') throw new Error(message);
-    throw transport(message, { retry, reason, response: res, rateLimited: kind === 'rateLimit', nodeError: kind === 'refusal' });
+    throw transport(message, { retry, reason, response: res, rateLimited: kind === 'rateLimit', nodeError: kind === 'refusal' && Boolean(error) });
   }
   if (body === null || typeof body !== 'object' || Array.isArray(body)) throw transport(`${method}: response is not a JSON-RPC object`);
   const shape = RESULT_SHAPE[method] || HEX_DATA;
@@ -1041,10 +1056,8 @@ const ERC20_READS = { symbol: '0x95d89b41', name: '0x06fdde03', decimals: '0x313
 // from the next, with a warning, and when none is left the tokens not yet checked are named in a
 // warning that says why (another chain's outage or rate limit is not a registry error, and must not
 // block a change here), or in an error when every failure on that chain, at the chain ID probe or
-// reading any token, was a refusal (see externalRpc: an RPC that refuses is not an outage). With
-// `options.base`, the file's contents before the change being checked, a token row or RPC URL the
-// change adds or edits must be read: this is its only on-chain check, so leaving it unread is an
-// error whatever the reason. For each token, its code hash, symbol(),
+// reading any token, was a refusal (see externalRpc: an RPC that refuses is not an outage). For
+// each token, its code hash, symbol(),
 // name() and decimals() must equal the row, and its EIP-1967 implementation slot must be zero
 // unless the row pins the implementation's code as implCodeHash. A mismatch, missing code, a
 // failed execution (see externalRpc) or an undecodable answer is an error on that token.
@@ -1054,9 +1067,7 @@ async function checkExternalTokensLive(model, options = {}) {
   const log = options.log || (() => {});
   const warn = options.warn || (line => log(`WARN ${line}`));
   const unchecked = options.unchecked || warn; // for a warning about something left unchecked
-  const { base } = options;
-  const isNewToken = t => Boolean(base) && !base.tokens.some(b => isDeepStrictEqual(b, t));
-  const isNewUrl = (chainId, url) => Boolean(base) && !base.chains.some(c => c.id === chainId && c.rpcUrls.includes(url));
+  const isNew = options.isNew || (() => false);
   const errors = [];
   const rpc = (url, method, params) => externalRpc(url, method, params, fetchImpl, timeoutMs);
 
@@ -1090,8 +1101,8 @@ async function checkExternalTokensLive(model, options = {}) {
         return;
       }
       unchecked(line);
-      const mine = list.filter(isNewToken);
-      if (mine.length) errors.push(`external chain ${chain.id} (${chain.name}): this change adds or edits ${symbols(mine)}, which could not be read, and nothing else checks such a row on chain: re-run the check`);
+      const mine = list.filter(t => isNew(rowKey(t.chainId, t.symbol, t.address)));
+      if (mine.length) errors.push(onchain.unreadChange(`external chain ${chain.id} (${chain.name})`, mine.map(t => t.symbol)));
     };
     for (const candidate of chain.rpcUrls) {
       try {
@@ -1107,7 +1118,7 @@ async function checkExternalTokensLive(model, options = {}) {
         chainFailures.push(e);
         kinds.add(kindOf(e));
         const line = `external chain ${chain.id} rpcUrl ${candidate} ${kindOf(e)}: ${e.message}`;
-        if (isNewUrl(chain.id, candidate)) errors.push(`${line}. This change adds this URL${CHECK_THE_URL}`);
+        if (isNew(rowKey(chain.id, candidate))) errors.push(`${line}. This change adds this URL${CHECK_THE_URL}`);
         else unchecked(line);
       }
     }

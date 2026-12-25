@@ -59,9 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `validate:package:live` checks that every listed RPC answers its chain's ID, then reads each
   token's code hash, `symbol()`, `name()`, `decimals()` and EIP-1967 slot (a proxy needs
   `implCodeHash`), moving to the next RPC when one fails partway (every RPC of a chain failing
-  is a warning, or an error when every failure is a JSON-RPC error that is not a rate limit or an
-  HTTP 4xx, or when the pull request adds or edits the unread row; a failed execution such as a
-  revert, an invalid opcode or out of gas is an error on that token).
+  is a warning, or an error when every failure is a JSON-RPC error that is not a rate limit, or
+  when the pull request adds or edits the unread row; a failed execution such as a revert, an
+  invalid opcode or out of gas is an error on that token).
 - `@vinu/registry` package: typed, tree-shakeable ESM (`lib/*.mjs` + `.d.mts`) generated
   from the JSON sources by `npm run build`. Exports chain metadata, verified tokens with
   status, the token blacklist, contract addresses per product and generation, `as const`
@@ -198,20 +198,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails both checks as well, unless the error is a failed execution such as a revert, and so does a
   testnet explorer that still answers 429. The release and npm publish workflows run the same
   checks, so it holds those back too. A testnet RPC that cannot be reached is still a warning,
-  which now names the entries not checked, also when it stops partway.
-- The live checks also retry a JSON-RPC rate limit, any HTTP 5xx, a body that is not JSON and
-  server-side JSON-RPC errors such as -32603, on every chain, and log each retry to stderr as a
+  which now names the entries not checked.
+- A testnet RPC that stops answering partway through `validate:onchain` is now that warning too. It
+  used to be an error on each entry left, which failed a release or an npm publish; now they go ahead.
+- The live checks also retry a timeout, a dropped connection, a JSON-RPC rate limit, any HTTP 5xx, a
+  body that is not JSON and server-side JSON-RPC errors such as -32603, on every chain. They follow
+  a server's `Retry-After` for up to 30 seconds instead of 5, and log each retry to stderr as a
   `RETRY` line with the method, the server's origin, the reason and the delay.
   `validate:onchain` stops a chain at its first RPC failure that outlasts them, and says how many
   entries were not checked. `ONCHAIN_RPC_MAX_RETRIES`, `ONCHAIN_RPC_RETRY_BASE_MS` and
   `ONCHAIN_RPC_TIMEOUT_MS` must be whole numbers.
-- `validate:onchain` falls back from `symbol()` to `name()` only when `symbol()` fails on chain or
-  returns nothing, always with a warning. A `symbol()` that could not be read used to fall back too,
-  and an empty one did so silently.
-- A token on another chain that could not be read is still a warning, which now says why, but an
-  error when the pull request adds or edits its row or RPC URL. What an outage left unchecked is now
-  a warning annotation on the run, and the pull request comment lists it instead of saying that
-  everything passed.
+- `validate:onchain` now compares a token's `name()` too, not only when `symbol()` gives nothing, and
+  a mismatch is an error. A token with a value for only one of them is accepted on that one, always
+  with a warning. A `symbol()` that could not be read used to be passed over, and an empty one
+  without a message.
+- An outage that leaves a row, RPC URL or explorer URL unread is an error when the pull request adds
+  or edits it, on every chain. Otherwise a token on another chain that could not be read is still a
+  warning, which now says why. What was left unchecked is now a warning annotation on the run, and
+  the pull request comment lists it instead of saying that everything passed.
 - `capture:codehashes` retries like the live checks, and exits 1 when it leaves an entry without a
   current pin, unless a testnet outage left that entry as it was. It used to exit 0 after a failed
   read, on mainnet too (issue #167).

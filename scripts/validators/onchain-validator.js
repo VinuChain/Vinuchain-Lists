@@ -32,10 +32,10 @@
  *
  * Because of this, ERC-20 tokens ALWAYS require a cleanly-decoded symbol()
  * match to establish per-instance identity — codeHash alone is not sufficient
- * for tokens. name() is the fallback only when symbol() fails on chain (such as
- * a revert) or returns nothing, and that is always a warning. If name() does not
- * cleanly decode to the expected name either, that is a HARD ERROR even when a
- * codeHash matches.
+ * for tokens. name() must match too. A token with a value for only one of them
+ * (the other fails on chain, such as a revert, or returns nothing) is accepted on
+ * that one, with a warning, and reported as not fully checked. A token with a
+ * value for neither is a HARD ERROR even when a codeHash matches.
  * decimals() remains a hard check throughout.
  *
  * For proxies: for every token and contract entry, the validator reads the
@@ -68,6 +68,7 @@ const {
   RPC_URLS_BY_CHAIN_ID,
 } = require('../utils/constants');
 const { rpcOrigin, hideRpcUrl, hideRpcUrlInError } = require('../utils/rpc-origin');
+const { rowKey } = require('../utils/registry-rows');
 
 // ERC-20 read selectors (computed once; avoids pulling a full ABI/ethers
 // Interface just for the constant 4-byte selectors).
@@ -103,8 +104,16 @@ const REQUEST_FAULT_CODES = new Set([-32600, -32601, -32602]);
 const DEFAULT_MAX_RETRIES = wholeNumberSetting('ONCHAIN_RPC_MAX_RETRIES', 3);
 const DEFAULT_RETRY_BASE_MS = wholeNumberSetting('ONCHAIN_RPC_RETRY_BASE_MS', 250);
 const MAX_RETRY_DELAY_MS = 5_000;
+// A server's Retry-After is followed up to this. Every RPC and explorer URL being rate-limited with
+// it at once still ends within the workflows' job time limits.
+const MAX_RETRY_AFTER_MS = 30_000;
 // Ends a message about entries an RPC failure left unchecked.
 const NOT_A_REGISTRY_ERROR = 'This is an RPC failure, not an error in the registry: re-run the check.';
+
+/** The error for rows the change being checked adds or edits that an outage left unread. */
+function unreadChange(chain, names) {
+  return `${chain}: this change adds or edits ${names.join(', ')}, which could not be read, and nothing else checks such a row on chain: re-run the check`;
+}
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -117,7 +126,7 @@ function retryDelayMs(response, attempt, baseMs) {
   if (retryAfter !== null) {
     const seconds = Number(retryAfter);
     if (Number.isFinite(seconds) && seconds >= 0) {
-      return Math.min(seconds * 1000, MAX_RETRY_DELAY_MS);
+      return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
     }
   }
   return Math.min(baseMs * (2 ** attempt), MAX_RETRY_DELAY_MS);
@@ -167,7 +176,7 @@ function isOutage(error) {
 /** Waits before retry number `attempt` + 1 of a request, and logs it to stderr. */
 async function waitToRetry(response, attempt, { url, method, reason, maxRetries = DEFAULT_MAX_RETRIES, baseMs = DEFAULT_RETRY_BASE_MS, wait = sleep }) {
   const delay = retryDelayMs(response, attempt, baseMs);
-  console.warn(`RETRY ${attempt + 1}/${maxRetries} ${method} at ${rpcOrigin(url)}: ${reason}, waiting ${delay} ms`);
+  console.warn(`RETRY ${attempt + 1}/${maxRetries} ${method} at ${rpcOrigin(url)}: ${hideRpcUrl(reason, url)}, waiting ${delay} ms`);
   await wait(delay);
 }
 
@@ -188,8 +197,8 @@ function rpcUrlsForChain(chainId) {
 }
 
 /**
- * Minimal JSON-RPC POST with an abort timeout and bounded backoff retries on the replies
- * `classifyReply` says to retry, each retry logged to stderr. Returns the `result` field or
+ * Minimal JSON-RPC POST with an abort timeout and bounded backoff retries on a timeout, a dropped
+ * connection and the replies `classifyReply` says to retry, each retry logged to stderr. Returns the `result` field or
  * throws. The error is tagged `rpcFailure`, plus `rateLimited` or `refused` when that is what the
  * last answer was, so a caller can tell them from an outage. A failed execution is the contract's
  * answer, so its error has none of these tags. Injectable `fetchImpl` keeps the module
@@ -199,37 +208,41 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
   for (let attempt = 0; ; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let response;
+    let text;
+    let failure;
     try {
-      const response = await fetchImpl(url, {
+      response = await fetchImpl(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
         signal: controller.signal,
       });
-      const text = await response.text();
-      clearTimeout(timer);
-      const { kind, reason, retry, error, body } = classifyReply(response.status, text, method);
-      // A body of `null` is valid JSON with no result: a malformed answer, not an outage.
-      if (!kind) return body?.result;
-      if (retry && attempt < DEFAULT_MAX_RETRIES) {
-        await waitToRetry(response, attempt, { url, method, reason });
-        continue;
-      }
-      const message = error ? `${method} ${reason}: ${error.message ?? (typeof error === 'string' ? error : '')}`
-        : reason.startsWith('HTTP') ? `${reason} ${response.statusText ?? ''}` : `${method}: ${reason}`;
-      throw Object.assign(new Error(message.trim()), {
-        rateLimited: kind === 'rateLimit', refused: kind === 'refusal', executionFailed: kind === 'execution',
-      });
+      text = await response.text();
     } catch (e) {
-      // Every failure here but a failed execution is the RPC's, not the registry's: tag it so a
-      // caller can tell an outage from a mismatch (Codex review of #131, R2 1 and 3).
-      const err = e && e.name === 'AbortError' ? new Error(`${method} timed out after ${timeoutMs}ms`) : e;
-      if (err && typeof err === 'object' && !err.executionFailed) err.rpcFailure = true;
-      hideRpcUrlInError(err, url);
-      throw err;
+      failure = e?.name === 'AbortError' ? new Error(`${method} timed out after ${timeoutMs}ms`)
+        : e instanceof Error ? e : new Error(String(e));
     } finally {
       clearTimeout(timer);
     }
+    const { kind, reason, retry, error, body } = failure
+      ? { kind: 'outage', reason: failure.message, retry: true }
+      : classifyReply(response.status, text, method);
+    // A body of `null` is valid JSON with no result: a malformed answer, not an outage.
+    if (!kind) return body?.result;
+    if (retry && attempt < DEFAULT_MAX_RETRIES) {
+      await waitToRetry(response, attempt, { url, method, reason });
+      continue;
+    }
+    const message = error ? `${method} ${reason}: ${error.message ?? (typeof error === 'string' ? error : '')}`
+      : reason.startsWith('HTTP') ? `${reason} ${response.statusText ?? ''}` : `${method}: ${reason}`;
+    // Every failure here but a failed execution is the RPC's, not the registry's: tag it so a
+    // caller can tell an outage from a mismatch (Codex review of #131, R2 1 and 3).
+    const err = Object.assign(failure || new Error(message.trim()), {
+      rpcFailure: kind !== 'execution', rateLimited: kind === 'rateLimit', refused: kind === 'refusal',
+    });
+    hideRpcUrlInError(err, url);
+    throw err;
   }
 }
 
@@ -339,6 +352,7 @@ async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
   // An endpoint that rate-limits or refuses is up, so this is not an outage either.
   if (sawRateLimit) err.rateLimited = true;
   if (sawRefusal) err.refused = true;
+  err.rpcFailure = !sawBadAnswer;
   throw err;
 }
 
@@ -390,22 +404,23 @@ async function readEip1967Impl(url, address, fetchImpl, timeoutMs) {
 /**
  * Check a single token against its chain. Returns { errors: [], warnings: [] }, the lists given
  * as the last argument if any, so a caller keeps what was found when an RPC failure is thrown.
+ * Its `unchecked` list gets a line for a token accepted on only one of symbol() and name().
  *
  * Per-instance identity rule (fail-closed):
  *   Because multiple token contracts can share the same runtime bytecode (e.g.
  *   bridged tokens deployed from the same factory), codeHash alone cannot
  *   distinguish instances. Per-instance identity for ERC-20 tokens therefore
  *   requires at least one cleanly-decoded matching on-chain string: symbol()
- *   is tried first; if it fails on chain or returns nothing, that is a warning
- *   and name() is tried as a fallback. A mismatch is a HARD ERROR. Neither
+ *   and then name(). A mismatch of either is a HARD ERROR. One that fails on
+ *   chain or returns nothing is a warning, and the other must match. Neither
  *   giving a value is also a HARD ERROR — there is no instance-level signal and
- *   decimals+code alone are forgeable. An RPC failure reading symbol() is
- *   thrown: name() must not turn a value that was not read into a pass.
+ *   decimals+code alone are forgeable. An RPC failure reading either is
+ *   thrown: a value that was not read must not become a pass.
  *
  *   codeHash (when present) verifies bytecode type and hard-errors on a type
  *   mismatch, but does NOT count as the per-instance identity signal for tokens.
  */
-async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warnings = [] } = {}) {
+async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warnings = [], unchecked = [] } = {}) {
   const label = `${token.symbol} (${token.address})`;
 
   const code = await getCode(url, token.address, fetchImpl, timeoutMs);
@@ -467,48 +482,31 @@ async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warni
     return value;
   };
 
-  // Per-instance identity: symbol() then name() as fallback.
+  // Per-instance identity: symbol(), then name().
   // A cleanly-decoded value that MISMATCHES is always a hard error.
-  // If symbol() has no value on chain, name() is attempted.
-  // If neither decodes cleanly, that is a hard error — codeHash alone cannot
-  // distinguish instances of identical-bytecode tokens.
-  let instanceVerified = false;
-
   const onChainSymbol = await readString('symbol()', SELECTOR_SYMBOL);
-  if (onChainSymbol) {
-    if (onChainSymbol.toUpperCase() !== token.symbol.toUpperCase()) {
-      errors.push(
-        `${label}: on-chain symbol "${onChainSymbol}" != declared "${token.symbol}"`
-      );
-      // Mismatched symbol — don't fall through to name(); the symbol disagrees.
-      return { errors, warnings };
-    }
-    instanceVerified = true;
+  if (onChainSymbol && onChainSymbol.toUpperCase() !== token.symbol.toUpperCase()) {
+    errors.push(
+      `${label}: on-chain symbol "${onChainSymbol}" != declared "${token.symbol}"`
+    );
+    return { errors, warnings };
   }
-
-  // Any name() value counts here, match or not.
-  let onChainName = null;
-  if (!onChainSymbol) {
-    onChainName = await readString('name()', SELECTOR_NAME);
-    if (onChainName && onChainName !== token.name) {
-      errors.push(
-        `${label}: on-chain name "${onChainName}" != declared "${token.name}" ` +
-        `(and symbol() did not decode — no instance identity)`
-      );
-    } else if (onChainName) {
-      instanceVerified = true;
-    }
-  }
-
-  // Fail-closed only when NEITHER string decoded to anything at all (both
-  // reverted or returned empty). A decoded-but-mismatching string already
-  // pushed a hard error above; adding a second error here would be redundant.
-  if (!instanceVerified && !onChainSymbol && !onChainName) {
+  const onChainName = await readString('name()', SELECTOR_NAME);
+  if (onChainName && onChainName !== token.name) {
+    errors.push(
+      `${label}: on-chain name "${onChainName}" != declared "${token.name}"`
+    );
+  } else if (!onChainSymbol && !onChainName) {
+    // Fail closed when NEITHER has a value: codeHash alone cannot distinguish instances of
+    // identical-bytecode tokens.
     errors.push(
       `${label}: no per-instance identity — neither symbol() nor name() decoded to any ` +
       `value. decimals+codeHash alone cannot distinguish instances of ` +
       `identical-bytecode tokens. Fix the registry entry or investigate the address.`
     );
+  } else if (!onChainSymbol || !onChainName) {
+    const [accepted, missing] = onChainSymbol ? ['symbol()', 'name()'] : ['name()', 'symbol()'];
+    unchecked.push(`${label}: accepted on ${accepted} alone, because ${missing} has no value on chain to compare`);
   }
 
   // EIP-1967 proxy detection for tokens: always probe the implementation slot
@@ -685,7 +683,9 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
  * @param {number} [options.timeoutMs]
  * @param {boolean} [options.strictTestnet] - if true, 206 RPC outage is fatal
  * @param {Function} [options.log] - logger-like { error, warn, info, success }
- * @param {Function} [options.unchecked] - called with each warning about entries left unchecked
+ * @param {Function} [options.unchecked] - called with each warning about something left unchecked
+ * @param {Function} [options.isNew] - whether the change being checked adds or edits a row, by its
+ *   `rowKey` (utils/registry-rows.js): an outage that leaves such a row unread is an error
  * @returns {{ errors: number, warnings: number, skippedChains: number[] }}
  */
 async function runOnchainChecks(options) {
@@ -697,6 +697,7 @@ async function runOnchainChecks(options) {
     strictTestnet = process.env.ONCHAIN_STRICT_TESTNET === '1',
     log = console,
     unchecked = () => {},
+    isNew = () => false,
   } = options;
 
   if (typeof fetchImpl !== 'function') {
@@ -754,6 +755,11 @@ async function runOnchainChecks(options) {
           `\n⚠️  ${line}. Testnet RPC outages are tolerated; re-run when the endpoint is back, or set ` +
           'ONCHAIN_STRICT_TESTNET=1 to make this fatal.'
         );
+        const mine = entries.slice(from).filter(entry => isNew(rowKey(chainId, entry.name, entry.address)));
+        if (mine.length) {
+          errors++;
+          (log.error || log.log)(`\n❌ ${unreadChange(`Chain ${chainId}`, mine.map(entry => entry.name))}`);
+        }
         return;
       }
       errors++;
@@ -772,7 +778,7 @@ async function runOnchainChecks(options) {
     }
 
     for (const [i, { name, address, check }] of entries.entries()) {
-      const found = { errors: [], warnings: [] };
+      const found = { errors: [], warnings: [], unchecked: [] };
       let failure;
       try {
         await check(found);
@@ -782,6 +788,7 @@ async function runOnchainChecks(options) {
       }
       found.errors.forEach(msg => { errors++; (log.error || log.log)(`  ❌ ${msg}`); });
       found.warnings.forEach(msg => { warnings++; (log.warn || log.log)(`  ⚠️  ${msg}`); });
+      found.unchecked.forEach(msg => unchecked(msg));
       if (failure) {
         stop(failure, i);
         break;
@@ -816,8 +823,8 @@ module.exports = {
   DEFAULT_RETRY_BASE_MS,
   classifyReply,
   NOT_A_REGISTRY_ERROR,
+  unreadChange,
   isOutage,
   retryDelayMs,
   waitToRetry,
-  MAX_RETRY_DELAY_MS,
 };

@@ -78,10 +78,10 @@ distinguish which of several identically-bytecoded instances is present.
 
 **ERC-20 tokens fail closed on per-instance identity:** because `codeHash` alone
 cannot distinguish instances, token entries always require at least one cleanly-decoded
-matching on-chain string — `symbol()` is checked first; `name()` is tried as a
-fallback, with a warning, only if `symbol()` reverts or returns nothing. If neither
-decodes to the declared value that is a hard error, regardless of whether `codeHash`
-matches. `decimals()` is always a hard check too. A cleanly-decoded but mismatching `symbol()` or `name()` is also a hard
+matching on-chain string. `symbol()` and `name()` must both match the declared values
+(`symbol()` in any case). If one of them reverts or returns nothing, the other is enough,
+with a warning. If both do, that is a hard error, regardless of whether `codeHash` matches.
+`decimals()` is always a hard check too. A mismatching `symbol()` or `name()` is a hard
 error — that is the phishing-substitution signal this validator exists to catch.
 
 **`implCodeHash`** (on contract and token entries) adds depth for EIP-1967
@@ -489,7 +489,8 @@ checks pass. When one fails, nothing is released, and the unreleased changes go 
 push to `main` whose checks pass, a docs-only push included, since the comparison is with the last
 release rather than the previous push. Besides a mismatch, that happens on a mainnet RPC or explorer
 outage, and when a VinuChain RPC or explorer, on either chain, still rate-limits the checks after
-their pacing and retries, or refuses them (a JSON-RPC error or an HTTP 4xx). When the
+their pacing and retries, or refuses them (a JSON-RPC error or an HTTP 4xx). A testnet outage does
+not hold a release back, even partway through a check: it is a warning. When the
 latest release or its recorded commit cannot be read (no release yet, or an API error), the workflow
 releases without the comparison.
 A push run releases the tip of `main`: re-running an older run after `main` has moved on releases

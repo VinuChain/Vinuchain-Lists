@@ -198,7 +198,7 @@ async function main() {
   const leaveUnpinned = (target, line, error, rewritten = false) => {
     unpinned.push(line);
     // Every later read would wait through the same retries.
-    if (error?.rateLimited) rpcByChain.delete(target.chainId);
+    if (error?.rpcFailure) rpcByChain.delete(target.chainId);
     const outage = error?.rpcFailure && rpcFailureTolerated(target.chainId, error, STRICT_TESTNET);
     if (!outage || rewritten) incomplete = true;
   };

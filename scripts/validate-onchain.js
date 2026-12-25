@@ -14,40 +14,17 @@
  * Set ONCHAIN_STRICT_TESTNET=1 to make a 206 outage fatal. An RPC still
  * rate-limited after the retries, or refusing with a JSON-RPC error or an HTTP
  * 4xx, is an error on either chain, not an outage. A chain's checks stop at its
- * first RPC failure.
+ * first RPC failure that outlasts the retries. With REGISTRY_BASE, a folder holding
+ * tokens/, contracts/ and registry/ as they were before the change being checked, an
+ * outage that leaves a row the change adds or edits unread is an error too.
  */
 
-const fs = require('fs');
 const path = require('path');
 
 const { EXIT_CODES } = require('./utils/constants');
-const { safeReadJSON } = require('./utils/safe-json');
+const { loadTokens, loadContracts, changesSince } = require('./utils/registry-rows');
 const { collectUnchecked } = require('./utils/unchecked');
 const { runOnchainChecks } = require('./validators/onchain-validator');
-
-function loadTokens(tokensDir) {
-  return fs
-    .readdirSync(tokensDir)
-    .filter(d => d.startsWith('0x'))
-    .map(d => {
-      const file = path.join(tokensDir, d, `${d}.json`);
-      return safeReadJSON(file);
-    });
-}
-
-function loadContracts(contractsDir) {
-  const out = [];
-  for (const projectSlug of fs.readdirSync(contractsDir)) {
-    if (!fs.statSync(path.join(contractsDir, projectSlug)).isDirectory()) continue;
-    const infoPath = path.join(contractsDir, projectSlug, 'info.json');
-    const info = safeReadJSON(infoPath);
-    if (!Array.isArray(info.contracts)) throw new Error(`${projectSlug}: contracts must be an array`);
-    for (const contract of info.contracts) {
-      out.push({ projectSlug, contract });
-    }
-  }
-  return out;
-}
 
 async function main() {
   const tokensDir = path.join(__dirname, '../tokens');
@@ -64,6 +41,7 @@ async function main() {
     contracts,
     log: console,
     unchecked: collectUnchecked(),
+    isNew: changesSince(process.env.REGISTRY_BASE, path.join(__dirname, '..')),
   });
 
   console.log('\n' + '='.repeat(60));

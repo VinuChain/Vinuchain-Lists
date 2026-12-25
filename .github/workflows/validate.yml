@@ -112,7 +112,7 @@ jobs:
   onchain:
     name: On-chain Cross-check
     runs-on: ubuntu-latest
-    timeout-minutes: 15 # about 1 minute, or a few when RPC calls are retried
+    timeout-minutes: 30 # about 1 minute, or up to 20 when every server is rate-limiting
     # BLOCKING: this is the AUD-01 defense — a deliberately substituted but
     # correctly-checksummed address passes every off-chain check and only this
     # job catches it, so it must gate merges. Flake tolerance lives inside the
@@ -122,10 +122,11 @@ jobs:
     # mainnet RPC or explorer outage, an RPC or explorer (either chain's) still
     # rate-limited after the retries or refusing (a JSON-RPC error that is not a
     # failed execution, or an HTTP 4xx), or, for a chain in
-    # registry/external-tokens.json, an RPC that answers another chain's ID, every
-    # RPC refusing the reads, or a row or RPC URL this pull request adds or edits
-    # that could not be read. All are reasons not to merge registry changes, though
-    # an RPC failure is not the change's fault: the message says to re-run.
+    # registry/external-tokens.json, an RPC that answers another chain's ID or every
+    # RPC refusing the reads with a JSON-RPC error. On any chain, so does a row or
+    # URL this pull request adds or edits that an outage left unread. All are
+    # reasons not to merge registry changes, though an RPC failure is not the
+    # change's fault: the message says to re-run.
     outputs:
       onchain: ${{ steps.onchain.outputs.unchecked }}
       package: ${{ steps.package.outputs.unchecked }}
@@ -134,7 +135,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          # The merge commit and its parents: the first is the base (see "Get the base version").
+          # The merge commit and its parents: the first is the base (see "Get the registry's base version").
           fetch-depth: 2
 
       - name: Setup Node.js
@@ -149,9 +150,17 @@ jobs:
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
 
-      # The public RPC seems to rate-limit bursts, so retries (a rate limit, HTTP 5xx, a body that
-      # is not JSON, or a JSON-RPC error that asking again can clear) back off from 3000 ms, the
-      # setting #116 passed with. This step sends its requests unpaced.
+      # Tells both live checks below which rows and URLs this pull request adds or edits.
+      - name: Get the registry's base version
+        if: github.event_name == 'pull_request'
+        shell: bash # with pipefail
+        run: |
+          mkdir "$RUNNER_TEMP/base"
+          git archive HEAD^1 tokens contracts registry | tar -x -C "$RUNNER_TEMP/base"
+
+      # The public RPC seems to rate-limit bursts, so retries (a rate limit, a timeout or dropped
+      # connection, HTTP 5xx, a body that is not JSON, or a JSON-RPC error that asking again
+      # can clear) back off from 3000 ms, the setting #116 passed with. This step sends its requests unpaced.
       # Asserts every entry's address has code on the chain it declares (and that
       # token decimals/symbol match) against the live RPC. Catches a deliberately
       # substituted-but-checksummed address that all off-chain checks miss.
@@ -159,12 +168,8 @@ jobs:
         id: onchain
         run: npm run validate:onchain
         env:
+          REGISTRY_BASE: ${{ github.event_name == 'pull_request' && format('{0}/base', runner.temp) || '' }}
           ONCHAIN_RPC_RETRY_BASE_MS: '3000'
-
-      # Tells the live check below which external-token rows this pull request adds or edits.
-      - name: Get the base version of the external tokens
-        if: github.event_name == 'pull_request'
-        run: git show HEAD^1:registry/external-tokens.json > "$RUNNER_TEMP/external-tokens.base.json"
 
       # Same VinuChain RPCs, package view: chain metadata, multicall3, blacklisted
       # tokens/pools, the Controller's live fee-tier tick spacings, and, for
@@ -178,14 +183,13 @@ jobs:
       # public RPCs (BNB Smart Chain): every listed RPC must answer its chain
       # ID, and each token's code hash, symbol, name, decimals and EIP-1967 slot
       # must match. An outage or rate limit of those RPCs is a warning, but every RPC of a chain
-      # refusing (a JSON-RPC error that is not a rate limit, or an HTTP 4xx) is an error, and so is
-      # a row or RPC URL this pull request adds or edits that could not be read, as nothing else
-      # checks it on chain.
+      # refusing (a JSON-RPC error that is not a rate limit) is an error, and so is a row or URL
+      # this pull request adds or edits that could not be read, as nothing else checks it live.
       - name: Run package live check
         id: package
         run: npm run validate:package:live
         env:
-          EXTERNAL_TOKENS_BASE: ${{ github.event_name == 'pull_request' && format('{0}/external-tokens.base.json', runner.temp) || '' }}
+          REGISTRY_BASE: ${{ github.event_name == 'pull_request' && format('{0}/base', runner.temp) || '' }}
           ONCHAIN_RPC_RETRY_BASE_MS: '3000'
           # 250 ms (the script's default) before each contract row and each later contract
           # read keeps those reads under ~12 requests/s; the RPC probes and explorer requests
@@ -201,12 +205,13 @@ jobs:
     timeout-minutes: 5
     needs: [validate, test, onchain]
     # Run after a failed check too, so the failure comment can be posted (a plain
-    # `needs` skips this job when any dependency fails). A cancelled run (a newer
-    # push superseded it) posts nothing (Codex WH-AI R37b 8). A fork's
+    # `needs` skips this job when any dependency fails), or after a job hit its time
+    # limit. A cancelled run (a newer push superseded it) posts nothing (Codex WH-AI
+    # R37b 8). A fork's
     # pull_request token is read-only and cannot comment, so fork PRs skip it, and so
     # do Dependabot's, whose token is read-only too (Neon substitute R8 4).
     if: >-
-      always()
+      !cancelled()
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && github.actor != 'dependabot[bot]'
@@ -230,7 +235,7 @@ jobs:
           UNCHECKED_PACKAGE: ${{ needs.onchain.outputs.package }}
         with:
           script: |
-            // What an outage left unchecked, one line each. The lines repeat text from RPC servers,
+            // What was left unchecked, one line each. The lines repeat text from RPC servers,
             // so they are shown as code, where nothing is a link or a mention.
             const unchecked = [process.env.UNCHECKED_ONCHAIN, process.env.UNCHECKED_PACKAGE]
               .flatMap(list => JSON.parse(list || '[]'))
@@ -244,12 +249,13 @@ jobs:
               // current head's (Codex WH-AI R37b 8), and the merge commit the checks
               // ran on, which changes with the base (Neon substitute R9 4).
               body: unchecked.length
-                ? `⚠️ Validation and tests passed ${at}, but an RPC or explorer did not answer, so this was not checked:\n\n${unchecked.join('\n')}\n\nThat is not an error in this submission. Re-run the "On-chain Cross-check" job to check it.`
+                ? `⚠️ Validation and tests passed ${at}, but this could not be checked:\n\n${unchecked.join('\n')}\n\nIf an RPC or explorer did not answer, that is not an error in this submission: re-run the "On-chain Cross-check" job to check it.`
                 : `✅ All validations and tests passed ${at}! This submission looks good.`
             })
 
       - name: Comment failure
-        if: contains(needs.*.result, 'failure')
+        # A job that hit its time limit may count as cancelled.
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
@@ -257,5 +263,5 @@ jobs:
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `❌ Validation or tests failed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha}). Please check the errors above and update your submission. If only "Audit dependencies" failed and this pull request doesn't change dependencies, your data is not the cause: see "Security audit failures" in the README. The same goes for an "On-chain Cross-check" error that says it is not an error in the registry: re-run that job.`
+              body: `❌ Validation or tests failed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha}). Please check the errors above and update your submission. If only "Audit dependencies" failed and this pull request doesn't change dependencies, your data is not the cause: see "Security audit failures" in the README. The same goes for an "On-chain Cross-check" error that says it is not an error in the registry: re-run that job. Also re-run a job that shows as cancelled: it hit its time limit.`
             })
