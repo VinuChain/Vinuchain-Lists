@@ -1,0 +1,46 @@
+{
+  "$schema": "../schemas/external-tokens.schema.json",
+  "chains": [
+    {
+      "id": 56,
+      "name": "BNB Smart Chain",
+      "rpcUrls": ["https://bsc-dataseed.bnbchain.org", "https://bsc-dataseed1.binance.org"],
+      "explorer": "https://bscscan.com"
+    }
+  ],
+  "tokens": [
+    {
+      "chainId": 56,
+      "address": "0x2Bf83D080d8Bc4715984e75E5b3D149805d11751",
+      "symbol": "VC",
+      "name": "VinuChain",
+      "decimals": 18,
+      "codeHash": "0x2a8a4557be3b826e3b25987782a963d613531c7370552a2542299814f16500a2",
+      "note": "VC on BNB Smart Chain, the token the VinuChain bridge pages and docs list as VC (BSC)."
+    },
+    {
+      "chainId": 56,
+      "address": "0x55d398326f99059fF775485246999027B3197955",
+      "symbol": "USDT",
+      "name": "Tether USD",
+      "decimals": 18,
+      "codeHash": "0x97a48aa4c129657440dafdacd4c836389734d28cc4a0ca7403e68da660a74a59"
+    },
+    {
+      "chainId": 56,
+      "address": "0xfEbe8C1eD424DbF688551D4E2267e7A53698F0aa",
+      "symbol": "VINU",
+      "name": "Vita Inu",
+      "decimals": 18,
+      "codeHash": "0x70881fc3d1069341c5da1e3e84650285f8b61c4b95b50e9bd78e7c486cfa97d6"
+    },
+    {
+      "chainId": 56,
+      "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+      "symbol": "WBNB",
+      "name": "Wrapped BNB",
+      "decimals": 18,
+      "codeHash": "0xb7d84205eaaf83ce7b3940c6beaad6d22790255e34a9a2b486aa8cdfff118fe6"
+    }
+  ]
+}

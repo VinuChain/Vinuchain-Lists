@@ -15,6 +15,7 @@ VinuNFT) should import these facts instead of keeping its own copy.
 | Native VC logo | `registry/chains.json` `nativeCurrency.logoURI` (`assets/vc.png`) | `nativeCurrencyLogos[chainId]` from `@vinu/registry/chains`. It is not in `nativeCurrency`, because viem sends that object unchanged to `wallet_addEthereumChain`. The URL follows `main`, so it is not pinned to a package version or release, and the image is in neither; to pin it or serve it offline, copy `assets/vc.png` from a commit of this repository |
 | Verified tokens (address, symbol, name, decimals, coingeckoId, logo) | `tokens/*/*.json` | `tokens`, `tokensBySymbol`, `getToken` from `@vinu/registry/tokens` |
 | Token blacklist and token status | `registry/token-blacklist.json` | `blacklistedTokens`, `isBlacklistedToken`, `getTokenStatus` |
+| Tokens on other chains: VC, VINU, USDT and WBNB on BNB Smart Chain (56), with their chain's RPCs and explorer | `registry/external-tokens.json` | `externalChains`, `externalTokens`, `externalTokensBySymbol`, `getExternalToken` from `@vinu/registry/tokens`. `getToken` and `getTokenStatus` cover VinuChain only, so a BSC address reads `'unknown'` there. Pools on BSC (for example PancakeSwap pairs) stay with the app that reads them |
 | Contract addresses per product and generation | `contracts/*/info.json` (`generation`, default `current`) | `vinuswapContracts`, `vinufinanceContracts`, …, `getContracts`, `getContract` (returns `undefined` for a missing row), `requireContract` (throws instead) from `@vinu/registry/contracts`. A row's optional `deployBlock` is its creation block, where a log scan can start; it is `undefined` when not recorded, so fall back to your own start block |
 | VinuSwap addresses by role, current and legacy | `contracts/vinuswap/info.json` + `registry/vinuswap.json` `contractRoles` | `vinuswapAddresses`, `vinuswapDeployments` from `@vinu/registry/vinuswap` |
 | VinuSwap fee tiers and tick spacings per generation | `registry/vinuswap.json` `feeTiers` | `feeTiers`, `getFeeTiers`, `getTickSpacing`: the recorded `Controller.defaultTickSpacing`, the spacing `createStandardPool` uses for a new pool. A positive number is that default (standard creation also needs the Controller's default fee manager set); `0` means no default, so `createStandardPool` reverts at that fee (the owner-only `createPool` takes an explicit spacing); `undefined` means not recorded, which is the case for every legacy generation |
@@ -25,7 +26,7 @@ VinuNFT) should import these facts instead of keeping its own copy.
 | ABIs, as `const` (viem/wagmi infer function names and argument types) | `contracts/*/*_abi.json` | `@vinu/registry/abis/<project>`, e.g. `vinuSwapPoolAbi` from `@vinu/registry/abis/vinuswap` |
 
 Addresses are EIP-55 checksummed. Apps that key maps by lowercase address must
-lowercase at the call site (`getToken`, `getTokenStatus`, `isBlacklistedToken` and
+lowercase at the call site (`getToken`, `getTokenStatus`, `getExternalToken`, `isBlacklistedToken` and
 `isBlacklistedPool` already compare case-insensitively).
 
 `getTokenStatus` checks the blacklist first: a token in both lists reads

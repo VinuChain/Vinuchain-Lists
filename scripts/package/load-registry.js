@@ -14,6 +14,7 @@
  *   registry/token-blacklist.json     tokens every app must hide
  *   registry/vinuswap.json            VinuSwap fee tiers, tick spacings, roles, pool blacklist
  *   registry/vinuswap-pools.json      VinuSwap pools whose two tokens are registry tokens
+ *   registry/external-tokens.json     tokens on other chains, with their chains' RPCs
  *   labels/labels.json                names for addresses that are not tokens, contract rows or
  *                                     VinuSwap pools (validated, never built into the package)
  */
@@ -118,6 +119,12 @@ function loadChains(root) {
   }));
 }
 
+function loadExternal(root) {
+  const { chains, tokens } = safeReadJSON(path.join(root, 'registry', 'external-tokens.json'));
+  const order = (a, b) => a.chainId - b.chainId || a.symbol.localeCompare(b.symbol);
+  return { chains, tokens: [...tokens].sort(order) };
+}
+
 function loadBlacklist(root) {
   const { tokens } = safeReadJSON(path.join(root, 'registry', 'token-blacklist.json'));
   return tokens.map(t => ({ ...t, status: 'blacklisted' }));
@@ -183,6 +190,7 @@ function loadRegistry(root = ROOT) {
     chains: loadChains(root),
     tokens: loadTokens(root),
     blacklistedTokens: loadBlacklist(root),
+    external: loadExternal(root),
     projects,
     abis,
     vinuswap: buildVinuswap(root, projects),

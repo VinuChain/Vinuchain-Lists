@@ -92,6 +92,29 @@ export interface BlacklistedToken {
   readonly note?: string;
 }
 
+/** A chain other than VinuChain that has tokens in registry/external-tokens.json. */
+export interface ExternalChain {
+  readonly id: number;
+  readonly name: string;
+  readonly rpcUrls: readonly string[];
+  /** Explorer site, no trailing slash: token pages are \`\${explorer}/token/\${address}\`. */
+  readonly explorer: string;
+}
+
+/** A token on another chain (e.g. VC on BNB Smart Chain). Pools on that chain stay with the apps. */
+export interface ExternalToken {
+  readonly chainId: number;
+  readonly address: Address;
+  readonly symbol: string;
+  readonly name: string;
+  readonly decimals: number;
+  /** keccak256 of the deployed runtime bytecode. */
+  readonly codeHash: Hash;
+  /** For an EIP-1967 proxy: keccak256 of its implementation's runtime bytecode. */
+  readonly implCodeHash?: Hash;
+  readonly note?: string;
+}
+
 export interface RegistryContract {
   readonly name: string;
   /** Base name of the ABI and source files; differs from name when the row has its own files (an older ABI) or reuses another contract's. */
@@ -199,8 +222,15 @@ function tokensModule(model) {
   const bySymbolSrc = Object.entries(bySymbol)
     .map(([chainId, rows]) => `  ${chainId}: {\n${rows.join('\n')}\n  },`)
     .join('\n');
+  const externalBySymbol = {};
+  model.external.tokens.forEach((t, i) => {
+    (externalBySymbol[t.chainId] = externalBySymbol[t.chainId] || []).push(`    ${JSON.stringify(t.symbol)}: externalTokens[${i}],`);
+  });
+  const externalBySymbolSrc = Object.entries(externalBySymbol)
+    .map(([chainId, rows]) => `  ${chainId}: {\n${rows.join('\n')}\n  },`)
+    .join('\n');
   return `${HEADER}
-import type { BlacklistedToken, RegistryToken, TokenStatus } from './types.mjs';
+import type { BlacklistedToken, ExternalChain, ExternalToken, RegistryToken, TokenStatus } from './types.mjs';
 
 /** Verified tokens, sorted by chainId then symbol. */
 export const tokens = ${lit(model.tokens)} as const satisfies readonly RegistryToken[];
@@ -214,6 +244,21 @@ ${bySymbolSrc}
 export const blacklistedTokens = ${lit(model.blacklistedTokens)} as const satisfies readonly BlacklistedToken[];
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Chains other than VinuChain that have tokens here. */
+export const externalChains = ${lit(model.external.chains)} as const satisfies readonly ExternalChain[];
+
+/** Tokens on other chains, sorted by chainId then symbol. getToken and getTokenStatus cover VinuChain only. */
+export const externalTokens = ${lit(model.external.tokens)} as const satisfies readonly ExternalToken[];
+
+/** External tokens keyed by chainId, then symbol. */
+export const externalTokensBySymbol = {
+${externalBySymbolSrc}
+} as const;
+
+export function getExternalToken(chainId: number, address: string): ExternalToken | undefined {
+  return externalTokens.find((t) => t.chainId === chainId && same(t.address, address));
+}
 
 export function getToken(chainId: number, address: string): RegistryToken | undefined {
   return tokens.find((t) => t.chainId === chainId && same(t.address, address));
@@ -576,7 +621,7 @@ function main() {
   // stdout must be only the JSON manifest (Neon substitute R1 5).
   console.error(
     `Built @vinu/registry into ${path.relative(process.cwd(), out) || '.'}: ` +
-      `${model.chains.length} chains, ${model.tokens.length} tokens, ${model.blacklistedTokens.length} blacklisted, ` +
+      `${model.chains.length} chains, ${model.tokens.length} tokens, ${model.blacklistedTokens.length} blacklisted, ${model.external.tokens.length} external tokens, ` +
       `${contractCount} contracts, ${abiCount} ABIs, ${model.vinuswap.feeTiers.length} fee tiers, ${model.vinuswap.pools.length} pools`
   );
 }

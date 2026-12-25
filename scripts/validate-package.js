@@ -30,7 +30,17 @@
  *                                             `<restApiUrl>/stats`: each must answer 200 with no
  *                                             redirect, after retrying a 429, a 5xx or a dropped
  *                                             connection (a testnet outage, 5xx or 429 is a
- *                                             warning).
+ *                                             warning). Last, reads each external-chain token
+ *                                             (registry/external-tokens.json) on its chain's RPCs
+ *                                             (each must answer that chain's ID; a wrong chain is
+ *                                             an error, an unreachable RPC a warning, and an RPC
+ *                                             failing partway hands over to the next): code hash,
+ *                                             symbol, name, decimals and EIP-1967 slot. A failed
+ *                                             execution, such as a revert, invalid opcode or out
+ *                                             of gas, is an error on that token. Every RPC of a
+ *                                             chain failing is a warning, or an error when every
+ *                                             failure is a JSON-RPC error that is not a rate
+ *                                             limit.
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
@@ -45,7 +55,9 @@
 
 const { EXIT_CODES } = require('./utils/constants');
 const { loadRegistry, ROOT } = require('./package/load-registry');
-const { checkRegistry, checkRegistryLive, checkExplorersLive, checkSchemas } = require('./validators/package-validator');
+const {
+  checkRegistry, checkRegistryLive, checkExplorersLive, checkExternalTokensLive, checkSchemas,
+} = require('./validators/package-validator');
 const { bindingProblems } = require('./package/build-package');
 
 async function main() {
@@ -74,6 +86,21 @@ async function main() {
     log: line => console.log(line),
     warn: line => console.warn(`WARN ${line}`),
   }));
+  console.log('\nExternal-chain tokens (read-only): code hash, symbol, name, decimals and EIP-1967 slot:');
+  try {
+    liveErrors.push(...await checkExternalTokensLive(liveModel, {
+      log: line => console.log(line),
+      warn: line => console.warn(`WARN ${line}`),
+    }));
+  } catch (e) {
+    // Keep what the VinuChain checks found (they finished): printed before the failure.
+    if (e && typeof e === 'object') {
+      e.collectedErrors = [...liveErrors, ...(e.collectedErrors || [])];
+      e.checking = e.checking || 'the external-chain tokens';
+      e.externalTokens = true;
+    }
+    throw e;
+  }
   if (liveErrors.length) {
     liveErrors.forEach(e => console.error(`FAIL ${e}`));
     console.error(`\n${liveErrors.length} live package check(s) failed.`);
@@ -88,7 +115,8 @@ main().catch(e => {
   (e.collectedErrors || []).forEach(line => console.error(`FAIL ${line}`));
   console.error(`FATAL${e.checking ? ` while checking ${e.checking}` : ''}: ${e.message}`);
   // Say plainly that the run is incomplete: every check after this one, on either chain, was
-  // skipped (Opus review of #131, R4 4).
-  if (e.checking) console.error('Every live check after that one did not run, on either chain.');
+  // skipped (Opus review of #131, R4 4), and so were the external-chain tokens, which come last.
+  if (e.externalTokens) console.error('The external-chain token check did not finish.');
+  else if (e.checking) console.error('Every live check after that one did not run, on either chain, and the external-chain tokens were not checked.');
   process.exit(EXIT_CODES.FATAL_ERROR);
 });

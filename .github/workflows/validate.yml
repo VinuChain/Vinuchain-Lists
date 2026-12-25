@@ -145,7 +145,7 @@ jobs:
         env:
           ONCHAIN_RPC_RETRY_BASE_MS: '3000'
 
-      # Same RPC, package view: chain metadata, multicall3, blacklisted
+      # Same VinuChain RPCs, package view: chain metadata, multicall3, blacklisted
       # tokens/pools, the Controller's live fee-tier tick spacings, and, for
       # mainnet (207) and testnet (206) contract rows, code hashes and each ABI's
       # function selectors against the constants the deployed code pushes (a
@@ -153,6 +153,10 @@ jobs:
       # through Multicall3, and an unlisted pool of two registry tokens is a warning.
       # A labelled mainnet account must have no code. Then each chain's explorer site
       # and APIs. A testnet outage is a warning.
+      # Then the tokens in registry/external-tokens.json on their own chains'
+      # public RPCs (BNB Smart Chain): every listed RPC must answer its chain
+      # ID, and each token's code hash, symbol, name, decimals and EIP-1967 slot
+      # must match. An outage of those RPCs is a warning.
       - name: Run package live check
         run: npm run validate:package:live
         env:

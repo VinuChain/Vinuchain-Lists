@@ -157,6 +157,7 @@ vinuchain-lists/
 │
 ├── assets/                     # The VinuChain mark (vc.png, the native VC logo) and app logos (apps/)
 ├── registry/                   # Chains, apps, token blacklist and VinuSwap facts
+│   └── external-tokens.json    # Tokens on other chains (VC, VINU, USDT, WBNB on BSC)
 ├── labels/labels.json          # Names for addresses that are not tokens or contracts
 │
 ├── schemas/                    # JSON Schema definitions
@@ -449,7 +450,8 @@ argument types and address literals. The package owns chain metadata, verified
 tokens and the token blacklist (`registry/token-blacklist.json`), contract
 addresses per product and generation (`generation` in `info.json`), ABIs, the VinuSwap
 fee tiers, tick spacings, pool init code hashes and pool blacklist (`registry/vinuswap.json`),
-and the VinuSwap pools whose two tokens are both registry tokens (`registry/vinuswap-pools.json`).
+the VinuSwap pools whose two tokens are both registry tokens (`registry/vinuswap-pools.json`),
+and tokens on other chains (`registry/external-tokens.json`).
 It also ships the VinuChain apps list (`registry/apps.json`: id, name, address, logo path
 and chains) as raw JSON, at `@vinu/registry/registry/apps.json`;
 the logos themselves are not in the package.
