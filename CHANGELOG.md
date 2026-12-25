@@ -113,7 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   VinuChain core row whose creation transaction is known (StakerInfo, both Quota V1 proxies and
   implementations, and all three QuotaContractV2 rows).
 - `THIRD_PARTY_NOTICES.md` and `LICENSES/` (shipped in the package): the origin and licence of
-  third-party sources, starting with `StakerInfo.sol` (MIT, block42) and `EntryPoint.sol`
+  third-party sources, starting with `StakerInfo.sol` (MIT, block42),
+  `OptimizedTransparentUpgradeableProxy.sol` (MIT, hardhat-deploy) and `EntryPoint.sol`
   (GPL-3.0). The repo's MIT licence does not cover a file whose SPDX header names another
   licence; the remaining such files are tracked in #146.
 
@@ -126,6 +127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   addresses, `www.vinuswap.org` and upper-case host names out.
 - VinuSwap roles (`contractRoles`) resolve by contract name in each generation rather than by
   artifact, so a row with its own artifact still fills its role.
+- The package's `license` field is now `SEE LICENSE IN THIRD_PARTY_NOTICES.md` (was `MIT`),
+  because the package ships GPL-3.0 and third-party MIT sources next to the repo's own MIT
+  content.
+
 - The EIP-1967 implementation slot is read strictly by `validate:onchain`,
   `validate:package:live` and `npm run capture:codehashes` (`parseEip1967Slot`): only an all-zero
   slot means "not a proxy", and any other answer must be 32 bytes with the upper 12 zero. A short,

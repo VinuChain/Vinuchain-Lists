@@ -1213,6 +1213,19 @@ module.exports = fakeFetch;
       expect(skipped).to.equal('');
     });
 
+    it('ships THIRD_PARTY_NOTICES.md and every licence text it links to', function () {
+      this.timeout(60000);
+      // --ignore-scripts: list what `files` selects without rebuilding lib/.
+      const out = execFileSync('npm pack --dry-run --json --ignore-scripts', { cwd: ROOT, encoding: 'utf8', stdio: 'pipe', shell: true });
+      const shipped = new Set(JSON.parse(out)[0].files.map(f => f.path.replace(/\\/g, '/')));
+      expect(pkg.license).to.equal('SEE LICENSE IN THIRD_PARTY_NOTICES.md');
+      expect(shipped.has('THIRD_PARTY_NOTICES.md'), 'THIRD_PARTY_NOTICES.md').to.equal(true);
+      const notices = fs.readFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+      const linked = [...new Set(notices.match(/LICENSES\/[A-Za-z0-9.-]+\.txt/g))];
+      expect(linked).to.have.length.of.at.least(3);
+      for (const file of linked) expect(shipped.has(file), file).to.equal(true);
+    });
+
     it('type-checks a consumer: const ABIs and literal addresses', () => {
       const tsc = require.resolve('typescript/bin/tsc');
       try {

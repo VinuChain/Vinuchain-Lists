@@ -47,11 +47,11 @@ programmatically — an address without a chainId is half an address.
 | **Native Token** | VC | VC |
 
 Most listed content is mainnet-207 (the bridged tokens, VinuSwap, VinuFinance,
-VinuEarn, Vita Inu, and the core SFC, NodeDriver, StakerInfo and Quota/Payback contracts). Testnet-206 entries are the
-VinuChain Name Service (VNS) deployment, the legacy/active quota contracts, and the
-core SFC, StakerInfo and ERC-4337 EntryPoint v0.7 contracts;
-these are tagged `"chainId": 206` and the CI on-chain check verifies them
-against the testnet RPC (tolerating its periodic reboots).
+VinuEarn, Vita Inu, and the core SFC, NodeDriver, StakerInfo and Quota/Payback
+contracts). Testnet-206 entries are the VinuChain Name Service (VNS) deployment,
+the legacy/active quota contracts, and the core SFC, StakerInfo and ERC-4337
+EntryPoint v0.7 contracts; these are tagged `"chainId": 206` and the CI on-chain
+check verifies them against the testnet RPC (tolerating its periodic reboots).
 
 ### Bytecode pinning with `codeHash` and `implCodeHash`
 

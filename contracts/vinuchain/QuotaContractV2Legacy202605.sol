@@ -12,8 +12,9 @@ pragma solidity 0.8.19;
 // deployed runtime code byte for byte, metadata hash included. This file is that source with
 // this comment added and the contract renamed from `QuotaContractV2`, only so the file
 // declares its artifact; compiled with the same input it gives the same code apart from the
-// trailing metadata hash, which covers the source text. QuotaContractV2.sol is the active
-// contract, with funded-stake functions (stakeFor credits, unstakeFor) this one lacks.
+// trailing metadata hash, which covers the source text. Unlike the active
+// QuotaContractV2.sol, its stakeFor makes the receiver own the stake, and it has no
+// unstakeFor or getFundedStake.
 
 import '@openzeppelin/contracts/access/Ownable.sol';
 import '@openzeppelin/contracts/utils/structs/EnumerableSet.sol';

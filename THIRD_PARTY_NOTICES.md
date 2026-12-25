@@ -11,6 +11,7 @@ in [`LICENSES/`](LICENSES/).
 | `contracts/vinuchain/OptimizedTransparentUpgradeableProxy.sol` | `solc_0.7/proxy/OptimizedTransparentUpgradeableProxy.sol` from [wighawag/hardhat-deploy](https://github.com/wighawag/hardhat-deploy) at commit `ef1abc1e8bd909f7bc2381365bbe060de0b80e06`, unchanged. Copyright (c) 2020 Ronan Sandford. | MIT, [`LICENSES/MIT-hardhat-deploy.txt`](LICENSES/MIT-hardhat-deploy.txt) |
 | `contracts/vinuchain/EntryPoint.sol` | `contracts/core/EntryPoint.sol` from [eth-infinitism/account-abstraction](https://github.com/eth-infinitism/account-abstraction) v0.7.0. Modified on 2026-12-25 by adding a header comment; the code is unchanged. | GPL-3.0 (the file's SPDX header and the upstream repository's `LICENSE`), [`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt) |
 
-Other third-party sources in `contracts/`, including those whose SPDX header names a licence
-other than MIT, are listed in https://github.com/VinuChain/Vinuchain-Lists/issues/146, which adds
-their notices.
+Other sources in `contracts/` whose SPDX header names a licence other than MIT, or that have no
+SPDX line, are listed in https://github.com/VinuChain/Vinuchain-Lists/issues/146. That issue also
+tracks notices for the remaining third-party MIT sources, including the ENS-derived files in
+`contracts/vns/` (from `@ensdomains/ens-contracts` 1.7.0).
