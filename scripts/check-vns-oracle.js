@@ -13,7 +13,10 @@ const {
   writeRunSummary,
 } = require('./update-vns-oracle');
 
-const DEFAULT_TESTNET_ORACLE = '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52';
+// From the deployment record, so that a redeploy moves the check (and the watch)
+// to the new oracle.
+const DEFAULT_TESTNET_ORACLE =
+  require('../contracts/vns/deployment-testnet.json').oracleStack.newUsdOracle;
 const TESTNET_CHAIN_ID = 206;
 
 // Used by vns-oracle-watch.yml: also fail once half of the price's lifetime has

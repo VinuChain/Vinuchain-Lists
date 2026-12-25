@@ -227,9 +227,10 @@ manual dry run opens no issue.
 fails. `.github/workflows/vns-oracle-watch.yml` checks the oracle every hour and
 raises the same alert once half of the price's lifetime has passed without an
 update. If the issue says so, check that the updater's workflow is enabled, then
-run it by hand. If the watch can't read the oracle, it tries 4 times over 3
-minutes, on each configured RPC in turn. Only then does it raise the alert, and the
-issue says that the price may or may not be up to date.
+run it by hand with `mode: send` (the default sends nothing), after the checks
+at the end of this section. If the watch can't read the oracle, it tries 4 times
+over 3 minutes, on each configured RPC in turn. Only then does it raise the
+alert, and the issue says that the price may or may not be up to date.
 
 **Known limits.** Neither workflow can tell anyone about:
 
@@ -238,7 +239,8 @@ issue says that the price may or may not be up to date.
   repository after 60 days without activity in it. To turn them on again, open
   each workflow in the Actions tab and choose **Enable workflow**, or run
   `gh workflow enable vns-oracle-update.yml` and
-  `gh workflow enable vns-oracle-watch.yml`. Then run the updater by hand once.
+  `gh workflow enable vns-oracle-watch.yml`. Then run the updater by hand once
+  with `mode: send`, after the checks below.
 
 A check from outside GitHub would catch both; see
 [#166](https://github.com/VinuChain/Vinuchain-Lists/issues/166).
