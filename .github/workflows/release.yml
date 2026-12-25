@@ -317,8 +317,9 @@ jobs:
 
       # The tarball also ships registry/ (chains, token blacklist, VinuSwap
       # facts), which neither check above reads. The package live check runs the
-      # off-chain package checks (schemas, checksums, duplicates, ABIs) first,
-      # then compares the exported facts and ABIs with mainnet and testnet.
+      # off-chain package checks (schemas, checksums, duplicates, ABIs, explorer
+      # API bases, native logo) first, then compares the exported facts and ABIs
+      # with mainnet and testnet and fetches each explorer site and API.
       - name: Package checks
         if: steps.gate.outputs.proceed == 'true'
         run: npm run validate:package:live

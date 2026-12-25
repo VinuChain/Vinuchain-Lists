@@ -90,7 +90,7 @@ jobs:
 
       # The public RPC answers HTTP 429 under load: pace requests and back off at the
       # settings verified on this registry (3000 ms each; the 250 ms defaults hit 429).
-      - name: Live checks (every chain's RPCs, VinuChain mainnet and testnet)
+      - name: Live checks (every chain's RPCs and explorer, VinuChain mainnet and testnet)
         run: |
           npm run validate:onchain
           npm run validate:package:live
