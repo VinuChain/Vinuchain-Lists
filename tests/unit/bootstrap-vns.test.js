@@ -24,9 +24,17 @@ function run(...args) {
 // Each child process is stopped after this long. A test may shorten it.
 let childLimitMs = 60000;
 
-// How a child ended, so a failure explains itself.
+// The current test's most recent child. A failed test prints it (afterEach below), because an
+// assertion on the child's output shows only the start of the text it got.
+let lastChild = null;
+
+function reportLastChild(test, log = console.error) {
+  if (test.state === 'failed' && lastChild) log(`"${test.title}" failed; its last ${describeChild(lastChild)}`);
+}
+
+// How a child ended and what it printed.
 function describeChild(r) {
-  return `child process: status ${r.status}, signal ${r.signal}, spawn error ${r.error ? r.error.code || r.error.message : 'none'}\nstderr: ${r.stderr || '(empty)'}`;
+  return `child process: status ${r.status}, signal ${r.signal}, spawn error ${r.error ? r.error.code || r.error.message : 'none'}\nstderr: ${r.stderr || '(empty)'}\nstdout: ${r.stdout || '(empty)'}`;
 }
 
 function runWith(preloads, env, ...args) {
@@ -36,8 +44,10 @@ function runWith(preloads, env, ...args) {
     encoding: 'utf8',
     timeout: childLimitMs,
   });
+  lastChild = r;
   // The script itself only ever exits 0 or 1: anything else is a child that did not start, was
-  // stopped or crashed.
+  // stopped or crashed. Node also exits 1 on a missing module or an uncaught error, which looks
+  // like a refusal here; the output checks fail on it, and reportLastChild prints the real error.
   if (r.error || r.signal || ![0, 1].includes(r.status)) throw new Error(`ended unexpectedly: ${describeChild(r)}`);
   return r;
 }
@@ -57,18 +67,35 @@ function expectStoppedEarly(r, message) {
 describe('bootstrap-vns.js --gateway-url', function () {
   this.timeout(0); // each child process has its own limit (runWith)
 
+  beforeEach(() => { lastChild = null; });
+  afterEach(function () { reportLastChild(this.currentTest); });
+
   describe('the test helper', () => {
     it('reports how a child ended when it was stopped, crashed or exited with the wrong status', () => {
       const ok = ['--network', 'testnet'];
+      const limit = childLimitMs;
       childLimitMs = 1;
       try {
         expect(() => run(...ok)).to.throw(/ended unexpectedly: child process: status null, signal SIGTERM, spawn error ETIMEDOUT/);
       } finally {
-        childLimitMs = 60000;
+        childLimitMs = limit;
       }
       // Node refuses this option and exits 9 before the script loads.
       expect(() => runWith([], { NODE_OPTIONS: '--no-such-option' }, ...ok)).to.throw(/status 9, signal null, spawn error none\nstderr: .*no-such-option/);
       expect(() => expectStatus(run(...ok), 0)).to.throw(/status 1, signal null, spawn error none\nstderr: FAILED: --gateway-url is required/);
+    });
+
+    it("prints a failed test's last child, even one that crashed with the exit status of a refusal", () => {
+      const printed = [];
+      const log = text => printed.push(text);
+      reportLastChild({ state: 'failed', title: 'no child yet' }, log);
+      const r = runWith(['./no-such-preload.js'], {}, '--network', 'testnet');
+      expect(() => expectStoppedEarly(r, 'FAILED: --gateway-url is required')).to.throw(/to include 'FAILED: --gateway-url is required'/);
+      reportLastChild({ state: 'passed', title: 'passed' }, log);
+      expect(printed).to.deep.equal([]);
+      reportLastChild({ state: 'failed', title: 'crashed' }, log);
+      expect(printed).to.have.length(1);
+      expect(printed[0]).to.match(/^"crashed" failed; its last child process: status 1, signal null, spawn error none\nstderr: [^]*Cannot find module '\.\/no-such-preload\.js'/);
     });
   });
 
