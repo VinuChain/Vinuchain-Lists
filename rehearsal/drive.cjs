@@ -34,6 +34,7 @@ const CHECKS = [
   'steps 5-9 hand over the oracle and allow the new controller',
   'the page refuses step 10 without the tick, and before the updater has written',
   'the updater script writes to the new oracle, and the health check passes',
+  'the page still refuses step 10 before a name is registered on the new controller',
   'a name can be registered on the new controller, and still on the old one',
   'rollback A leaves only the old controller working',
   'steps 10-13 leave only the new controller working',
@@ -401,6 +402,14 @@ async function main() {
   const rollback = async (name) => {
     for (const { to, data, value } of packet.rollback[name]) await send(FORK, { from: ADMIN, to, data, value });
   };
+
+  await check('the page still refuses step 10 before a name is registered on the new controller', async () => {
+    await register(oldController, true); // must not count
+    assert.match(await press(), /^9 of 13 steps done/);
+    await page.click('#gate input');
+    assert.match(await press(), /^Stopped: No name has been registered on the new controller yet/);
+    assert.equal(signed.length, 9);
+  });
 
   await check('a name can be registered on the new controller, and still on the old one', () => works(true, true));
 
