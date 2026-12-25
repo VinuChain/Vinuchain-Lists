@@ -23,7 +23,8 @@
  *                                             the start or partway, skips the rows not yet checked
  *                                             with a warning (an error with
  *                                             ONCHAIN_STRICT_TESTNET=1, or when the RPC is still
- *                                             rate-limited after the retries). RPC methods:
+ *                                             rate-limited after the retries or refuses with a
+ *                                             JSON-RPC error). RPC methods:
  *                                             eth_chainId, eth_blockNumber, eth_getCode,
  *                                             eth_getStorageAt, eth_call. A labelled mainnet account must have no
  *                                             code. Then fetches each chain's explorer site,
@@ -39,9 +40,9 @@
  *                                             symbol, name, decimals and EIP-1967 slot. A failed
  *                                             execution, such as a revert, invalid opcode or out
  *                                             of gas, is an error on that token. Every RPC of a
- *                                             chain failing is a warning, or an error when one is
- *                                             still rate-limited after the retries or every
- *                                             failure is a JSON-RPC error.
+ *                                             chain failing or rate-limiting is a warning that
+ *                                             says which, or an error when every failure is a
+ *                                             JSON-RPC error that is not a rate limit.
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.

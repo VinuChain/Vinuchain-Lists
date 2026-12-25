@@ -23,9 +23,10 @@
  * left-unpinned rather than failing the run. Use --strict-testnet to make a
  * 206 outage fatal. Anything else that leaves an entry without a current pin
  * makes the run exit 1 (entries already captured are kept): a mainnet read
- * that fails, an RPC still rate-limited after the retries (either chain), an
- * address with no code, a malformed or stale implementation slot, or a testnet
- * outage after the entry's codeHash was rewritten but before its implCodeHash.
+ * that fails, an RPC still rate-limited after the retries or refusing with a
+ * JSON-RPC error (either chain), an address with no code, a malformed or stale
+ * implementation slot, or a testnet outage after the entry's codeHash was
+ * rewritten but before its implCodeHash.
  *
  * Usage:
  *   npm run capture:codehashes            # pin all reachable, skip already-pinned
@@ -41,6 +42,7 @@ const { EXIT_CODES, TESTNET_CHAIN_ID } = require('./utils/constants');
 const { safeReadJSON } = require('./utils/safe-json');
 const {
   resolveCheckedRpc,
+  isOutage,
   getCode,
   readEip1967Impl: readImplAddr,
 } = require('./validators/onchain-validator');
@@ -136,10 +138,10 @@ function collectTargets(tokensDir, contractsDir) {
  * testnet outage, and not with strict testnet. A reachable endpoint answering another chain's ID
  * or a malformed value (`badAnswer`, including one in a fallback list) always fails, as in
  * validate:onchain (Opus review of #131, R2 1), and so does one still rate-limited after the
- * retries (`rateLimited`, issue #167).
+ * retries or refusing with a JSON-RPC error (issue #167).
  */
 function rpcFailureTolerated(chainId, error, strictTestnet) {
-  return chainId === TESTNET_CHAIN_ID && !strictTestnet && !error?.badAnswer && !error?.rateLimited;
+  return chainId === TESTNET_CHAIN_ID && !strictTestnet && isOutage(error);
 }
 
 async function main() {
@@ -176,6 +178,8 @@ async function main() {
           ? `\n❌ Chain ${chainId} RPC misconfigured (an endpoint answered another chain's ID or a malformed value): ${e.message}`
           : e.rateLimited
           ? `\n❌ Chain ${chainId} RPC still rate-limited after the retries; nothing was captured: ${e.message}`
+          : e.refused
+          ? `\n❌ Chain ${chainId} RPC refused with a JSON-RPC error; nothing was captured: ${e.message}`
           : `\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`
       );
       process.exit(EXIT_CODES.VALIDATION_ERROR);

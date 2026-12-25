@@ -485,8 +485,8 @@ the images in `assets/`, `LICENSES/`, `scripts/release/`, `LICENSE`, `THIRD_PART
 `scripts/build-tokenlist.js` or `scripts/utils/safe-json.js` differ, publishes a new patch
 version, gated on `npm run validate`, the on-chain cross-check and the package live check
 (`npm run validate:package:live`). A release therefore lags `main` by one CI run when those
-checks pass. When one fails (a mainnet RPC or explorer outage, say, or RPC or explorer rate limiting on any
-chain that the checks' pacing and retries do not absorb), nothing is released, and the
+checks pass. When one fails (a mainnet RPC or explorer outage, say, or VinuChain RPC or explorer rate limiting on
+either chain that the checks' pacing and retries do not absorb), nothing is released, and the
 unreleased changes go out with the next push to `main` whose checks pass, a docs-only push
 included, since the comparison is with the
 last release rather than the previous push. When the latest release or its recorded commit

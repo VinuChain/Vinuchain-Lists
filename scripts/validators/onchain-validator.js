@@ -52,7 +52,8 @@
  * Testnet (206) RPC outages are tolerated: 206 checks are SKIPPED with a loud
  * warning rather than failing the run, because the public testnet RPC reboots.
  * An RPC still rate-limited after the retries (HTTP 429, or a JSON-RPC rate-limit
- * error) is up, not down, so that fails the run instead of skipping the checks.
+ * error), or refusing with any other JSON-RPC error, is up, not down, so that fails
+ * the run instead of skipping the checks.
  * Mainnet (207) checks are always strict.
  */
 
@@ -81,9 +82,12 @@ const EIP1967_IMPL_SLOT =
 
 const DEFAULT_TIMEOUT_MS = Number(process.env.ONCHAIN_RPC_TIMEOUT_MS || 10_000);
 const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
-// JSON-RPC error codes for a rate limit: EIP-1474's "limit exceeded", and 429 itself. Only the code
-// is compared, never the message: a revert's message repeats text the contract chose.
+// A rate limit in a JSON-RPC error: EIP-1474's "limit exceeded" code, 429 itself, or, under another
+// code, a message that says only that ("block gas limit exceeded" does not count).
 const RATE_LIMIT_RPC_CODES = new Set([-32005, 429]);
+const RATE_LIMIT_RPC_MESSAGE = /^(429 )?(too many requests|rate[ -]?limit(ed| reached| exceeded)?|(daily |request )?limit exceeded|capacity exceeded)\.?$/i;
+// A failed execution, such as a revert: its message can repeat text the contract chose.
+const EXECUTION_FAILED = /revert|invalid opcode|invalid jump|out of gas|stack (underflow|overflow)|stack limit reached|return data out of bounds|gas uint64 overflow/i;
 const DEFAULT_MAX_RETRIES = Number(process.env.ONCHAIN_RPC_MAX_RETRIES || 3);
 const DEFAULT_RETRY_BASE_MS = Number(process.env.ONCHAIN_RPC_RETRY_BASE_MS || 250);
 const MAX_RETRY_DELAY_MS = 5_000;
@@ -103,6 +107,24 @@ function retryDelayMs(response, attempt, baseMs) {
     }
   }
   return Math.min(baseMs * (2 ** attempt), MAX_RETRY_DELAY_MS);
+}
+
+/**
+ * What a JSON-RPC reply's `error` says: 'execution' (a failed execution, so about the contract),
+ * 'rateLimit', 'refusal' (any other JSON-RPC error: the RPC is up but does not answer the call), or
+ * 'other' for an `error` that is not an object, such as a gateway's plain text.
+ */
+function classifyRpcError(error) {
+  const standard = typeof error === 'object' && !Array.isArray(error);
+  const { code, message, data } = standard ? error : { message: typeof error === 'string' ? error : JSON.stringify(error) };
+  if (code === 3 || code === -32015 || EXECUTION_FAILED.test(String(message)) || (typeof data === 'string' && EXECUTION_FAILED.test(data))) return 'execution';
+  if (RATE_LIMIT_RPC_CODES.has(code) || RATE_LIMIT_RPC_MESSAGE.test(String(message).trim())) return 'rateLimit';
+  return standard ? 'refusal' : 'other';
+}
+
+/** Whether an RPC failure is an outage: the RPC did not answer wrongly, rate-limit or refuse. */
+function isOutage(error) {
+  return !error?.badAnswer && !error?.rateLimited && !error?.refused;
 }
 
 /** Waits before retry number `attempt` + 1 of an RPC call, and logs it to stderr. */
@@ -132,8 +154,9 @@ function rpcUrlsForChain(chainId) {
  * Minimal JSON-RPC POST with an abort timeout and bounded backoff retries on
  * transient HTTP statuses (429/502/503/504) and JSON-RPC rate-limit errors, each
  * retry logged to stderr. Returns the `result` field or throws; an error whose last
- * answer was a rate limit carries `rateLimited`, so a caller can tell it from an
- * outage. Injectable `fetchImpl` keeps the module unit-testable without a network.
+ * answer was a rate limit carries `rateLimited`, and one for a refusal `refused`
+ * (`classifyRpcError`), so a caller can tell them from an outage. Injectable
+ * `fetchImpl` keeps the module unit-testable without a network.
  */
 async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
   const maxRetries = Math.max(0, DEFAULT_MAX_RETRIES);
@@ -166,16 +189,17 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
       }
       // A body of `null` is valid JSON with no result: a malformed answer, not an outage.
       if (payload?.error) {
-        const rateLimited = RATE_LIMIT_RPC_CODES.has(payload.error.code);
-        if (rateLimited && attempt < maxRetries) {
+        const kind = classifyRpcError(payload.error);
+        if (kind === 'rateLimit' && attempt < maxRetries) {
           clearTimeout(timer);
-          await waitToRetry(response, attempt, { url, method, reason: `JSON-RPC error ${payload.error.code}` });
+          await waitToRetry(response, attempt, { url, method, reason: `JSON-RPC error ${payload.error.code ?? 'unknown'}` });
           continue;
         }
         const err = new Error(
-          `${method} JSON-RPC error ${payload.error.code ?? 'unknown'}: ${payload.error.message ?? ''}`.trim()
+          `${method} JSON-RPC error ${payload.error.code ?? 'unknown'}: ${payload.error.message ?? (typeof payload.error === 'string' ? payload.error : '')}`.trim()
         );
-        if (rateLimited) err.rateLimited = true;
+        if (kind === 'rateLimit') err.rateLimited = true;
+        if (kind === 'refusal') err.refused = true;
         throw err;
       }
       return payload?.result;
@@ -273,6 +297,7 @@ async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
   const failures = [];
   let sawBadAnswer = false;
   let sawRateLimit = false;
+  let sawRefusal = false;
   for (const url of urls) {
     let healthy;
     try {
@@ -280,6 +305,7 @@ async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
     } catch (e) {
       if (e.badAnswer) sawBadAnswer = true;
       if (e.rateLimited) sawRateLimit = true;
+      if (e.refused) sawRefusal = true;
       failures.push(`${rpcOrigin(url)}: ${hideRpcUrl(e.message, url)}`);
       continue;
     }
@@ -292,8 +318,9 @@ async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
   // If any endpoint answered wrongly, this is a config or data error,
   // not an outage — propagate the flag so testnet tolerance does not hide it.
   if (sawBadAnswer) err.badAnswer = true;
-  // A rate-limited endpoint is up, so this is not an outage either.
+  // An endpoint that rate-limits or refuses is up, so this is not an outage either.
   if (sawRateLimit) err.rateLimited = true;
+  if (sawRefusal) err.refused = true;
   throw err;
 }
 
@@ -424,8 +451,8 @@ async function checkToken(url, token, fetchImpl, timeoutMs) {
       instanceVerified = true;
     }
   } catch (e) {
-    // A rate limit is not a token without symbol(): name() must not turn it into a pass.
-    (e.rateLimited ? errors : warnings).push(`${label}: symbol() call failed (trying name() fallback): ${e.message}`);
+    // A rate limit or refusal is not a token without symbol(): name() must not turn it into a pass.
+    (e.rateLimited || e.refused ? errors : warnings).push(`${label}: symbol() call failed (trying name() fallback): ${e.message}`);
   }
 
   // nameDecoded: true if name() returned any decodable string (match or not).
@@ -684,8 +711,9 @@ async function runOnchainChecks(options) {
       // endpoint answering with the wrong chainId or a malformed value
       // stays fatal even on testnet — otherwise a mis-set TESTNET_RPC_URL
       // pointing at mainnet would silently skip every 206 check and pass.
-      // A rate limit that outlasts the retries stays fatal too: the endpoint is up (issue #167).
-      const tolerate = chainId === TESTNET_CHAIN_ID && !strictTestnet && !e.badAnswer && !e.rateLimited;
+      // A rate limit that outlasts the retries, or a refusal, stays fatal too: the endpoint is up
+      // (issue #167).
+      const tolerate = chainId === TESTNET_CHAIN_ID && !strictTestnet && isOutage(e);
       if (tolerate) {
         skippedChains.push(chainId);
         warnings++;
@@ -700,6 +728,8 @@ async function runOnchainChecks(options) {
         (log.error || log.log)(`\n❌ Chain ${chainId} RPC is misconfigured (an endpoint answered another chain's ID or a malformed value): ${e.message}`);
       } else if (e.rateLimited) {
         (log.error || log.log)(`\n❌ Chain ${chainId} RPC still rate-limited after the retries; its entries were not checked: ${e.message}`);
+      } else if (e.refused) {
+        (log.error || log.log)(`\n❌ Chain ${chainId} RPC refused with a JSON-RPC error; its entries were not checked: ${e.message}`);
       } else {
         (log.error || log.log)(`\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`);
       }
@@ -760,7 +790,8 @@ module.exports = {
   parseEip1967Slot,
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_BASE_MS,
-  RATE_LIMIT_RPC_CODES,
+  classifyRpcError,
+  isOutage,
   retryDelayMs,
   waitToRetry,
   MAX_RETRY_DELAY_MS,

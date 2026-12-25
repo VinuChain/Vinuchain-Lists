@@ -11,8 +11,8 @@
  *
  * Testnet (206) RPC outages are tolerated (skipped with a loud warning); the
  * public testnet endpoint reboots. Set ONCHAIN_STRICT_TESTNET=1 to make a 206
- * outage fatal. An RPC still rate-limited after the retries is an error on either
- * chain, not an outage.
+ * outage fatal. An RPC still rate-limited after the retries, or refusing with a
+ * JSON-RPC error, is an error on either chain, not an outage.
  */
 
 const fs = require('fs');
