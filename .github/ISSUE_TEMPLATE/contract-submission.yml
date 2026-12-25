@@ -16,12 +16,6 @@ body:
         - Contract source code: `{ContractName}.sol`
         - Contract ABI: `{ContractName}_abi.json`
 
-        **Please ensure:**
-        - You are authorized to submit this project information
-        - All contracts are deployed on VinuChain
-        - All contract addresses are EIP-55 checksummed
-        - You will provide source code (.sol) and ABI files
-
   - type: markdown
     attributes:
       value: |
@@ -60,8 +54,6 @@ body:
       label: Description
       description: Brief description of your project (max 500 characters)
       placeholder: "A decentralized exchange protocol on VinuChain..."
-    validations:
-      required: false
 
   - type: input
     id: contact
@@ -69,8 +61,6 @@ body:
       label: Contact Email
       description: General contact email
       placeholder: "contact@example.com"
-    validations:
-      required: false
 
   - type: input
     id: security
@@ -78,19 +68,11 @@ body:
       label: Security Email
       description: Security contact email
       placeholder: "security@example.com"
-    validations:
-      required: false
 
   - type: markdown
     attributes:
       value: |
         ### Contracts
-
-        List all contracts for this project. For each contract, provide:
-        - Name (e.g., "Factory", "Router")
-        - Address (EIP-55 checksummed)
-        - Type (e.g., factory, router, token, etc.)
-        - Description
 
   - type: textarea
     id: contracts
@@ -120,8 +102,6 @@ body:
       label: GitHub
       description: GitHub repository or organization URL
       placeholder: "https://github.com/my-project"
-    validations:
-      required: false
 
   - type: input
     id: twitter
@@ -129,8 +109,6 @@ body:
       label: Twitter/X
       description: Twitter/X profile URL
       placeholder: "https://twitter.com/myproject"
-    validations:
-      required: false
 
   - type: input
     id: telegram
@@ -138,8 +116,6 @@ body:
       label: Telegram
       description: Telegram group or channel URL
       placeholder: "https://t.me/myproject"
-    validations:
-      required: false
 
   - type: input
     id: discord
@@ -147,8 +123,6 @@ body:
       label: Discord
       description: Discord server invite URL
       placeholder: "https://discord.gg/myproject"
-    validations:
-      required: false
 
   - type: markdown
     attributes:
@@ -169,7 +143,7 @@ body:
       options:
         - label: I am authorized to submit this project information
           required: true
-        - label: All contracts are deployed on VinuChain (Chain ID 207)
+        - label: All contracts are deployed on VinuChain, on the ChainId listed for each (207 or 206)
           required: true
         - label: All contract addresses are verified on block explorer
           required: true

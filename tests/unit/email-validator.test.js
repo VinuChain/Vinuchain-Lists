@@ -1,7 +1,3 @@
-/**
- * Unit tests for email-validator.js
- */
-
 const { expect } = require('chai');
 const {
   isValidEmailFormat,

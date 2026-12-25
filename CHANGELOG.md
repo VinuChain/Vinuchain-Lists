@@ -250,6 +250,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- Generated VNS build files that nothing reads: 167 `artifacts.d.ts` files, two compiler output
+  dumps and an unused `.sol.ignore` contract (34 MB). They are no longer in the release archive;
+  the npm package already leaves them out. The artifacts and compiler inputs stay.
 - `npm run finalize:vinuchain-quota` and its script: a one-off that rewrote
   `contracts/vinuchain/info.json` and would now delete or overwrite the mainnet and superseded
   testnet quota rows.
