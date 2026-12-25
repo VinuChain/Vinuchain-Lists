@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Explorer API bases in `registry/chains.json`: each `blockExplorers` entry has `apiUrl`
+  (`<site>/api`, Etherscan-compatible, viem's field) and `restApiUrl` (`<site>/api/v2`), and the
+  package passes both through on `blockExplorers.default`. `validate:package` checks both are
+  exactly those paths under the site; `validate:package:live` fetches each site,
+  `<apiUrl>?module=stats&action=coinsupply` (a bare number) and `<restApiUrl>/stats` (a JSON
+  object), each with no redirect, retrying a 429, 5xx or dropped connection first (a testnet
+  outage, 5xx or 429 is a warning). `docs/consumers.md` says which consumer uses which
+  base.
+- A native VC logo, `assets/vc.png` (the VinuChain icon listed in ethereum-lists, resized), as
+  `nativeCurrency.logoURI` in `registry/chains.json` and `nativeCurrencyLogos` (by chain ID) in
+  `@vinu/registry/chains`. `validate:package` checks it is a small PNG, JPEG or WebP in this repository.
+- `tests/unit/chains.test.js` compares each chain's name, currency name, symbol, decimals and
+  first RPC with ethereum-lists `eip155-207` and `eip155-206`: with the live files when they can
+  be fetched (also their explorers, where the registry's own site is accepted too; a missing
+  upstream entry fails), and always with the copies in `tests/data/ethereum-lists`.
 - `@vinu/registry` package: typed, tree-shakeable ESM (`lib/*.mjs` + `.d.mts`) generated
   from the JSON sources by `npm run build`. Exports chain metadata, verified tokens with
   status, the token blacklist, contract addresses per product and generation, `as const`
@@ -154,6 +169,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks there is code at the recorded `GatewayProvider` before reading it, and refuses
   `--initial-answer` once step 14 is done and `--metadata-uri` once step 16 is done, because it
   would ignore them. Dry-run lines print list arguments as JSON.
+- The mainnet explorer is `https://mainnet.vinuexplorer.org` (was the apex
+  `https://vinuexplorer.org`, which only redirects there), in `registry/chains.json`, the README
+  and `tokens/EXAMPLE.md`. The native currency's name is `VinuChain` (was `VC`), as in
+  ethereum-lists, which wallets read; the symbol stays `VC`.
 - The EIP-1967 implementation slot is read strictly by `validate:onchain`,
   `validate:package:live` and `npm run capture:codehashes` (`parseEip1967Slot`): only an all-zero
   slot means "not a proxy", and any other answer must be 32 bytes with the upper 12 zero. A short,

@@ -6,9 +6,21 @@
       "key": "vinuchain",
       "name": "VinuChain",
       "testnet": false,
-      "nativeCurrency": { "name": "VC", "symbol": "VC", "decimals": 18 },
+      "nativeCurrency": {
+        "name": "VinuChain",
+        "symbol": "VC",
+        "decimals": 18,
+        "logoURI": "https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/assets/vc.png"
+      },
       "rpcUrls": ["https://rpc.vinuchain.org"],
-      "blockExplorers": [{ "name": "VinuExplorer", "url": "https://vinuexplorer.org" }],
+      "blockExplorers": [
+        {
+          "name": "VinuExplorer",
+          "url": "https://mainnet.vinuexplorer.org",
+          "apiUrl": "https://mainnet.vinuexplorer.org/api",
+          "restApiUrl": "https://mainnet.vinuexplorer.org/api/v2"
+        }
+      ],
       "contracts": {
         "multicall3": {
           "address": "0x63CE2062281fb85fE5BC407799A455C21f35F355",
@@ -21,9 +33,21 @@
       "key": "vinuchainTestnet",
       "name": "VinuChain Testnet",
       "testnet": true,
-      "nativeCurrency": { "name": "VC", "symbol": "VC", "decimals": 18 },
+      "nativeCurrency": {
+        "name": "VinuChain",
+        "symbol": "VC",
+        "decimals": 18,
+        "logoURI": "https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/assets/vc.png"
+      },
       "rpcUrls": ["https://testnet-rpc.vinuchain.org"],
-      "blockExplorers": [{ "name": "VinuExplorer Testnet", "url": "https://testnet.vinuexplorer.org" }],
+      "blockExplorers": [
+        {
+          "name": "VinuExplorer Testnet",
+          "url": "https://testnet.vinuexplorer.org",
+          "apiUrl": "https://testnet.vinuexplorer.org/api",
+          "restApiUrl": "https://testnet.vinuexplorer.org/api/v2"
+        }
+      ],
       "contracts": {}
     }
   ]
