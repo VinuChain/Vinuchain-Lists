@@ -30,7 +30,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline/promises');
 const { stdin: input, stdout: output } = require('node:process');
-const { Contract, JsonRpcProvider, Wallet, isAddress, ZeroAddress } = require('ethers');
+const { Contract, JsonRpcProvider, isAddress, ZeroAddress } = require('ethers');
+const { walletFromKey } = require('./utils/wallet-from-key');
 
 const RPC_URL =
   process.env.VNS_ORACLE_RPC_URL ||
@@ -148,6 +149,10 @@ async function main() {
   }
 
   const provider = new JsonRpcProvider(RPC_URL);
+  // Before the first RPC call, so that a malformed key stops the run at once.
+  const signer = SHOULD_SEND && PRIVATE_KEY
+    ? walletFromKey('VNS_ORACLE_PRIVATE_KEY', PRIVATE_KEY, provider)
+    : null;
   const network = await provider.getNetwork();
   if (Number(network.chainId) !== EXPECTED_CHAIN_ID) {
     throw new Error(
@@ -160,8 +165,6 @@ async function main() {
     const ok = await confirmInteractive();
     if (!ok) throw new Error('confirmation phrase mismatch — aborting');
   }
-
-  const signer = SHOULD_SEND && PRIVATE_KEY ? new Wallet(PRIVATE_KEY, provider) : null;
 
   log('info', 'context', {
     chainId: EXPECTED_CHAIN_ID,

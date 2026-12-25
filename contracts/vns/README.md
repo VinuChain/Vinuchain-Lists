@@ -30,7 +30,7 @@ schema for the deployed VNS contracts.
 Where a deployed contract runs older code than the snapshot, its `info.json` row
 names an `artifact` holding the source and ABI it was deployed with, renamed
 only so the file declares that name: `ETHRegistrarControllerPrePause` (the
-controllers before the F3 pause change), `VinuUsdOraclePreCeiling` (both testnet
+controllers before the pause change), `VinuUsdOraclePreCeiling` (both testnet
 VC/USD oracles, deployed before the setter ceilings) and
 `ExponentialPremiumPriceOraclePreOwnable` (the Legacy and Previous premium
 oracles, whose rent prices are immutable; the file inlines its parent
@@ -60,6 +60,48 @@ passes resolver data through it is expected to revert. Until that is fixed,
 register with empty resolver data and have the owner set records in a second
 transaction. Deploying a new controller, as `scripts/deploy-vns-oracle-stack.js`
 does, does not change this; the script warns about it.
+
+Both testnet `GatewayProvider` contracts hold one gateway,
+`https://offchain-resolver.vinuchain.org/`, and that host has no DNS record, so
+offchain (CCIP-read) lookups through them cannot reach a gateway. Read on chain
+206 at block 1,766,079 (2026-12-24), `gateways()` returned
+`["https://offchain-resolver.vinuchain.org/"]` on both the active provider
+`0xbd3D532604cDC469aF0C69e7D8fbC11420eB7BaC` (the `batchGatewayProvider()` of the
+active `UniversalResolver` `0x79165046bac745Aad2649b2278EEb1389AA577AA`) and the
+bootstrap run's `0x60492a1DF04AD0fA091A1fCA01e09458eAEb54FB` (that of its
+`UniversalResolver` `0x5ad5610Ca4f731cb7B246E4e3340b3CE2197C8cc`); their owner,
+`0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd`, can replace the list with
+`setGateways`. No VinuChain gateway is known to run.
+
+The `UniversalResolver` sends offchain lookups through its `batchGatewayProvider`
+as ENSIP-21 batch requests (`IBatchGateway.query`), so the list must name an
+ENSIP-21 batch gateway, not an ordinary CCIP-read gateway. ENS's own deployments
+list `["https://ccip-v3.ens.xyz", "x-batch-gateway:true"]`, where
+`x-batch-gateway:true` tells the client to batch locally (only some clients, such
+as viem, support it). `scripts/bootstrap-vns.js` therefore has no default: it
+refuses to start without `--gateway-url`, before any RPC call, key read or
+transaction. Each value is an https batch gateway URL or `x-batch-gateway:true`;
+repeat the flag for more than one entry, in order (`--gateway-url
+https://ccip-v3.ens.xyz --gateway-url x-batch-gateway:true` would reproduce ENS's
+list). Values are deployed as written, so they are checked as written: printable
+ASCII with no spaces, backslashes, double quotes, commas, `#` or credentials, the
+scheme written once, no empty host label, no host name too long for DNS, only
+letters, digits, `-` and `_` in a host name's labels (so a `{sender}` template
+goes in the path or query, not the host), no port 0, the host written the way a
+client reads it (only case and an explicit `:443` may differ), and no entry
+repeated (two values a client reads as the same URL count as one). Local, private
+and single-label hosts, such as `https://localhost/`, are not refused: check that
+clients can reach the host. `--metadata-uri` must be an https URL that passes the
+same checks (`{id}` is kept as written), and `--initial-answer` a whole number
+within the oracle's bounds. Unknown flags, stray arguments and a single-value
+flag given twice are refused too. A resumed run whose state file already has the
+`GatewayProvider` (step 27), as the committed testnet one does, stops unless that
+provider has code and already holds exactly the given list, in order, because the
+run would not redeploy it. A resumed run also refuses `--initial-answer` or
+`--metadata-uri` when the step it feeds (14 or 16) is already done, since the
+flag would be ignored. Drop each flag only once its step is done: if the run
+failed before that step, pass it again, or the default is deployed
+(`StaticMetadataService` has no setter) (VinuChain/Vinuchain-Lists#141).
 
 `VinuUsdOracle.sol` is the source of the VinuChain-specific VC/USD conversion
 oracle. The two earlier testnet oracles run its version from before the setter
@@ -117,9 +159,49 @@ vinuchain.org until the full stack is reviewed and approved for public launch.
 every hour at 17 minutes past the hour. The scheduled run performs the
 same guarded price resolution and then submits
 `VinuUsdOracle.setLatestAnswer(...)` using the `VNS_ORACLE_PRIVATE_KEY`
-repository secret. Manual workflow dispatch defaults to dry-run mode, with an
-explicit send mode and a separate emergency-only single-source flag if
-CoinGecko or the guarded pool fallback is unavailable.
+secret of the `vns-oracle-prod` environment. Manual workflow dispatch defaults
+to dry-run mode, with an explicit send mode and a separate emergency-only
+single-source flag if CoinGecko or the guarded pool fallback is unavailable.
+
+If the market is more than 20% away from the stored price, a scheduled testnet
+run takes one step of at most 20% towards CoinGecko's price, and the next run
+continues. Scheduled updates can at most double or halve the price in 24 hours,
+counted from the oracle's `AnswerUpdated` events. Past that, the run fails and
+its summary says what a person has to check. A move over 20% that isn't priced
+by CoinGecko also fails, by hand too, until CoinGecko is back.
+An update sent by hand is stored with `+manual` in `source`, and the limit
+starts again from it. On mainnet, any move over 20% stops the update.
+
+#### When an update fails
+
+**Who is told.** The first failed testnet run opens a GitHub issue in this
+repository and assigns it to the account in the repository variable
+`VNS_ORACLE_ALERT_ASSIGNEE`, which GitHub then notifies. If the variable is
+empty or the account can't be assigned, the issue is still opened and the run's
+summary says that nobody was assigned. While updates keep failing, the issue
+gets a reminder after 12 quiet hours, and each failed run tries again to assign
+someone if nobody is. The next successful update closes it. The assignee's name
+is public. Choose an account with write access or a member of the organization;
+GitHub may not be able to assign others. A failed manual dry run opens no issue.
+
+To test this, run the workflow by hand with `test_alert`. It fails before
+anything is sent.
+
+**What to check before sending an update by hand:**
+
+1. Read the error in the failed run's summary or log. If CoinGecko or an RPC is down,
+   wait: the next scheduled run tries again.
+2. If the run stopped at the 24-hour limit, compare CoinGecko's VC price with at
+   least one other source, such as an exchange. A large move should have an
+   explanation.
+3. If the price is wrong, send nothing. The oracle's price expires at
+   `updatedAt() + maxAge()`, and registrations and renewals then stop until a
+   good update. That is safer than registering names at a wrong price.
+4. If the price is right, run the workflow with `mode: send` and
+   `step_recovery: true`. The 24-hour limit then starts again from that update,
+   so check the price first. If the pools can't be read, or for a very large
+   move, see the [Oracle refresh runbook](https://github.com/VinuChain/VinuChain-Docs/blob/Main/technical-docs/smart-contracts/vinuchain-name-service.md#oracle-refresh-runbook)
+   for `allow_single_source` and the limit of five steps per run.
 
 The VNS port patch is recorded in `vns-port.patch`. It changes the ENS `.eth`
 constants, DNS wire-name helpers, and price-oracle USD-curve labels in:

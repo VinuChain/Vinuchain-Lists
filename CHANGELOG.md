@@ -72,7 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`
   source and ABI from VinuChain/VinuEarn.
 - `contracts/vns/ETHRegistrarControllerPrePause`: the registrar controller source and ABI
-  from before the F3 pause change, now the artifact of the three superseded testnet
+  from before the pause change, now the artifact of the three superseded testnet
   controllers (Legacy, Previous, Retired), whose deployed dispatchers match it exactly.
 - `contracts/vns/VinuUsdOraclePreCeiling` and `contracts/vns/ExponentialPremiumPriceOraclePreOwnable`:
   the sources and ABIs the testnet oracles were deployed with, now the artifacts of their rows.
@@ -137,6 +137,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The package's `license` field is now `SEE LICENSE IN THIRD_PARTY_NOTICES.md` (was `MIT`),
   because the package ships GPL-3.0 and third-party MIT sources next to the repo's own MIT
   content.
+- `scripts/bootstrap-vns.js` requires `--gateway-url` on both networks, repeated for more than one
+  entry: each the https URL of an ENSIP-21 batch gateway, checked as written (printable ASCII, no
+  spaces, backslashes, double quotes, commas, `#` or credentials, with the host written the way a
+  client reads it; two values a client reads as the same URL count as one, and a repeat is
+  refused), or `x-batch-gateway:true`. Without a usable list it stops before any RPC call, key
+  read or transaction. The old default, `https://offchain-resolver.vinuchain.org/`, has no DNS
+  record; both testnet `GatewayProvider` contracts still hold it (`contracts/vns/README.md`). A
+  resumed run whose `GatewayProvider` is already deployed stops unless that provider holds exactly
+  the given list. A flag given without a value, or in `--flag=value` form, is an error rather than
+  being misread or ignored, and so is an unknown flag, a stray argument, a single-value flag given
+  twice or a value starting with `-`. `--initial-answer` must be a whole number within the
+  oracle's bounds, and `--metadata-uri` an https URL checked the same way as a gateway URL, both
+  before any connection. Each URL must write its scheme once, with no empty host label, no host
+  name too long for DNS or with a character no host name can have, and no port 0. A resumed run
+  checks there is code at the recorded `GatewayProvider` before reading it, and refuses
+  `--initial-answer` once step 14 is done and `--metadata-uri` once step 16 is done, because it
+  would ignore them. Dry-run lines print list arguments as JSON.
 - The EIP-1967 implementation slot is read strictly by `validate:onchain`,
   `validate:package:live` and `npm run capture:codehashes` (`parseEip1967Slot`): only an all-zero
   slot means "not a proxy", and any other answer must be 32 bytes with the upper 12 zero. A short,
@@ -176,7 +193,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   running older code keeps the source it was deployed with. Before deploying a new controller it
   warns that the testnet `PublicResolver` trusts only the controller set in its constructor
   (#132).
-- Testnet `VNSRegistrarController` is the pause-enabled `0x67f98d…1695` (the F3 swap);
+- Testnet `VNSRegistrarController` is the pause-enabled `0x67f98d…1695` (the pause swap);
   `0x313b4C…Db14` is archived as `RetiredVNSRegistrarController`. The superseded testnet
   Quota proxy and `QuotaContract` are tagged `legacy-2024-04`.
 - Package renamed from `vinuchain-lists` to `@vinu/registry`; the published files no
@@ -192,6 +209,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `scripts/deploy-vns-oracle-stack.js` maps the price source to its on-chain tag (at most 32
   bytes), as the updater does. The deploy used to revert with `SourceTooLong()` whenever the pool
   was advisory and its price deviated from CoinGecko's by more than the cap (#156).
+- On testnet, a scheduled VNS oracle update no longer fails when the price has moved more than 20%:
+  it takes one step of at most 20% towards the CoinGecko price, and the next run continues.
+  Scheduled updates can at most double or halve the price in 24 hours; past that the run fails and
+  waits for a person. Updates sent by hand carry `+manual` in the oracle's `source`, and
+  can no longer move the price more than 20% on the pool price alone. Mainnet still
+  stops at 20% (#161).
+- When testnet VNS oracle updates fail, the workflow opens one issue per outage, assigns it to the
+  account in the `VNS_ORACLE_ALERT_ASSIGNEE` repository variable, and closes it after the next
+  successful update. It used to add a comment to a single unassigned issue on every failure (#161).
+- On both networks, a VNS oracle update that has finished now exits even if an RPC has stopped
+  answering, RPC URLs are hidden in its errors, and a failed update writes its error to the run
+  summary (#161).
+- The VNS scripts that read a private key from the environment no longer repeat a malformed key in
+  their error.
 - Testnet VNS oracle stack redeployed (#129): `VinuUsdOracle` now has the setter ceilings, with a new
   premium oracle, registrar controller and bulk renewal helper. The contracts they replace are the
   `Previous*` rows, and the rows those replace are kept as `Retired*`.
