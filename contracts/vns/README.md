@@ -160,9 +160,9 @@ vinuchain.org until the full stack is reviewed and approved for public launch.
 every hour at 17 minutes past the hour. The scheduled run performs the
 same guarded price resolution and then submits
 `VinuUsdOracle.setLatestAnswer(...)` using the `VNS_ORACLE_PRIVATE_KEY`
-secret of the `vns-oracle-prod` environment. Manual workflow dispatch defaults to dry-run mode, with an
-explicit send mode and a separate emergency-only single-source flag if
-CoinGecko or the guarded pool fallback is unavailable.
+secret of the `vns-oracle-prod` environment. Manual workflow dispatch defaults
+to dry-run mode, with an explicit send mode and a separate emergency-only
+single-source flag if CoinGecko or the guarded pool fallback is unavailable.
 
 If the market is more than 20% away from the stored price, a scheduled testnet
 run takes one step of at most 20% towards CoinGecko's price, and the next run
