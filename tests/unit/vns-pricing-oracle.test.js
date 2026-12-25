@@ -46,21 +46,26 @@ describe('VNS pricing oracle registry', () => {
     expect(updater.rpcUrlsWithFallback('https://default.example/rpc', '')).to.deep.equal([
       'https://default.example/rpc',
     ]);
-    expect(updater.describeRpcUrl('https://rpc.example/secret-token')).to.equal(
-      'https://rpc.example',
-    );
     expect(
       updater.sanitizeRpcError(
         new Error('failed https://rpc.example/secret-token'),
         ['https://rpc.example/secret-token'],
       ),
-    ).to.equal('failed [rpc-1]');
+    ).to.equal('failed https://rpc.example');
     expect(
       updater.sanitizeRpcError(
         new Error('failed https://rpc.example/secret-token-extra'),
         ['https://rpc.example/secret-token', 'https://rpc.example/secret-token-extra'],
       ),
-    ).to.equal('failed [rpc-2]');
+    ).to.equal('failed https://rpc.example');
+    // A server's error page can repeat the request path without the host.
+    const key = 'secret-key-0123456789';
+    expect(
+      updater.sanitizeRpcError(new Error(`Cannot POST /v1/${key}`), [
+        'https://rpc.example',
+        `https://backup.example/v1/${key}`,
+      ]),
+    ).to.equal('Cannot POST /v1/[hidden]');
   });
 
   it('keeps the USD rent curve owner-governed and VC-enforced through the oracle', () => {

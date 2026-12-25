@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { Contract, JsonRpcProvider } = require('ethers');
+const { rpcOrigin, hideRpcUrl } = require('./utils/rpc-origin');
 const { walletFromKey } = require('./utils/wallet-from-key');
 
 // The deployment record is per network. This used to be hardcoded to testnet,
@@ -281,27 +282,15 @@ async function assertChain(provider, expectedChainId, label) {
   return chainId;
 }
 
-function describeRpcUrl(url) {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return '<invalid-url>';
-  }
-}
-
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
 function sanitizeRpcError(error, urls) {
-  let message = errorMessage(error);
-  urls
-    .map((url, index) => ({ url, index }))
-    .sort((a, b) => b.url.length - a.url.length)
-    .forEach(({ url, index }) => {
-      message = message.split(url).join(`[rpc-${index + 1}]`);
-    });
-  return message;
+  // Longest first, so a URL that starts with another one is hidden whole.
+  return [...urls]
+    .sort((a, b) => b.length - a.length)
+    .reduce((message, url) => hideRpcUrl(message, url), errorMessage(error));
 }
 
 // The run's log and summary are public, and an RPC URL can hold a key.
@@ -392,7 +381,7 @@ async function resolveCheckedProvider(urls, expectedChainId, label) {
       if (index > 0) {
         logger.warn('using fallback RPC endpoint', {
           label,
-          endpoint: describeRpcUrl(url),
+          endpoint: rpcOrigin(url),
           endpointIndex: index + 1,
           chainId,
           blockNumber,
@@ -402,13 +391,13 @@ async function resolveCheckedProvider(urls, expectedChainId, label) {
     } catch (error) {
       const message = sanitizeRpcError(error, urls);
       failures.push({
-        endpoint: describeRpcUrl(url),
+        endpoint: rpcOrigin(url),
         endpointIndex: index + 1,
         error: message,
       });
       logger.warn('RPC endpoint failed health check', {
         label,
-        endpoint: describeRpcUrl(url),
+        endpoint: rpcOrigin(url),
         endpointIndex: index + 1,
         error: message,
       });
@@ -599,7 +588,7 @@ async function fetchPoolPrice() {
     usd: direct,
     source: isRealTwap ? 'v3-twap' : 'v3-spot',
     priceChainId,
-    priceRpcEndpoint: describeRpcUrl(rpcUrl),
+    priceRpcEndpoint: rpcOrigin(rpcUrl),
     deviationBps: Math.round(deviation),
     isRealTwap,
     pools,
@@ -1130,7 +1119,7 @@ async function main() {
     source: price.source,
     oracleSourceTag,
     targetChainId,
-    targetRpcEndpoint: describeRpcUrl(targetRpcUrl),
+    targetRpcEndpoint: rpcOrigin(targetRpcUrl),
     priceChainId: price.priceChainId || null,
     priceRpcEndpoint: price.priceRpcEndpoint || null,
     deviationBps: price.deviationBps ?? null,
@@ -1213,7 +1202,6 @@ module.exports = {
   assertNoStuckPendingTx,
   broadcastWithRetries,
   computeSteppedAnswers,
-  describeRpcUrl,
   fetchCoinGeckoPrice,
   fetchPoolPrice,
   isManualUpdate,

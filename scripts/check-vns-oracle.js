@@ -3,7 +3,6 @@
 const fs = require('fs');
 const { Contract, formatUnits, isCallException } = require('ethers');
 const {
-  describeRpcUrl,
   logger,
   readRecordedOracleMaxAgeSeconds,
   resolveCheckedProvider,
@@ -12,6 +11,7 @@ const {
   sleep,
   writeRunSummary,
 } = require('./update-vns-oracle');
+const { rpcOrigin } = require('./utils/rpc-origin');
 
 // From the deployment record, so that a redeploy moves the check (and the watch)
 // to the new oracle.
@@ -250,7 +250,7 @@ async function checkOracleHealth(attempt = 0) {
       oracleAddress,
       chainId,
       blockNumber,
-      rpcEndpoint: describeRpcUrl(rpcUrl),
+      rpcEndpoint: rpcOrigin(rpcUrl),
       ...report,
     };
   } catch (error) {
