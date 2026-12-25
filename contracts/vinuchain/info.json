@@ -125,7 +125,7 @@
       "type": "staking",
       "chainId": 207,
       "deployBlock": 14616227,
-      "description": "Active mainnet PaybackV2 (non-proxy, deployed 2026-08-20), named as the payback contract in the network rules. Replaces the V1 proxy 0x1c4269fb...0acda6 (ProxyAdmin key lost). Params mirror V1.",
+      "description": "Active mainnet PaybackV2, non-proxy, deployed 2026-08-20. The network rules name it as the payback contract. Replaces the V1 proxy 0x1c4269fBBD4a8254F69383eeF6aF720bCD0aCda6, with the same parameters.",
       "codeHash": "0x6e8935d60f28814c2feff1b076d8225cde134bfd2ed7ac467b31e9a69838c649"
     },
     {
@@ -148,7 +148,7 @@
       "name": "VinuChain Name Service",
       "path": "../vns",
       "network": "testnet-206",
-      "summary": "ENS v1.7.0 port for the .vinu TLD. Live on testnet only; mainnet rollout is gated on Root.lock(vinu), owner-key split, mainnet deployment, and explorer multi-chain support. See ../vns/deployment-testnet.json for active addresses."
+      "summary": "ENS v1.7.0 port for the .vinu TLD. Live on testnet only, not yet deployed on mainnet. See ../vns/deployment-testnet.json for active addresses."
     }
   ]
 }

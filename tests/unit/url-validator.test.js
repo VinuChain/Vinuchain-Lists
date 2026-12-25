@@ -73,6 +73,13 @@ describe('URL Validator', () => {
       expect(validateURL('https://10.0.0.1/').valid).to.be.false;
     });
 
+    it('should reject a username or password, which can hide the real host', () => {
+      for (const url of ['https://example.com@evil.example/', 'https://user:pass@example.com/', 'https://:pass@example.com/']) {
+        expect(validateURL(url, 'website'), url).to.deep.equal({ valid: false, error: 'website must not contain a username or password' });
+      }
+      expect(validateURL('https://example.com/@user').valid).to.equal(true);
+    });
+
     it('should include field name in error messages', () => {
       const result = validateURL('http://example.com', 'website');
       expect(result.error).to.include('website');

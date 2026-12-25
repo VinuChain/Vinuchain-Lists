@@ -20,6 +20,7 @@ VinuNFT) should import these facts instead of keeping its own copy.
 | VinuSwap fee tiers and tick spacings per generation | `registry/vinuswap.json` `feeTiers` | `feeTiers`, `getFeeTiers`, `getTickSpacing`: the recorded `Controller.defaultTickSpacing`, the spacing `createStandardPool` uses for a new pool. A positive number is that default (standard creation also needs the Controller's default fee manager set); `0` means no default, so `createStandardPool` reverts at that fee (the owner-only `createPool` takes an explicit spacing); `undefined` means not recorded, which is the case for every legacy generation |
 | VinuSwap pool blacklist | `registry/vinuswap.json` `poolBlacklist` | `poolBlacklist`, `isBlacklistedPool` |
 | VinuSwap pool init code hash (CREATE2) | `registry/vinuswap.json` | `poolInitCodeHash` |
+| VinuChain apps (id, name, url, logo, chainIds; VNS is testnet only) | `registry/apps.json` | raw JSON, `@vinu/registry/registry/apps.json`. A `logo` is a path in this repository (`assets/…`); it is not in the package or the release archive, so load it from `https://raw.githubusercontent.com/VinuChain/vinuchain-lists/<ref>/<logo>`, where `<ref>` is the commit your package was built from, or a release tag that has `registry/apps.json`. Show logos on a light background: VinuNFT's is transparent |
 | ABIs, as `const` (viem/wagmi infer function names and argument types) | `contracts/*/*_abi.json` | `@vinu/registry/abis/<project>`, e.g. `vinuSwapPoolAbi` from `@vinu/registry/abis/vinuswap` |
 
 Addresses are EIP-55 checksummed. Apps that key maps by lowercase address must
@@ -81,6 +82,28 @@ built, because npm runs `prepare` when it packs the git dependency. npm 11 needs
 setting. After the first publish, use a semver range instead. The package
 is ESM only (`.mjs` with `.d.mts`), `sideEffects: false`, and works with
 `moduleResolution: "bundler"`, `"node16"` or `"nodenext"`.
+
+## Versions: the package and the token list
+
+The repository publishes two artifacts with two separate version lines, and neither
+follows the other:
+
+- **The token list** (`vinuchain.tokenlist.json`, attached to each GitHub Release). Its
+  `version` is the release tag. `release.yml` cuts a new patch release (`vX.Y.Z`) from
+  `main` once its checks pass, if registry files, logos or the list builder changed since
+  the last one. Logos hosted in this repository are pinned to that tag.
+- **`@vinu/registry` on npm.** Its version is whatever a maintainer enters when running
+  `publish-npm.yml` by hand. Nothing publishes it on a merge or a release, so it is not
+  bumped with the tags.
+
+When the two differ, **the version of the artifact you consume wins, for that artifact**.
+An app that imports `@vinu/registry` follows the package version (or the commit it pins
+before the first npm release); the token-list version tells it nothing. A wallet or
+other token-list consumer follows the list's `version`, which only orders token-list
+releases. Never compare one to the other to decide which is newer. To find out whether
+both carry the same data, compare the commits they were built from: for the list, the
+`Registry commit:` line in the release notes (a tag can be moved), and for the package the
+pinned commit (the npm publish's provenance records it).
 
 ## Migrating an app
 

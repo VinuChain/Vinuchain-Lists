@@ -177,8 +177,10 @@ describe('registry/chains.json (#134)', function () {
     it('rejects an explorer site with a path or trailing slash, and a missing API base, in the schema', () => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-chains-'));
       try {
-        fs.cpSync(path.join(ROOT, 'schemas'), path.join(tmp, 'schemas'), { recursive: true });
-        fs.cpSync(path.join(ROOT, 'registry'), path.join(tmp, 'registry'), { recursive: true });
+        // Every source in SOURCES must exist, so copy each folder they live in.
+        for (const dir of new Set(['schemas', ...pv.SOURCES.map(([source]) => source.split('/')[0])])) {
+          fs.cpSync(path.join(ROOT, dir), path.join(tmp, dir), { recursive: true });
+        }
         const file = path.join(tmp, 'registry', 'chains.json');
         const data = JSON.parse(fs.readFileSync(file, 'utf8'));
         data.chains[0].blockExplorers[0].url = 'https://mainnet.vinuexplorer.org/';

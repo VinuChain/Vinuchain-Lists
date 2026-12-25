@@ -102,7 +102,8 @@ function buildTokenList(ref) {
       : new Date().toISOString(),
     version: parseSemver(tagVersion || pkg.version),
     tags: {},
-    logoURI: `https://raw.githubusercontent.com/${REPO_SLUG}/${ref}/tokens/EXAMPLE.md`,
+    // The VinuChain mark, pinned to the same ref as the token logos.
+    logoURI: `https://raw.githubusercontent.com/${REPO_SLUG}/${ref}/assets/vc.png`,
     keywords: ['vinuchain', 'default', 'tokens'],
     tokens,
   };
