@@ -162,6 +162,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI and publishing set `package-manager-cache: false` on `actions/setup-node`: the
   `devEngines.packageManager` field would otherwise turn npm caching on, including in the
   publish job. The VNS oracle workflows keep their explicit `cache: 'npm'`.
+- The VNS oracle updates are scheduled every hour (testnet was every four hours, mainnet every
+  three). GitHub skips many scheduled runs, and 17 gaps between testnet updates in 90 days were
+  longer than 12 hours (#158).
 
 ### Removed
 
