@@ -88,7 +88,7 @@ This shows that the owner's wallet can handle the page. **Nothing is signed.**
 
 After the merge, everything on `main` works on the new oracle: the hourly updates, the health check and the watch. Without it, the hourly runs would go on updating the old oracle, and every update of the new one would have to be sent by hand from a branch.
 
-The merge also publishes a package release that names the new contracts as the current ones. By then that is true: they are on the chain, the new controller is allowed, and the new oracle holds its starting price until T + 12 h. The old controller stays allowed until step 10. The VNS app keeps its own copy of the addresses, so it moves only with its own change.
+The merge also makes a GitHub release that names the new contracts as the current ones. By then that is true: they are on the chain, the new controller is allowed, and the new oracle holds its starting price until T + 12 h. The npm package `@vinu/registry` is published separately, by hand. Don't publish it between the merge and step 13. The old controller stays allowed until step 10. The VNS app keeps its own copy of the addresses, so it moves only with its own change.
 
 ### Rollbacks
 
@@ -108,7 +108,7 @@ The rollback transactions aren't in the signing page and carry no nonces. Sign t
 
 #### Go back to the old oracle
 
-1. Agent: revert the follow-up pull request. That points the updater, the health check and the watch back at the old oracle, and publishes a release with the old addresses.
+1. Agent: revert the follow-up pull request. That points the updater, the health check and the watch back at the old oracle, and makes a GitHub release with the old addresses.
 2. Agent, with the owner's OK: run `vns-oracle-update` by hand on `main`, in `send` mode. Check that the **old** oracle's `updatedAt()` moves. If the price has moved by more than 20% since its last update, tick `step_recovery` as well.
 3. Agent: check the timer outside GitHub (#158), if there is one. Its next hourly run must log the **old** oracle's address and the same `updatedAt()` as the chain. If it doesn't, deploy it again by hand from `main`.
 
