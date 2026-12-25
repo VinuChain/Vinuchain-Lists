@@ -1155,8 +1155,8 @@ async function main() {
       'VNS_ORACLE_PRIVATE_KEY is not set. The send path needs the oracle-owner ' +
         'private key. In CI, set it via: ' +
         '`gh secret set VNS_ORACLE_PRIVATE_KEY --env vns-oracle-prod ' +
-        '--repo VinuChain/vinuchain-lists`. Locally, source it from a ' +
-        'gitignored .env file. See ' +
+        '--repo VinuChain/vinuchain-lists`. Locally, read it ' +
+        'into your shell and export it. See ' +
         'VinuChain-Docs/technical-docs/smart-contracts/vinuchain-name-service.md ' +
         '→ "Oracle refresh runbook" for the complete procedure.',
     );
