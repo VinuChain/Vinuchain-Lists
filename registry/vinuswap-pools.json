@@ -1,0 +1,350 @@
+{
+  "$schema": "../schemas/vinuswap-pools.schema.json",
+  "chainId": 207,
+  "pools": [
+    {
+      "address": "0x2f50d5E141A5B9F148187008DE4795A4Be407112",
+      "generation": "current",
+      "token0": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0x5174703D6Ae67c044459bC41E55019A03b52B9cC",
+      "generation": "current",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0xD83BcAC4bbD0Ae141f4ADC8b68a9DA3FAd295D70",
+      "generation": "current",
+      "token0": "0x6109835364EdA2c43CaA8981681e75782C13566C",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0xB03226E7a1a9b2CAe365d1800cfa95D47d36AF57",
+      "generation": "current",
+      "token0": "0x6109835364EdA2c43CaA8981681e75782C13566C",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0x357f4eCf011E02B96ce50e3d32cf3aAE9219AaA9",
+      "generation": "current",
+      "token0": "0x6109835364EdA2c43CaA8981681e75782C13566C",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 500,
+      "tickSpacing": 10
+    },
+    {
+      "address": "0xa72B608719b9E0602a9106877561a22d4BdF3A50",
+      "generation": "current",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0x6109835364EdA2c43CaA8981681e75782C13566C",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0xf7aB6EafCd75b5269574465EEC8900e466440C49",
+      "generation": "current",
+      "token0": "0x6109835364EdA2c43CaA8981681e75782C13566C",
+      "token1": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0x67B4F7b9D7774f8508e397151d3bB9108a0EBbeA",
+      "generation": "current",
+      "token0": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "token1": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "fee": 500,
+      "tickSpacing": 10
+    },
+    {
+      "address": "0x8FA509030Ea314Af24bc3Bd5D7AB6bDD81cdbe5A",
+      "generation": "current",
+      "token0": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "token1": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0x3bDF1f0480D2ADEfDa0a0f42c6CfE035F3DAA2d9",
+      "generation": "current",
+      "token0": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0xaE7c34668A45df81Bc96F846d8FfEE113E4D1FA3",
+      "generation": "current",
+      "token0": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "token1": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0xEB80a648EfEF45aBF1D0850B4026DC222C129d27",
+      "generation": "current",
+      "token0": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 500,
+      "tickSpacing": 10
+    },
+    {
+      "address": "0xb5A8F3eF5F891E6473fd4fF29b5aC545c87e7B43",
+      "generation": "current",
+      "token0": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0x49ae3dD90e4F00362B18873C339f03063afa133D",
+      "generation": "current",
+      "token0": "0x6109835364EdA2c43CaA8981681e75782C13566C",
+      "token1": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "fee": 500,
+      "tickSpacing": 10
+    },
+    {
+      "address": "0x09aE5cFa78B66b45199fC2716857E87572CD79D3",
+      "generation": "current",
+      "token0": "0x6109835364EdA2c43CaA8981681e75782C13566C",
+      "token1": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0xDD5fe2604EF465dC3F3E1ef78bBFD45aB9517762",
+      "generation": "current",
+      "token0": "0x6109835364EdA2c43CaA8981681e75782C13566C",
+      "token1": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0x609D86214966B48280c3940881d65bA7a3C49902",
+      "generation": "current",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "fee": 500,
+      "tickSpacing": 10
+    },
+    {
+      "address": "0xd93fdA8e8a5027C0Be24d0ad62ee4683ce027a2A",
+      "generation": "current",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0x8bc093cCD8038bB926a793e1F231FbEdaf1c2682",
+      "generation": "current",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0xfAaA738fa6D6783f64d6179e1342eF02c545435D",
+      "generation": "current",
+      "token0": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "token1": "0xDd4b9b3Ce03faAbA4a3839c8B5023b7792be6e2C",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0x07A84207590261A6162D67dFA385a7DC3A8ce4F0",
+      "generation": "current",
+      "token0": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "token1": "0xDd4b9b3Ce03faAbA4a3839c8B5023b7792be6e2C",
+      "fee": 500,
+      "tickSpacing": 10
+    },
+    {
+      "address": "0x5452858EBf3bd70Ed639897C54Cdc36EAD6588AA",
+      "generation": "current",
+      "token0": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "token1": "0xDd4b9b3Ce03faAbA4a3839c8B5023b7792be6e2C",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0x9044a31C311B89901a9c33DF7ed180E8c9E7a90A",
+      "generation": "current",
+      "token0": "0x69120197b77b51d32fFA5eAfe16b3d78115640c6",
+      "token1": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "fee": 500,
+      "tickSpacing": 10
+    },
+    {
+      "address": "0x3181F20A873754D45A6E713939C0410069EbaC6c",
+      "generation": "current",
+      "token0": "0x69120197b77b51d32fFA5eAfe16b3d78115640c6",
+      "token1": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0x5F4AD25ba13235e678d644519E2D4B90AAec1604",
+      "generation": "current",
+      "token0": "0x69120197b77b51d32fFA5eAfe16b3d78115640c6",
+      "token1": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0x4B9570E80cC1b08089D50E4EF946E6fE7c7f070d",
+      "generation": "current",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "fee": 500,
+      "tickSpacing": 10
+    },
+    {
+      "address": "0xD0Ee99E67120635D7108869E31A0AB0c82367498",
+      "generation": "current",
+      "token0": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "token1": "0xDd4b9b3Ce03faAbA4a3839c8B5023b7792be6e2C",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0x482051A706Bb7D8988fE2a6d9fC48B4eD099748a",
+      "generation": "current",
+      "token0": "0x69120197b77b51d32fFA5eAfe16b3d78115640c6",
+      "token1": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0x7C251a641c143582422Dc2Cb2fdc3f17A4bdcdC4",
+      "generation": "current",
+      "token0": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "token1": "0xFa34bA7bD6761841966a1521d731CB17411473F3",
+      "fee": 500,
+      "tickSpacing": 10
+    },
+    {
+      "address": "0x6AE777d7eD755aB61513a5cc864D82d7038C1C04",
+      "generation": "current",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0xFa34bA7bD6761841966a1521d731CB17411473F3",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0x5B9cB27897f5005d61642808237a5254CC17645C",
+      "generation": "current",
+      "token0": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "token1": "0xFa34bA7bD6761841966a1521d731CB17411473F3",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0xAf5ca0724A12994F52237cDd4671dE30E9914B46",
+      "generation": "current",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0xFa34bA7bD6761841966a1521d731CB17411473F3",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0xbB262Cf19283A5797a4816A21b811fac48C18aA7",
+      "generation": "current",
+      "token0": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "token1": "0xFa34bA7bD6761841966a1521d731CB17411473F3",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0x13e5e5c51DF359B56DdacB9d26Be5140eA1b4C43",
+      "generation": "current",
+      "token0": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "token1": "0xFa34bA7bD6761841966a1521d731CB17411473F3",
+      "fee": 500,
+      "tickSpacing": 10
+    },
+    {
+      "address": "0x86911eAE318c46912BE032D8561feE8e38905709",
+      "generation": "current",
+      "token0": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "token1": "0xFa34bA7bD6761841966a1521d731CB17411473F3",
+      "fee": 3000,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0xFA7D6e5a8Ca2EadAECf24940b23435E7e6DE0ff5",
+      "generation": "current",
+      "token0": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "token1": "0xFa34bA7bD6761841966a1521d731CB17411473F3",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0x1162D41fEb76Fe5D5290ce91c6D64B3147A9c6D8",
+      "generation": "current",
+      "token0": "0x71B4E99547Ad8b307C1313284b4bAc64988C53BB",
+      "token1": "0xFa34bA7bD6761841966a1521d731CB17411473F3",
+      "fee": 10000,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0x3424b0dd7715C8db92414DB0c5A9E5FA0D51cCb5",
+      "generation": "legacy-2024-09",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "fee": 2500,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0x3AefC7Ff49ad0CB62A71BFF3DA8444BA1eA7b9EA",
+      "generation": "legacy-2024-06",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "fee": 2500,
+      "tickSpacing": 60
+    },
+    {
+      "address": "0xa97FA6E9A764306107F2103a2024Cfe660c5dA33",
+      "generation": "legacy-2024-06",
+      "token0": "0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 2500,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0xfD763943f628e125CEE3D8d85DC0fc7098355d16",
+      "generation": "legacy-2024-06",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0xDd4b9b3Ce03faAbA4a3839c8B5023b7792be6e2C",
+      "fee": 2500,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0x8d713bC2d35327B536A8B2CCec9392e57C0D04B4",
+      "generation": "legacy-2024-06",
+      "token0": "0xDd4b9b3Ce03faAbA4a3839c8B5023b7792be6e2C",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 2500,
+      "tickSpacing": 200
+    },
+    {
+      "address": "0xd50ee26F62B1825d14e22e23747939D96746434c",
+      "generation": "legacy-2024-06",
+      "token0": "0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "token1": "0xEd8c5530a0A086a12f57275728128a60DFf04230",
+      "fee": 2500,
+      "tickSpacing": 200
+    }
+  ]
+}

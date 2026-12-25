@@ -5,7 +5,9 @@
  * checksums on every address the package exports, duplicate symbol and address
  * pairs, that every ABI parses, each chain's explorer API bases and native logo,
  * the apps list and the address labels. The build refuses to emit a package that
- * fails these.
+ * fails these. VinuSwap pools (checkVinuswap): each listed pool's address is the CREATE2
+ * address its generation's factory and pool init code hash give, its tokens are registry
+ * tokens in order, its fee is a recorded tier, and every generation's factory has a hash.
  *
  * Live (checkRegistryLive, read-only): compares what the package exports with
  * VinuChain mainnet (chain 207) and testnet (chain 206). Every contract row on
@@ -22,7 +24,10 @@
  * checks for a constant that appears in the code, not a function that is
  * dispatched (see pushedSelectors): it can miss a wrong ABI whose selectors all
  * appear as constants in the code, and the pinned codeHash is what pins the code.
- * Only ABIs attached to a contract row are compared. The testnet rows are checked
+ * Only ABIs attached to a contract row are compared. Each listed VinuSwap pool is read
+ * through Multicall3 (its factory, tokens, fee, tick spacing and the factory's getPool), and
+ * any pool a factory reports for two registry tokens at a recorded fee tier that is neither
+ * listed nor blacklisted is a warning. The testnet rows are checked
  * last; when no testnet RPC answers, or it stops partway, the rows left are skipped
  * with a warning (an error with ONCHAIN_STRICT_TESTNET=1).
  *
@@ -35,7 +40,7 @@ const fs = require('fs');
 const path = require('path');
 const Ajv = require('ajv');
 const addFormats = require('ajv-formats');
-const { getAddress, Fragment, id: keccakId, AbiCoder } = require('ethers');
+const { getAddress, Fragment, id: keccakId, AbiCoder, keccak256, getCreate2Address } = require('ethers');
 
 const { safeReadJSON } = require('../utils/safe-json');
 const { validateURL, validateURLs } = require('../utils/url-validator');
@@ -50,6 +55,7 @@ const SOURCES = [
   ['registry/vinuswap.json', 'schemas/vinuswap.schema.json'],
   ['registry/apps.json', 'schemas/apps.schema.json'],
   ['labels/labels.json', 'schemas/labels.schema.json'],
+  ['registry/vinuswap-pools.json', 'schemas/vinuswap-pools.schema.json'],
 ];
 
 // Token and contract entries reuse the schemas validate.js applies, so the
@@ -118,6 +124,11 @@ function exportedAddresses(model) {
     }
   }
   for (const p of model.vinuswap.poolBlacklist) out.push({ label: 'blacklisted pool', chainId: p.chainId, address: p.address });
+  for (const p of model.vinuswap.pools) {
+    out.push({ label: `vinuswap pool ${p.address} (${p.generation})`, chainId: p.chainId, address: p.address });
+    out.push({ label: `vinuswap pool ${p.address} token0`, chainId: p.chainId, address: p.token0 });
+    out.push({ label: `vinuswap pool ${p.address} token1`, chainId: p.chainId, address: p.token1 });
+  }
   return out;
 }
 
@@ -190,6 +201,17 @@ function checkDuplicates(model) {
 
   const fees = new Map();
   for (const t of model.vinuswap.feeTiers) seen(fees, String(t.fee), `fee tier ${t.fee}`);
+
+  const poolAddr = new Map();
+  const poolKey = new Map();
+  for (const p of model.vinuswap.pools) {
+    const key = `${p.chainId}:${p.address.toLowerCase()}`;
+    seen(poolAddr, key, `vinuswap pool ${p.address}`);
+    seen(poolKey, `${p.chainId}:${p.generation}:${p.token0.toLowerCase()}:${p.token1.toLowerCase()}:${p.fee}`,
+      `vinuswap pool ${p.address} (${p.generation} ${p.token0}/${p.token1} fee ${p.fee})`);
+    if (contractAddr.has(key)) errors.push(`vinuswap pool ${p.address} is a registry contract (${contractAddr.get(key)})`);
+    if (pools.has(key)) errors.push(`vinuswap pool ${p.address} is blacklisted (registry/vinuswap.json poolBlacklist)`);
+  }
   return errors;
 }
 
@@ -225,6 +247,52 @@ function checkVinuswap(model) {
   if (!current) return ['vinuswap: no current deployment'];
   for (const role of Object.keys(contractRoles)) {
     if (!current[role]) errors.push(`vinuswap current deployment has no ${role} (${contractRoles[role]})`);
+  }
+  const { poolInitCodeHash, poolInitCodeHashes, pools, chainId } = model.vinuswap;
+  if (poolInitCodeHashes[CURRENT] !== poolInitCodeHash) {
+    errors.push(`vinuswap poolInitCodeHashes.current ${poolInitCodeHashes[CURRENT]} differs from poolInitCodeHash ${poolInitCodeHash}`);
+  }
+  for (const generation of Object.keys(poolInitCodeHashes)) {
+    if (!deployments[generation] || !deployments[generation].factory) {
+      errors.push(`vinuswap poolInitCodeHashes.${generation}: generation ${generation} has no factory`);
+    }
+  }
+  // And every generation's factory has a hash, so each generation's pools can be derived.
+  for (const [generation, d] of Object.entries(deployments)) {
+    if (d.factory && !poolInitCodeHashes[generation]) {
+      errors.push(`vinuswap generation ${generation} has a factory but no poolInitCodeHashes entry`);
+    }
+  }
+  // Every listed pool must be derivable: its address is the CREATE2 address its generation's
+  // factory gives (token0, token1, fee) with that generation's init code hash. That ties each
+  // row to its factory without a network call; validate:package:live reads the pool itself.
+  const coder = AbiCoder.defaultAbiCoder();
+  for (const p of pools) {
+    const label = `vinuswap pool ${p.address} (${p.generation})`;
+    if (p.chainId !== chainId) errors.push(`${label}: chain ${p.chainId}, but VinuSwap is on ${chainId}`);
+    for (const side of ['token0', 'token1']) {
+      const token = model.tokens.find(t => t.chainId === p.chainId && t.address.toLowerCase() === p[side].toLowerCase());
+      if (!token) errors.push(`${label}: ${side} ${p[side]} is not a registry token`);
+    }
+    if (!(p.token0.toLowerCase() < p.token1.toLowerCase())) errors.push(`${label}: token0 must be the lower address`);
+    if (!feeTiers.some(t => t.fee === p.fee)) errors.push(`${label}: fee ${p.fee} is not a recorded fee tier`);
+    const factory = deployments[p.generation] && deployments[p.generation].factory;
+    const hash = poolInitCodeHashes[p.generation];
+    if (!factory || !hash) {
+      errors.push(`${label}: generation ${p.generation} has no ${factory ? 'pool init code hash' : 'factory'}`);
+      continue;
+    }
+    let derived;
+    try {
+      const salt = keccak256(coder.encode(['address', 'address', 'uint24'], [p.token0, p.token1, p.fee]));
+      derived = getCreate2Address(factory, salt, hash);
+    } catch (e) {
+      errors.push(`${label}: cannot derive its address: ${e.message}`);
+      continue;
+    }
+    if (derived.toLowerCase() !== p.address.toLowerCase()) {
+      errors.push(`${label}: the ${p.generation} factory ${factory} derives ${derived} for ${p.token0}/${p.token1} fee ${p.fee}, not ${p.address}`);
+    }
   }
   for (const tier of feeTiers) {
     if (tier.tickSpacing[CURRENT] === undefined) {
@@ -347,7 +415,8 @@ function checkLabels(model) {
   const errors = [];
   const labels = model.labels || [];
   const keyOf = (chainId, address) => `${chainId}:${String(address).toLowerCase()}`;
-  // The first entry for an address names it: a verified token comes before the blacklisted one that impersonates it.
+  // The first entry for an address names it: a verified token comes before the blacklisted one that
+  // impersonates it and before the pools that hold it.
   const listed = new Map();
   for (const e of exportedAddresses(model)) {
     const key = keyOf(e.chainId, e.address);
@@ -462,11 +531,15 @@ async function checkRegistryLive(model, options = {}) {
   // `checking` names what is being checked. Any exception that ends the run gets both attached
   // in the one catch at the bottom (`collectedErrors`, `checking`), so the caller prints every
   // error found before it and what it was checking. Malformed data inside a row's EIP-1967 proxy
-  // check (its slot or its implementation's code) is an error on that row and the run goes on
-  // (exit 1). An exception that stops the run (a failed mainnet read, or malformed data anywhere
-  // else: code at a row's own address, a chain head, an ABI that does not parse, an undecodable
-  // fee-tier answer) reaches that catch (the CLI exits 2). A listed RPC failing its probe is
-  // caught below and recorded, not an exception that stops the run.
+  // check (its slot or its implementation's code), in one read of a listed VinuSwap pool, or in the
+  // code of a labelled account or a blacklisted address is an error on that item, and the run goes
+  // on (exit 1). So is a null answer for a row's own code, which counts as no code. (Explorers are
+  // checked separately, in checkExplorersLive.) An exception that stops the run (a failed mainnet
+  // read, or malformed data anywhere else: a code answer at a row's own address that is neither
+  // null nor valid, a chain head, an ABI that does not parse, an undecodable fee-tier answer, an
+  // undecodable Multicall3 answer or completeness getPool answer) reaches that catch (the CLI exits
+  // 2). A listed RPC failing its probe is caught below and recorded, not an exception that stops
+  // the run.
   const errors = [];
   let checking = 'the live checks';
 
@@ -549,6 +622,8 @@ async function checkRegistryLive(model, options = {}) {
       ...model.blacklistedTokens.filter(t => t.chainId === MAINNET).map(t => [`blacklisted token ${t.symbol}`, t.address]),
       ...model.vinuswap.poolBlacklist.filter(p => p.chainId === MAINNET).map(p => ['blacklisted pool', p.address]),
     ];
+    // Code is a hex string of at least one byte; any other answer but '0x' is malformed.
+    const isCode = code => typeof code === 'string' && /^0x([0-9a-fA-F]{2})+$/.test(code);
     // A labelled account must still have no code (a contract there would need a contract row).
     for (const l of (model.labels || []).filter(x => x.chainId === MAINNET && x.kind === 'account')) {
       checking = `label ${l.name} ${l.address}`;
@@ -556,7 +631,7 @@ async function checkRegistryLive(model, options = {}) {
       const code = await onchain.getCode(url, l.address, fetchImpl, timeoutMs);
       // Only '0x' proves there is no code: a null or malformed answer must not pass.
       if (code === '0x') log(`ok   label ${l.name} ${l.address} (no code)`);
-      else if (typeof code === 'string' && /^0x[0-9a-fA-F]+$/.test(code)) errors.push(`label ${l.name} ${l.address}: has code on chain ${MAINNET}, but its kind is account`);
+      else if (isCode(code)) errors.push(`label ${l.name} ${l.address}: has code on chain ${MAINNET}, but its kind is account`);
       else errors.push(`label ${l.name} ${l.address}: unexpected eth_getCode answer on chain ${MAINNET}: ${JSON.stringify(code)}`);
     }
 
@@ -564,8 +639,9 @@ async function checkRegistryLive(model, options = {}) {
       checking = `${label} ${address}`;
       await pace();
       const code = await onchain.getCode(url, address, fetchImpl, timeoutMs);
-      if (!code || code === '0x') errors.push(`${label} ${address}: no code on chain ${MAINNET}`);
-      else log(`ok   ${label} ${address}`);
+      if (isCode(code)) log(`ok   ${label} ${address}`);
+      else if (code === '0x') errors.push(`${label} ${address}: no code on chain ${MAINNET}`);
+      else errors.push(`${label} ${address}: unexpected eth_getCode answer on chain ${MAINNET}: ${JSON.stringify(code)}`);
     }
 
     if (model.vinuswap.chainId === MAINNET) {
@@ -582,6 +658,123 @@ async function checkRegistryLive(model, options = {}) {
           errors.push(`vinuswap fee ${tier.fee}: Controller.defaultTickSpacing is ${live}, registry says ${expected}`);
         } else {
           log(`ok   vinuswap fee ${tier.fee} tickSpacing ${live}`);
+        }
+      }
+    }
+
+    // VinuSwap pools, read on chain through Multicall3 aggregate3 (the multicall3 whose code hash
+    // is checked above), so a full run makes a few calls rather than hundreds of paced ones.
+    {
+      const coder = AbiCoder.defaultAbiCoder();
+      const sel = sig => keccakId(sig).slice(0, 10);
+      const zero = '0x0000000000000000000000000000000000000000';
+      const pools = (model.vinuswap.pools || []).filter(x => x.chainId === MAINNET);
+      const listedTokens = (model.tokens || [])
+        .filter(t => t.chainId === MAINNET)
+        .map(t => t.address)
+        .sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1));
+      const fees = (model.vinuswap.feeTiers || []).map(t => t.fee);
+      const probes = [];
+      for (let i = 0; i < listedTokens.length; i++) {
+        for (let j = i + 1; j < listedTokens.length; j++) {
+          for (const fee of fees) probes.push([listedTokens[i], listedTokens[j], fee]);
+        }
+      }
+      const factories = Object.entries(model.vinuswap.deployments || {}).filter(([, d]) => d.factory);
+      const getPoolCall = (a, b, fee) => sel('getPool(address,address,uint24)') + coder.encode(['address', 'address', 'uint24'], [a, b, fee]).slice(2);
+
+      if (pools.length || (probes.length && factories.length)) {
+        checking = 'the VinuSwap pools';
+        const mainnetChain = model.chains.find(c => c.id === MAINNET);
+        const multicall = mainnetChain && mainnetChain.contracts.multicall3 && mainnetChain.contracts.multicall3.address;
+        if (!multicall) throw new Error(`chain ${MAINNET} has no multicall3, so the VinuSwap pools cannot be checked`);
+        // calls: [target, allowFailure, callData]; returns [success, returnData] per call.
+        const aggregate = async calls => {
+          await pace();
+          const data = sel('aggregate3((address,bool,bytes)[])') + coder.encode(['(address,bool,bytes)[]'], [calls]).slice(2);
+          const [results] = coder.decode(['(bool,bytes)[]'], await onchain.ethCall(url, multicall, data, fetchImpl, timeoutMs));
+          if (results.length !== calls.length) throw new Error(`Multicall3 returned ${results.length} results for ${calls.length} calls`);
+          return results;
+        };
+
+        // Each listed pool: it was created by its generation's factory, holds the recorded tokens,
+        // fee and tick spacing, and is what that factory's getPool returns. A read that fails,
+        // returns nothing or returns data that does not decode is an error on that pool (an address
+        // with no code returns nothing), and the run goes on. 50 pools (300 reads) per call.
+        const READS = [['factory()', 'address'], ['token0()', 'address'], ['token1()', 'address'], ['fee()', 'uint24'], ['tickSpacing()', 'int24']];
+        for (let start = 0; start < pools.length; start += 50) {
+          const chunk = pools.slice(start, start + 50);
+          checking = `vinuswap pools ${start + 1} to ${start + chunk.length} (Multicall3 ${multicall})`;
+          const calls = [];
+          for (const p of chunk) {
+            for (const [sig] of READS) calls.push([p.address, true, sel(sig)]);
+            calls.push([model.vinuswap.deployments[p.generation].factory, true, getPoolCall(p.token0, p.token1, p.fee)]);
+          }
+          const results = await aggregate(calls);
+          chunk.forEach((p, n) => {
+            const label = `vinuswap pool ${p.address} (${p.generation})`;
+            const factory = model.vinuswap.deployments[p.generation].factory;
+            const mine = results.slice(n * 6, n * 6 + 6);
+            const decoded = mine.map(([ok, data], k) => {
+              const type = k < 5 ? READS[k][1] : 'address';
+              if (!ok || data === '0x') return undefined;
+              try {
+                return coder.decode([type], data)[0];
+              } catch {
+                return undefined;
+              }
+            });
+            if (decoded.slice(0, 5).every(v => v === undefined)) {
+              errors.push(`${label}: no pool at this address on chain ${MAINNET}`);
+              return;
+            }
+            const before = errors.length;
+            READS.forEach(([sig], k) => {
+              if (decoded[k] === undefined) errors.push(`${label}: ${sig} reverted or returned no valid data`);
+            });
+            const live = {
+              factory: decoded[0], token0: decoded[1], token1: decoded[2],
+              fee: decoded[3] === undefined ? undefined : Number(decoded[3]),
+              tickSpacing: decoded[4] === undefined ? undefined : Number(decoded[4]),
+            };
+            if (live.factory !== undefined && live.factory.toLowerCase() !== factory.toLowerCase()) errors.push(`${label}: factory() is ${live.factory}, not the ${p.generation} factory ${factory}`);
+            for (const k of ['token0', 'token1']) {
+              if (live[k] !== undefined && live[k].toLowerCase() !== p[k].toLowerCase()) errors.push(`${label}: ${k}() is ${live[k]}, registry says ${p[k]}`);
+            }
+            for (const k of ['fee', 'tickSpacing']) {
+              if (live[k] !== undefined && live[k] !== p[k]) errors.push(`${label}: ${k}() is ${live[k]}, registry says ${p[k]}`);
+            }
+            const got = decoded[5];
+            if (got === undefined) errors.push(`${label}: the ${p.generation} factory's getPool reverted or returned no valid data`);
+            else if (got.toLowerCase() !== p.address.toLowerCase()) errors.push(`${label}: the factory's getPool returns ${got}`);
+            if (errors.length === before) log(`ok   ${label}`);
+          });
+        }
+
+        // The list is complete for the recorded fee tiers: every pool a factory's getPool reports
+        // for two mainnet registry tokens at a recorded fee tier is listed or on the pool
+        // blacklist. A pool at a fee that is not a recorded tier is not looked for. Anyone can
+        // create a pool, so an unlisted one is a warning: it must not fail pull requests that don't
+        // touch pools. One call per factory.
+        const known = new Set([
+          ...(model.vinuswap.pools || []).map(p => p.address.toLowerCase()),
+          ...model.vinuswap.poolBlacklist.map(p => p.address.toLowerCase()),
+        ]);
+        if (probes.length && factories.length) {
+          let unlisted = 0;
+          for (const [generation, d] of factories) {
+            checking = `the ${generation} factory's getPool for every pair of listed tokens (Multicall3 ${multicall})`;
+            const results = await aggregate(probes.map(([a, b, fee]) => [d.factory, false, getPoolCall(a, b, fee)]));
+            results.forEach(([, data], k) => {
+              const [got] = coder.decode(['address'], data);
+              if (got.toLowerCase() !== zero && !known.has(got.toLowerCase())) {
+                unlisted++;
+                const [a, b, fee] = probes[k];
+                warn(`vinuswap pool ${got} (${generation} ${a}/${b} fee ${fee}) is not in registry/vinuswap-pools.json: add it, or add it to poolBlacklist`);
+              }
+            });
+          }
+          log(`${unlisted ? 'WARN' : 'ok  '} vinuswap pools of two listed tokens: ${probes.length * factories.length} getPool reads, ${unlisted} not listed`);
         }
       }
     }

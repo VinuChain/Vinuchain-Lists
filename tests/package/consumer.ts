@@ -5,17 +5,22 @@ import {
   abis,
   feeTiers,
   getFeeTiers,
+  getPool as getListedPool,
   getTickSpacing,
   getTokenStatus,
   nativeCurrencyLogos,
+  poolInitCodeHashes,
   tokensBySymbol,
   vinuchain,
   vinuswapAddresses,
   vinuswapDeployments,
+  vinuswapPools,
   type Address,
   type FeeTier,
   type Generation,
   type TokenStatus,
+  type VinuswapGeneration,
+  type VinuswapPool,
 } from '@vinu/registry';
 import { controllerLegacy202406Abi, vinuSwapFactoryAbi } from '@vinu/registry/abis/vinuswap';
 import { basePoolAbi } from '@vinu/registry/abis/vinufinance';
@@ -89,7 +94,18 @@ const legacySpacing: number | undefined = firstTier.tickSpacing['legacy-2024-06'
 // @ts-expect-error a fee tier must record tickSpacing.current
 const noCurrent: FeeTier = { fee: 1, label: 'x', tickSpacing: {} };
 
+// Pools: a pool's own generation indexes the per-generation hashes and deployments under strict.
+const listedPool: VinuswapPool | undefined = getListedPool(usdt, tokensBySymbol[207].WVC.address, 3000);
+const poolHash: `0x${string}` | undefined = listedPool && poolInitCodeHashes[listedPool.generation];
+const poolRouter: Address | undefined = listedPool && vinuswapDeployments[listedPool.generation].router;
+const firstPool: VinuswapPool = vinuswapPools[0];
+const poolGeneration: VinuswapGeneration = firstPool.generation;
+const legacyPool: VinuswapPool | undefined = getListedPool(usdt, usdt, 2500, 'legacy-2024-09');
+// @ts-expect-error a contract generation that is not a VinuSwap generation
+getListedPool(usdt, usdt, 500, 'legacy-2024-04');
+
 export {
   factory, asAddress, legacyController, legacyCreate, legacyNoDefault, legacyCreateArity, legacyCreateArity7, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, paybackDeployBlock, deployBlockAsString, chainId, rpc, multicall, explorerApi, explorerRest, nativeLogo,
   wvcDecimals, status, firstFee, spacing, tokenCount, currentSpacing, legacySpacing, noCurrent,
+  listedPool, poolHash, poolRouter, poolGeneration, legacyPool,
 };

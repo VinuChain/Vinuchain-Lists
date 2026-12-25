@@ -127,7 +127,7 @@ npm run validate           # Validate tokens, contracts, registry files and labe
 npm run validate:onchain   # Cross-check every entry against the live chain it declares
 npm run capture:codehashes # Pin each entry's deployed-bytecode keccak256 as codeHash
 npm run build              # Generate the @vinu/registry package into lib/
-npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs, explorer API bases, native logo, apps, labels)
+npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs, explorer API bases, native logo, apps, labels, VinuSwap pools)
 npm run validate:package:live  # ...and probe every chain's RPCs, compare with VinuChain mainnet and testnet, then fetch each explorer site and API (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
 npm test                   # Run all tests (mocha + hardhat)
@@ -446,8 +446,9 @@ import { vinuSwapPoolAbi } from '@vinu/registry/abis/vinuswap';
 ABIs and addresses are exported `as const`, so viem and wagmi infer function names,
 argument types and address literals. The package owns chain metadata, verified
 tokens and the token blacklist (`registry/token-blacklist.json`), contract
-addresses per product and generation (`generation` in `info.json`), ABIs, and the
-VinuSwap fee tiers, tick spacings and pool blacklist (`registry/vinuswap.json`).
+addresses per product and generation (`generation` in `info.json`), ABIs, the VinuSwap
+fee tiers, tick spacings, pool init code hashes and pool blacklist (`registry/vinuswap.json`),
+and the VinuSwap pools whose two tokens are both registry tokens (`registry/vinuswap-pools.json`).
 It also ships the VinuChain apps list (`registry/apps.json`: id, name, address, logo path
 and chains) as raw JSON, at `@vinu/registry/registry/apps.json`;
 the logos themselves are not in the package.

@@ -44,12 +44,19 @@ function typesModule(model) {
   const generations = new Set([CURRENT]);
   for (const p of Object.values(model.projects)) for (const c of p.contracts) generations.add(c.generation);
   const generationUnion = [...generations].map(g => `'${g}'`).join(' | ');
+  const vinuswapGenerationUnion = Object.entries(model.vinuswap.deployments)
+    .filter(([, d]) => d.factory)
+    .map(([g]) => `'${g}'`)
+    .join(' | ');
   return `${HEADER}
 export type Address = \`0x\${string}\`;
 export type Hash = \`0x\${string}\`;
 
 /** Deployment generation. \`current\` is what new activity should use; legacy-YYYY-MM rows still hold live state. */
 export type Generation = ${generationUnion};
+
+/** A VinuSwap generation: one with a factory, so a key of vinuswapDeployments and poolInitCodeHashes. */
+export type VinuswapGeneration = ${vinuswapGenerationUnion};
 
 export type TokenStatus = 'verified' | 'blacklisted' | 'unknown';
 export type BlacklistReason = 'test' | 'counterfeit' | 'scam' | 'deprecated' | 'other';
@@ -118,6 +125,20 @@ export interface BlacklistedPool {
   readonly address: Address;
   readonly reason: BlacklistReason;
   readonly note?: string;
+}
+
+export interface VinuswapPool {
+  readonly chainId: number;
+  readonly address: Address;
+  /** The generation whose factory created the pool; use that generation's router and position manager. */
+  readonly generation: VinuswapGeneration;
+  /** The lower token address (pool.token0()). */
+  readonly token0: Address;
+  readonly token1: Address;
+  /** pool.fee(), in hundredths of a basis point. */
+  readonly fee: number;
+  /** pool.tickSpacing(), read on chain. */
+  readonly tickSpacing: number;
 }
 `;
 }
@@ -272,7 +293,7 @@ export function requireContract(project: ProjectSlug, name: string, filter: Cont
 function vinuswapModule(model) {
   const v = model.vinuswap;
   return `${HEADER}
-import type { BlacklistedPool, FeeTier, Generation } from './types.mjs';
+import type { BlacklistedPool, FeeTier, Generation, VinuswapGeneration, VinuswapPool } from './types.mjs';
 
 export const vinuswapChainId = ${v.chainId} as const;
 
@@ -290,6 +311,33 @@ export const vinuswapAddresses = vinuswapDeployments.current;
 
 /** keccak256 of the pool creation code the current factory deploys (CREATE2 pool addresses). */
 export const poolInitCodeHash = ${JSON.stringify(v.poolInitCodeHash)} as const;
+
+/**
+ * keccak256 of the pool creation code each generation's factory deploys. A pool's CREATE2
+ * address needs the hash of the factory that created it: the legacy factories deploy other pool
+ * bytecode, so poolInitCodeHash does not derive their pools. \`current\` equals poolInitCodeHash.
+ */
+export const poolInitCodeHashes = ${lit(v.poolInitCodeHashes)} as const;
+
+/**
+ * VinuSwap pools whose two tokens are both registry tokens, every generation. Each address is
+ * checked against its factory (CREATE2 and getPool) and the pool's own token0, token1, fee and
+ * tickSpacing. Pools pairing other tokens exist on chain but are not listed here.
+ */
+export const vinuswapPools = ${lit(v.pools)} as const satisfies readonly VinuswapPool[];
+
+/**
+ * The listed pool for a token pair and fee in a generation (default: current), or undefined. The
+ * tokens may be given in either order and in any letter case.
+ */
+export function getPool(tokenA: string, tokenB: string, fee: number, generation: VinuswapGeneration = 'current'): VinuswapPool | undefined {
+  const a = tokenA.toLowerCase();
+  const b = tokenB.toLowerCase();
+  const [t0, t1] = a < b ? [a, b] : [b, a];
+  return (vinuswapPools as readonly VinuswapPool[]).find(
+    (p) => p.generation === generation && p.fee === fee && p.token0.toLowerCase() === t0 && p.token1.toLowerCase() === t1
+  );
+}
 
 /** Every recorded VinuSwap fee tier, for any generation (getFeeTiers gives one generation's). */
 export const feeTiers = ${lit(v.feeTiers)} as const satisfies readonly FeeTier[];
@@ -529,7 +577,7 @@ function main() {
   console.error(
     `Built @vinu/registry into ${path.relative(process.cwd(), out) || '.'}: ` +
       `${model.chains.length} chains, ${model.tokens.length} tokens, ${model.blacklistedTokens.length} blacklisted, ` +
-      `${contractCount} contracts, ${abiCount} ABIs, ${model.vinuswap.feeTiers.length} fee tiers`
+      `${contractCount} contracts, ${abiCount} ABIs, ${model.vinuswap.feeTiers.length} fee tiers, ${model.vinuswap.pools.length} pools`
   );
 }
 
