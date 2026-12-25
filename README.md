@@ -324,7 +324,7 @@ disposable email domain. `redFlags` are structured warnings with evidence.
 1. Click **[New Issue](../../issues/new/choose)**
 2. Select **"Token Submission"** template
 3. Fill out the form with all required information
-4. Submit for automated validation and review
+4. Submit for review. The automated checks run on the pull request that adds the token
 
 #### Option 2: Pull Request (Advanced)
 1. Fork this repository
@@ -398,7 +398,8 @@ contracts/{project-slug}/
 ### Contract Types
 
 - `token`, `factory`, `router`, `controller`, `manager`, `quoter`, `helper`
-- `oracle`, `vault`, `staking`, `governance`, `bridge`, `nft`, `pair`, `pool`, `other`
+- `oracle`, `vault`, `staking`, `governance`, `bridge`, `nft`, `pair`, `pool`, `lending`
+- `core`, `periphery`, `utility`, `system`, `other`
 
 ### Solidity Requirements
 
@@ -724,9 +725,8 @@ Each file is named after the row's `artifact` when it has one, otherwise after i
 ### Submission Methods
 
 **GitHub Issue (Recommended for beginners):**
-- Guided form with validation
-- Automatic checks
-- Clear error messages
+- Guided form with the required fields marked
+- A maintainer opens the pull request, where the automatic checks run
 - [Submit Token](../../issues/new?template=token-submission.yml) or [Submit Contract](../../issues/new?template=contract-submission.yml)
 
 **Pull Request (For developers):**
@@ -931,7 +931,6 @@ npm run validate:marketplace
 ### Get Involved
 
 - **Report Issues:** [GitHub Issues](../../issues)
-- **Discussions:** [GitHub Discussions](../../discussions)
 - **Submit Tokens:** [Token Submission Form](../../issues/new?template=token-submission.yml)
 - **Submit Contracts:** [Contract Submission Form](../../issues/new?template=contract-submission.yml)
 - **Submit dApp:** [dApp Submission Form](../../issues/new?template=dapp-submission.yml)

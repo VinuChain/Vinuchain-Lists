@@ -1,7 +1,6 @@
 name: Token Submission
 description: Submit a new token to VinuChain Lists
 title: "[Token] "
-labels: ["submission", "token"]
 body:
   - type: markdown
     attributes:
@@ -19,7 +18,7 @@ body:
     id: symbol
     attributes:
       label: Token Symbol
-      description: Token ticker/symbol (uppercase, 1-20 characters)
+      description: Token ticker/symbol (A-Z and 0-9 only, 1-20 characters)
       placeholder: "MYTOKEN"
     validations:
       required: true
@@ -67,22 +66,20 @@ body:
       value: |
         ### Logo (REQUIRED)
 
-        **Drag and drop your logo file** into the textarea below to upload it. GitHub will generate a URL.
-
         **Logo Requirements:**
         - Format: PNG (preferred), JPG, or WebP
         - Dimensions: 200x200px recommended (square aspect ratio)
         - File size: Max 500KB (under 100KB preferred)
         - Background: Transparent preferred (PNG)
 
-  - type: textarea
+  - type: upload
     id: logo
     attributes:
       label: Logo File
-      description: Drag and drop your logo file here - GitHub will upload it and generate a URL
-      placeholder: "Drag and drop your logo file here..."
+      description: Upload your logo file
     validations:
       required: true
+      accept: ".png,.jpg,.jpeg,.webp"
 
   - type: markdown
     attributes:
@@ -93,7 +90,7 @@ body:
     id: website
     attributes:
       label: Website
-      description: Official project website
+      description: Official project website (HTTPS required)
       placeholder: "https://example.com"
 
   - type: input
@@ -126,14 +123,14 @@ body:
     id: telegram
     attributes:
       label: Telegram
-      description: Telegram group URL
+      description: Public Telegram link, such as `https://t.me/name` (private invite links are not accepted)
       placeholder: "https://t.me/exampletoken"
 
   - type: input
     id: discord
     attributes:
       label: Discord
-      description: Discord server URL
+      description: Discord invite URL (the invite code can only have letters and digits)
       placeholder: "https://discord.gg/example"
 
   - type: input

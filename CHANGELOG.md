@@ -258,16 +258,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On both networks, a VNS oracle update that has finished now exits even if an RPC has stopped
   answering, RPC URLs are hidden in its errors, and a failed update writes its error to the run
   summary (#161).
-- The VNS scripts that read a private key from the environment no longer repeat a malformed key in
-  their error.
-- The description of the active testnet `VinuUsdOracle` no longer says that the VinuSwap pools guard
-  its price. They are advisory, and are used as the price only if CoinGecko gives none.
 - `scripts/deploy-vns-oracle-stack.js` keeps the contracts and transactions that a further redeploy
   replaces: the `Previous*` rows move to `Retired*` names, and the old transactions to dated ones.
 - The hashes in `contracts/vns/build-provenance.json` match the committed artifacts again, and a test
   checks them. 15 of 17 were those of the artifacts before the refresh of 21 May 2026.
 - The example in `scripts/transfer-vns-ownership.js` no longer gives `ExponentialPremiumPriceOracle` to
   the oracle updater, which never needs it.
+- The VNS scripts that read a private key from the environment no longer repeat a malformed key in
+  their error.
+- The description of the active testnet `VinuUsdOracle` no longer says that the VinuSwap pools guard
+  its price. They are advisory, and are used as the price only if CoinGecko gives none.
+- The contract submission form can now be used. GitHub rejected the whole form because of an empty
+  default value (#183).
+- The submission forms state the rules the checks enforce: contract types and names, character
+  limits, and the dApp's need for a contract and a network. The token logo has an upload field, and
+  the forms no longer ask for labels that do not exist (#184).
+- The README lists every contract type, says that the automatic checks run on the pull request and
+  not on the issue, and no longer links to Discussions, which are off (#184).
 
 ### Removed
 
