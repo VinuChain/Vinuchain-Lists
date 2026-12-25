@@ -57,7 +57,7 @@ jobs:
       # extrapolates from a single stored observation at the current tick: the
       # "TWAP" is a spot quote against ~$1,750 of total depth, movable for under
       # a dollar. It corroborates nothing, and letting it veto CoinGecko buys an
-      # outage rather than safety (see vns-followups.md F1).
+      # outage rather than safety.
       #
       # The manipulation defence lives on-chain and is stronger: maxChangeBps
       # caps any single update at +/-20% and minAnswer/maxAnswer clamp the range

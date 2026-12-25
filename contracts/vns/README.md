@@ -30,7 +30,7 @@ schema for the deployed VNS contracts.
 Where a deployed contract runs older code than the snapshot, its `info.json` row
 names an `artifact` holding the source and ABI it was deployed with, renamed
 only so the file declares that name: `ETHRegistrarControllerPrePause` (the
-controllers before the F3 pause change), `VinuUsdOraclePreCeiling` (both testnet
+controllers before the pause change), `VinuUsdOraclePreCeiling` (both testnet
 VC/USD oracles, deployed before the setter ceilings) and
 `ExponentialPremiumPriceOraclePreOwnable` (the Legacy and Previous premium
 oracles, whose rent prices are immutable; the file inlines its parent
@@ -60,6 +60,48 @@ passes resolver data through it is expected to revert. Until that is fixed,
 register with empty resolver data and have the owner set records in a second
 transaction. Deploying a new controller, as `scripts/deploy-vns-oracle-stack.js`
 does, does not change this; the script warns about it.
+
+Both testnet `GatewayProvider` contracts hold one gateway,
+`https://offchain-resolver.vinuchain.org/`, and that host has no DNS record, so
+offchain (CCIP-read) lookups through them cannot reach a gateway. Read on chain
+206 at block 1,766,079 (2026-12-24), `gateways()` returned
+`["https://offchain-resolver.vinuchain.org/"]` on both the active provider
+`0xbd3D532604cDC469aF0C69e7D8fbC11420eB7BaC` (the `batchGatewayProvider()` of the
+active `UniversalResolver` `0x79165046bac745Aad2649b2278EEb1389AA577AA`) and the
+bootstrap run's `0x60492a1DF04AD0fA091A1fCA01e09458eAEb54FB` (that of its
+`UniversalResolver` `0x5ad5610Ca4f731cb7B246E4e3340b3CE2197C8cc`); their owner,
+`0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd`, can replace the list with
+`setGateways`. No VinuChain gateway is known to run.
+
+The `UniversalResolver` sends offchain lookups through its `batchGatewayProvider`
+as ENSIP-21 batch requests (`IBatchGateway.query`), so the list must name an
+ENSIP-21 batch gateway, not an ordinary CCIP-read gateway. ENS's own deployments
+list `["https://ccip-v3.ens.xyz", "x-batch-gateway:true"]`, where
+`x-batch-gateway:true` tells the client to batch locally (only some clients, such
+as viem, support it). `scripts/bootstrap-vns.js` therefore has no default: it
+refuses to start without `--gateway-url`, before any RPC call, key read or
+transaction. Each value is an https batch gateway URL or `x-batch-gateway:true`;
+repeat the flag for more than one entry, in order (`--gateway-url
+https://ccip-v3.ens.xyz --gateway-url x-batch-gateway:true` would reproduce ENS's
+list). Values are deployed as written, so they are checked as written: printable
+ASCII with no spaces, backslashes, double quotes, commas, `#` or credentials, the
+scheme written once, no empty host label, no host name too long for DNS, only
+letters, digits, `-` and `_` in a host name's labels (so a `{sender}` template
+goes in the path or query, not the host), no port 0, the host written the way a
+client reads it (only case and an explicit `:443` may differ), and no entry
+repeated (two values a client reads as the same URL count as one). Local, private
+and single-label hosts, such as `https://localhost/`, are not refused: check that
+clients can reach the host. `--metadata-uri` must be an https URL that passes the
+same checks (`{id}` is kept as written), and `--initial-answer` a whole number
+within the oracle's bounds. Unknown flags, stray arguments and a single-value
+flag given twice are refused too. A resumed run whose state file already has the
+`GatewayProvider` (step 27), as the committed testnet one does, stops unless that
+provider has code and already holds exactly the given list, in order, because the
+run would not redeploy it. A resumed run also refuses `--initial-answer` or
+`--metadata-uri` when the step it feeds (14 or 16) is already done, since the
+flag would be ignored. Drop each flag only once its step is done: if the run
+failed before that step, pass it again, or the default is deployed
+(`StaticMetadataService` has no setter) (VinuChain/Vinuchain-Lists#141).
 
 `VinuUsdOracle.sol` is the source of the VinuChain-specific VC/USD conversion
 oracle; the active testnet VNS pricing stack runs its version from before the

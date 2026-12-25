@@ -25,9 +25,27 @@
  * lives in lock-vinu-root.js behind its own confirmation.
  *
  * Usage:
- *   node scripts/bootstrap-vns.js --network testnet            # dry run (plan only)
- *   node scripts/bootstrap-vns.js --network testnet --send     # execute
- *   node scripts/bootstrap-vns.js --network mainnet --send     # after 2026-08-29
+ *   node scripts/bootstrap-vns.js --network testnet --gateway-url <https URL>          # dry run (plan only)
+ *   node scripts/bootstrap-vns.js --network testnet --gateway-url <https URL> --send   # execute
+ *   node scripts/bootstrap-vns.js --network mainnet --gateway-url <https URL> --send   # after 2026-08-29
+ *
+ * Flags (any other flag or argument is refused):
+ *   --network testnet|mainnet   default testnet
+ *   --gateway-url <value>       required; repeat for more than one entry
+ *   --metadata-uri <url>        default: the network's explorer metadata URL; an https URL,
+ *                               checked like a gateway URL ({id} is kept as written)
+ *   --initial-answer <integer>  VC/USD at 8 decimals for the oracle constructor, default 35270;
+ *                               must lie within the oracle's min and max answer
+ *   --send                      send transactions; without it the run is a dry run
+ *
+ * --gateway-url is required on both networks: the https URL of an ENSIP-21
+ * batch gateway, or x-batch-gateway:true, written into the GatewayProvider at
+ * deploy. Repeat it for more than one entry, in order. If the state file already
+ * has step 27, the run stops unless that provider already holds exactly this
+ * list. A resumed run also refuses --initial-answer once step 14 is done and
+ * --metadata-uri once step 16 is done, since it would ignore them. Drop each
+ * flag only once its step is done: if the run failed before that step, pass it
+ * again, or the default is deployed (StaticMetadataService has no setter).
  *
  * Mainnet prerequisites: two FRESH funded EOAs (admin ~5 VC, updater ~1 VC),
  * and the oracle cron wired in the same batch — the oracle goes stale 12h after
@@ -69,7 +87,7 @@ const LABELHASH_REVERSE = ethers.keccak256(ethers.toUtf8Bytes('reverse'));
 const LABELHASH_ADDR = ethers.keccak256(ethers.toUtf8Bytes('addr'));
 const NAMEHASH_REVERSE = ethers.namehash('reverse');
 
-// Decided 2026-08-21 — see vinuchain-ops-docs/smart-contracts/vns-mainnet-deploy-plan.md
+// Mainnet launch parameters, decided 2026-08-21.
 const PARAMS = {
   rentPrices: [0n, 0n, 20294266869609n, 5073566717402n, 158548959919n], // $640/$160/$5 per yr for 3/4/5+
   startPremium: 10n ** 26n,   // $100M
@@ -110,9 +128,199 @@ function readKey(name) {
   return '0x' + m[1];
 }
 
-function arg(flag, fallback) {
-  const i = process.argv.indexOf(flag);
-  return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
+// A flag that is present must have a value; a following flag is not one
+// (`--metadata-uri --gateway-url https://…` would otherwise deploy
+// "--gateway-url" as the metadata URI). The `--flag=value` form is refused
+// rather than silently ignored (`--network=mainnet` used to run testnet).
+function arg(flag, fallback, argv = process.argv) {
+  refuseEqualsForm(flag, argv);
+  const i = argv.indexOf(flag);
+  if (i === -1) return fallback;
+  const value = argv[i + 1];
+  if (missingValue(value)) {
+    throw new Error(`${flag} needs a value`);
+  }
+  return value;
+}
+
+// No value this script takes starts with '-', so a following token that does is a
+// flag (or a mistyped one, such as `-send`), not the value.
+function missingValue(value) {
+  return value === undefined || value === '' || value.startsWith('-');
+}
+
+// Every flag this script takes. Anything else on the command line is refused
+// before any check that needs the network: a typo such as `--sned` or
+// `--gateway https://…` must not turn a meant-to-send run into a silent dry run,
+// or deploy the defaults in place of a value that was meant to be passed.
+const VALUE_FLAGS = ['--network', '--metadata-uri', '--initial-answer'];
+const REPEATABLE_FLAGS = ['--gateway-url'];
+const SWITCHES = ['--send'];
+const ALL_FLAGS = [...VALUE_FLAGS, ...REPEATABLE_FLAGS, ...SWITCHES].join(', ');
+
+function checkArgv(argv = process.argv) {
+  const args = argv.slice(2);
+  const seen = new Set();
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const eq = a.indexOf('=');
+    if (a.startsWith('--') && eq !== -1) {
+      const flag = a.slice(0, eq);
+      if (SWITCHES.includes(flag)) throw new Error(`${flag} takes no value: write ${flag}`);
+      if (VALUE_FLAGS.includes(flag) || REPEATABLE_FLAGS.includes(flag)) refuseEqualsForm(flag, argv);
+      throw new Error(`unknown flag ${JSON.stringify(flag)}; the flags are ${ALL_FLAGS}`);
+    }
+    if (SWITCHES.includes(a)) {
+      if (seen.has(a)) throw new Error(`${a} is given more than once`);
+      seen.add(a);
+      continue;
+    }
+    if (VALUE_FLAGS.includes(a) || REPEATABLE_FLAGS.includes(a)) {
+      if (VALUE_FLAGS.includes(a)) {
+        if (seen.has(a)) throw new Error(`${a} is given more than once`);
+        seen.add(a);
+      }
+      const value = args[i + 1];
+      // A missing value is reported by the flag's own check below, which says what the
+      // value must be. An empty one is still the flag's (skip it, so it is not taken for a
+      // stray argument); a token starting with '-' is the next flag, checked on its own.
+      if (value !== undefined && !value.startsWith('-')) i++;
+      continue;
+    }
+    if (a.startsWith('-')) throw new Error(`unknown flag ${JSON.stringify(a)}; the flags are ${ALL_FLAGS}`);
+    throw new Error(`unexpected argument ${JSON.stringify(a)}: every value follows its flag`);
+  }
+}
+
+function refuseEqualsForm(flag, argv) {
+  if (argv.some(a => a.startsWith(`${flag}=`))) {
+    throw new Error(`write ${flag} <value>, not ${flag}=<value>`);
+  }
+}
+
+// ENSIP-21's special value: the client batches locally and needs no server.
+// Only some clients support it (viem does), so on its own it may not be enough.
+const LOCAL_BATCH_GATEWAY = 'x-batch-gateway:true';
+
+// The GatewayProvider (step 27) takes its gateway list in the constructor, and
+// the UniversalResolver is bound to it as its batchGatewayProvider, so a wrong
+// list is deployed for good unless the owner later calls setGateways. The
+// UniversalResolver sends its CCIP-read lookups through an ENSIP-21 batch
+// gateway (IBatchGateway.query), so each entry must be one, not an ordinary
+// CCIP-read gateway. There is no default: the old one,
+// https://offchain-resolver.vinuchain.org/, has no DNS record (2026-12-24), and
+// both testnet GatewayProviders still hold it (contracts/vns/README.md).
+//
+// Repeat --gateway-url for more than one entry, in order (ENS's own list is
+// https://ccip-v3.ens.xyz then x-batch-gateway:true). Checked before any RPC
+// call, key read or transaction. Each value is deployed exactly as written, so
+// it is checked as written: printable ASCII only, with no backslash, quote,
+// comma or # (a client never sends the fragment), then https://host with no
+// credentials, the scheme written once, no empty host label, no host name too
+// long for DNS, no port 0, and the host written the way the URL parser reads it
+// (case and an explicit :443 aside). new URL() alone would accept and quietly
+// repair `https:host`, padded or zero-width characters and backslashes, and its
+// normalised form would percent-encode the {sender} and {data} templates. Two
+// entries a client would read as the same URL count as a repeat.
+function requireGateways(argv = process.argv) {
+  refuseEqualsForm('--gateway-url', argv);
+  const values = [];
+  argv.forEach((a, i) => {
+    if (a === '--gateway-url') values.push(argv[i + 1]);
+  });
+  if (values.length === 0 || values.some(missingValue)) {
+    throw new Error(`--gateway-url is required: pass the https URL of an ENSIP-21 batch gateway (the UniversalResolver's batchGatewayProvider), or ${LOCAL_BATCH_GATEWAY}; repeat the flag for more than one. There is no default, because the GatewayProvider is deployed with them.`);
+  }
+  for (const value of values) checkGateway(value);
+  // Compare what a client would connect to: https://g.example and https://G.example:443/
+  // are one gateway.
+  const keys = values.map(v => (v === LOCAL_BATCH_GATEWAY ? v : new URL(v).href));
+  if (new Set(keys).size !== keys.length) {
+    throw new Error(`--gateway-url lists ${JSON.stringify(values)}, with an entry repeated`);
+  }
+  return values;
+}
+
+function checkGateway(value) {
+  if (value === LOCAL_BATCH_GATEWAY) return;
+  checkHttpsUrl('--gateway-url', value, `, or ${LOCAL_BATCH_GATEWAY} (repeat the flag for more than one gateway)`);
+}
+
+// A URL that is deployed as written: checked as written, so what is deployed is
+// what a client connects to. `alternative` ends the format message.
+function checkHttpsUrl(flag, value, alternative = '') {
+  const bad = `${flag} ${JSON.stringify(value)} must be an https URL written as https://host/... in printable ASCII, with no spaces, backslashes, double quotes, commas, # (a client never sends the fragment) or credentials${alternative}`;
+  if (/[^\x21-\x7e]|[\\",#]/.test(value) || !/^https:\/\/[^/?#@]+/.test(value)) throw new Error(bad);
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${flag} ${JSON.stringify(value)} is not a URL`);
+  }
+  if (url.username || url.password || /^https:\/\/[^/?#]*@/.test(value)) throw new Error(bad);
+  // The host must be written the way the URL parser reads it, so what is
+  // deployed is what a client connects to: no empty port, no second scheme, no
+  // shortened IPv4 address and no percent-encoded host. Case and an explicit
+  // :443 are the only differences allowed.
+  const written = value.match(/^https:\/\/([^/?#]+)/)[1].toLowerCase().replace(/:443$/, '');
+  if (/^https:\/\/https?(:?[/?]|:?$)/i.test(value)) {
+    throw new Error(`${flag} ${JSON.stringify(value)} writes the scheme twice; write it once, as https://host/...`);
+  }
+  // new URL() keeps all of these, but no client can connect to them. A single
+  // trailing dot is a valid fully qualified name. Ports that browsers and
+  // fetch block (6000, say) are left to the operator: other clients can use them.
+  // So are local, private and single-label hosts, which some clients can reach.
+  if (/^\.|\.\./.test(url.hostname)) {
+    throw new Error(`${flag} ${JSON.stringify(value)} names a host with an empty label (a leading or doubled dot)`);
+  }
+  const name = url.hostname.replace(/\.$/, '');
+  if (name.length > 253 || name.split('.').some(label => label.length > 63)) {
+    throw new Error(`${flag} ${JSON.stringify(value)} names a host too long for DNS (63 characters a label, 253 in all)`);
+  }
+  // An unexpanded $HOST, a {sender} in the host, a wildcard or a stray bracket.
+  // Templates belong in the path or query. An IPv6 address is in [brackets].
+  if (!name.startsWith('[') && !/^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/.test(name)) {
+    throw new Error(`${flag} ${JSON.stringify(value)} names host ${JSON.stringify(name)}, which has a character no host name can have (only letters, digits, - and _, with dots between labels)`);
+  }
+  if (url.port === '0') throw new Error(`${flag} ${JSON.stringify(value)} uses port 0, which no client can connect to`);
+  if (written !== url.host) {
+    throw new Error(`${flag} ${JSON.stringify(value)} names host ${JSON.stringify(written)}, which a client reads as ${JSON.stringify(url.host)}; write the host as ${JSON.stringify(url.host)}`);
+  }
+}
+
+// The StaticMetadataService's URI is deployed as written too, and that contract
+// has no setter, so it gets the same checks as a gateway URL.
+function requireMetadataUri(value) {
+  checkHttpsUrl('--metadata-uri', value);
+  return value;
+}
+
+// The oracle's constructor answer, VC/USD at 8 decimals: digits only (BigInt(' ') is 0n),
+// and within the bounds the oracle is deployed with, checked before any connection.
+function requireInitialAnswer(value) {
+  if (!/^[0-9]+$/.test(value)) throw new Error(`--initial-answer ${JSON.stringify(value)} must be a whole number (VC/USD at 8 decimals)`);
+  const answer = BigInt(value);
+  if (answer < PARAMS.oracleMinAnswer || answer > PARAMS.oracleMaxAnswer) {
+    throw new Error(`--initial-answer ${value} is outside the oracle's bounds, ${PARAMS.oracleMinAnswer} to ${PARAMS.oracleMaxAnswer}`);
+  }
+  return answer;
+}
+
+// A resumed run skips steps already in the state file, including step 27, so
+// the flags would not reach chain. Returns why the existing provider does not
+// hold exactly this list, in this order, or null when it does.
+function gatewayMismatch(address, held, wanted) {
+  if (held.length === wanted.length && held.every((g, i) => g === wanted[i])) return null;
+  return `the GatewayProvider at ${address} (step 27, already deployed, so this run would not redeploy it) holds ${JSON.stringify(held)}, not ${JSON.stringify(wanted)}. Its owner must call setGateways(${JSON.stringify(wanted)}) first; this script does not. Or pass the list it holds, one --gateway-url per entry, in order.`;
+}
+
+// A resumed run skips steps already in the state file, so a flag that only
+// feeds such a step would be silently ignored. Returns why, or null.
+function ignoredFlags(state, argv = process.argv) {
+  const feeds = [['--initial-answer', '14-VinuUsdOracle'], ['--metadata-uri', '16-StaticMetadataService']];
+  const ignored = feeds.filter(([flag, step]) => argv.includes(flag) && state.done(step));
+  if (ignored.length === 0) return null;
+  return ignored.map(([flag, step]) => `${flag} only feeds step ${step}, which the state file ${state.file} records as done, so this run would ignore it`).join('; ') + '. Drop the flag, or change the deployed contract another way.';
 }
 
 class State {
@@ -133,18 +341,25 @@ class State {
   save() { fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2) + '\n'); }
 }
 
+// Dry-run lines print a list argument as JSON, so every entry of the gateway
+// list shows, and an entry containing a comma could not be mistaken for two.
+const showArg = (a) => (Array.isArray(a) ? JSON.stringify(a.map(String)) : String(a));
+
 async function main() {
+  checkArgv();
   const netName = arg('--network', 'testnet');
+  if (!Object.hasOwn(NETWORKS, netName)) throw new Error(`unknown network ${netName}`);
   const net = NETWORKS[netName];
-  if (!net) throw new Error(`unknown network ${netName}`);
   const send = process.argv.includes('--send');
 
-  const gatewayUrl = arg('--gateway-url', netName === 'mainnet'
-    ? 'https://offchain-resolver.vinuchain.org/' : 'https://offchain-resolver.vinuchain.org/');
-  const metadataUri = arg('--metadata-uri', netName === 'mainnet'
+  const gateways = requireGateways();
+  const metadataUri = requireMetadataUri(arg('--metadata-uri', netName === 'mainnet'
     ? 'https://mainnet.vinuexplorer.org/name-services/metadata/{id}'
-    : 'https://testnet.vinuexplorer.org/name-services/metadata/{id}');
-  const initialAnswer = BigInt(arg('--initial-answer', '35270')); // 8 decimals
+    : 'https://testnet.vinuexplorer.org/name-services/metadata/{id}'));
+  const initialAnswer = requireInitialAnswer(arg('--initial-answer', '35270')); // 8 decimals
+  const state = new State(path.join(ROOT, 'contracts/vns', net.state));
+  const ignored = ignoredFlags(state);
+  if (ignored) throw new Error(`ABORT: ${ignored}`);
 
   const provider = new ethers.JsonRpcProvider(net.rpc, undefined, { staticNetwork: true });
   const chainId = Number((await provider.getNetwork()).chainId);
@@ -152,14 +367,16 @@ async function main() {
 
   const admin = new ethers.Wallet(readKey(net.adminKey), provider);
   const updater = new ethers.Wallet(readKey(net.updaterKey), provider);
-  const state = new State(path.join(ROOT, 'contracts/vns', net.state));
 
   console.log(`network        : ${netName} (chain ${chainId})`);
   console.log(`admin          : ${admin.address}  ${ethers.formatEther(await provider.getBalance(admin.address))} VC`);
   console.log(`updater        : ${updater.address}  ${ethers.formatEther(await provider.getBalance(updater.address))} VC`);
   console.log(`state file     : ${state.file}`);
-  console.log(`gateway url    : ${gatewayUrl}`);
-  console.log(`metadata uri   : ${metadataUri}`);
+  console.log(`gateways       : ${JSON.stringify(gateways)}`);
+  // Once step 16 is done the flag is refused, so metadataUri is only the default: say what is deployed instead.
+  console.log(`metadata uri   : ${state.done('16-StaticMetadataService')
+    ? `already deployed at ${state.addr('StaticMetadataService')} (step 16)`
+    : metadataUri}`);
   console.log(`mode           : ${send ? 'SEND' : 'DRY RUN'}`);
   console.log('');
 
@@ -168,7 +385,7 @@ async function main() {
   const FORBIDDEN = '0xf9c82b1117e8bea97843042521b8fbc93044f347';
   for (const w of [admin, updater]) {
     if (w.address.toLowerCase() === FORBIDDEN) {
-      throw new Error('ABORT: chain-governance EOA must not own VNS (see vns-followups F2/F6)');
+      throw new Error('ABORT: chain-governance EOA must not own VNS');
     }
   }
   if (admin.address.toLowerCase() === updater.address.toLowerCase()) {
@@ -188,15 +405,26 @@ async function main() {
     }
   }
 
+  const requireCode = async (name, a) => {
+    if (await provider.getCode(a) === '0x') throw new Error(`state says ${name} at ${a} but there is no code there`);
+  };
+
+  if (state.done('27-GatewayProvider')) {
+    const existing = state.addr('GatewayProvider');
+    await requireCode('GatewayProvider', existing);
+    const held = await new ethers.Contract(existing, ['function gateways() view returns (string[])'], provider).gateways();
+    const problem = gatewayMismatch(existing, [...held], gateways);
+    if (problem) throw new Error(`ABORT: ${problem}`);
+  }
+
   const deploy = async (step, name, signer, args) => {
     if (state.done(step)) {
       const a = state.addr(name);
-      const code = await provider.getCode(a);
-      if (code === '0x') throw new Error(`state says ${name} at ${a} but there is no code there`);
+      await requireCode(name, a);
       console.log(`[${step}] ${name.padEnd(30)} SKIP (already at ${a})`);
       return a;
     }
-    if (!send) { console.log(`[${step}] ${name.padEnd(30)} would deploy(${args.map(String).join(', ')})`); return `<${name}>`; }
+    if (!send) { console.log(`[${step}] ${name.padEnd(30)} would deploy(${args.map(showArg).join(', ')})`); return `<${name}>`; }
     const art = artifact(name);
     const f = new ethers.ContractFactory(art.abi, art.bytecode, signer);
     const c = await f.deploy(...args);
@@ -212,7 +440,7 @@ async function main() {
 
   const call = async (step, label, signer, to, abi, fn, args) => {
     if (state.done(step)) { console.log(`[${step}] ${label.padEnd(30)} SKIP`); return; }
-    if (!send) { console.log(`[${step}] ${label.padEnd(30)} would call ${fn}(${args.map(String).join(', ')})`); return; }
+    if (!send) { console.log(`[${step}] ${label.padEnd(30)} would call ${fn}(${args.map(showArg).join(', ')})`); return; }
     const c = new ethers.Contract(to, abi, signer);
     const tx = await c[fn](...args);
     const r = await tx.wait();
@@ -225,7 +453,7 @@ async function main() {
   const root = await deploy('02-Root', 'Root', admin, [ens]);
   await call('03-registry.setOwner(root)', 'registry.setOwner -> Root', admin, ens,
     ['function setOwner(bytes32,address)'], 'setOwner', [ethers.ZeroHash, root]);
-  // F6: Root.lock is onlyOwner but setSubnodeOwner is onlyController. Granting a
+  // Root.lock is onlyOwner but setSubnodeOwner is onlyController. Granting a
   // throwaway here and forgetting to revoke it is exactly how testnet left the
   // retired governance EOA able to reassign the whole TLD.
   await call('04-root.setController(admin)', 'root.setController(admin)', admin, root,
@@ -282,7 +510,7 @@ async function main() {
     ['function setDefaultResolver(address)'], 'setDefaultResolver', [publicResolver]);
 
   // ---- 27-28: resolution surface ----
-  const gateway = await deploy('27-GatewayProvider', 'GatewayProvider', admin, [admin.address, [gatewayUrl]]);
+  const gateway = await deploy('27-GatewayProvider', 'GatewayProvider', admin, [admin.address, gateways]);
   await deploy('28-UniversalResolver', 'UniversalResolver', admin, [admin.address, ens, gateway]);
 
   if (!send) {
@@ -316,4 +544,8 @@ async function main() {
   console.log('NEXT: wire the oracle cron BEFORE 12h elapse, or latestAnswer() reverts StaleAnswer and rentPrice() with it.');
 }
 
-main().catch((e) => { console.error('FAILED:', e.message); process.exit(1); });
+if (require.main === module) {
+  main().catch((e) => { console.error('FAILED:', e.message); process.exit(1); });
+}
+
+module.exports = { arg, checkArgv, requireGateways, requireMetadataUri, requireInitialAnswer, ignoredFlags, gatewayMismatch, LOCAL_BATCH_GATEWAY };
