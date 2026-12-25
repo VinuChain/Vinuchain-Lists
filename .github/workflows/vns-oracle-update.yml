@@ -3,8 +3,8 @@ name: Update VNS VC/USD Oracle
 on:
   schedule:
     # Hourly, because GitHub skips many scheduled runs: on the old 4-hourly
-    # schedule, 17 gaps between updates in 90 days were over 12h, the longest
-    # maxAge the hardened oracle allows (#158).
+    # schedule, 14 gaps of over 12h in 90 days had no failed run (#158). 12h
+    # is the longest maxAge the hardened oracle allows.
     - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
