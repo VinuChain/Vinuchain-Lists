@@ -28,6 +28,7 @@ function runWith(preloads, env, ...args) {
     encoding: 'utf8',
     timeout: 60000,
   });
+  if (r.error) throw r.error; // a child stopped by the time limit says so (ETIMEDOUT)
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -40,7 +41,7 @@ function expectStoppedEarly(r, message) {
 }
 
 describe('bootstrap-vns.js --gateway-url', function () {
-  this.timeout(180000); // several child processes per test, slow on a busy machine
+  this.timeout(0); // each child process has its own limit (runWith)
 
   describe('run as a script', () => {
     for (const network of ['testnet', 'mainnet']) {
@@ -169,7 +170,7 @@ describe('bootstrap-vns.js --gateway-url', function () {
       expect(r.stdout).to.not.match(/\[01-/);
     });
 
-    it('checks there is code at every other recorded contract before skipping its step', () => {
+    it('checks there is code at a recorded contract before skipping its step', () => {
       const root = JSON.parse(fs.readFileSync(TESTNET_STATE, 'utf8')).contracts.Root.address;
       const r = runWith([STUB], { STUB_NO_CODE: root, STUB_GATEWAYS: '["https://g.example/"]' }, '--network', 'testnet', '--gateway-url', 'https://g.example/');
       expect(r.status).to.equal(1);

@@ -214,11 +214,12 @@ const LOCAL_BATCH_GATEWAY = 'x-batch-gateway:true';
 // Repeat --gateway-url for more than one entry, in order (ENS's own list is
 // https://ccip-v3.ens.xyz then x-batch-gateway:true). Checked before any RPC
 // call, key read or transaction. Each value is deployed exactly as written, so
-// it is checked as written: printable ASCII only, with no backslash, quote,
-// comma or # (a client never sends the fragment), then https://host with no
-// credentials, the scheme written once, no empty host label, no host name too
-// long for DNS, no port 0, and the host written the way the URL parser reads it
-// (case and an explicit :443 aside). new URL() alone would accept and quietly
+// it is checked as written: printable ASCII only, with no backslash,
+// double quote, comma or # (a client never sends the fragment), then
+// https://host with no credentials, the scheme written once, no empty host
+// label, no host name too long for DNS, only letters, digits, - and _ in a host
+// name's labels, no port 0, and the host written the way the URL parser reads
+// it (case and an explicit :443 aside). new URL() alone would accept and quietly
 // repair `https:host`, padded or zero-width characters and backslashes, and its
 // normalised form would percent-encode the {sender} and {data} templates. Two
 // entries a client would read as the same URL count as a repeat.
