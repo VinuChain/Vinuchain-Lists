@@ -146,7 +146,7 @@
       "address": "0xde7931dCA452Be9647e4AF13C92edCFac1f26d52",
       "type": "oracle",
       "chainId": 206,
-      "description": "Automated VC/USD conversion oracle used by the active VNS price oracle to enforce current VC name costs. Scheduled updates are sourced from CoinGecko and guarded by VinuSwap V3 TWAP fallback pricing.",
+      "description": "Automated VC/USD conversion oracle used by the active VNS price oracle to enforce current VC name costs. Updates use the CoinGecko price, or the price in the VinuSwap V3 pools if CoinGecko gives none.",
       "codeHash": "0x5a2fa7e7d3b5c0b67b06fc0236107922dd8b1e86ce2eaa95aa02c209344d1024"
     },
     {

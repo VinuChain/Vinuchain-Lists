@@ -24,11 +24,6 @@ function deploymentPathFor(chainId) {
 // Ethereum mainnet or an L2 fork that happens to be in shell history) fails
 // fast before broadcasting against the wrong network.
 const KNOWN_VINUCHAIN_CHAIN_IDS = new Set([205, 206, 207]);
-// VinuChain mainnet. When the oracle target is mainnet the automated updater is
-// forced strict regardless of flags — BOTH a source disagreement and a missing
-// pool hard-fail, so a CoinGecko reading is never pushed on-chain without the
-// V3 TWAP corroborating it. Backstops the workflow's event-based relaxation if
-// this updater is ever pointed at mainnet.
 
 function parseRpcUrls(...values) {
   return values
@@ -665,12 +660,13 @@ function reconcileVnsPrice({
   // provides already exists on-chain and is strictly stronger — maxChangeBps
   // caps any single update at +/-20% and minAnswer/maxAnswer are absolute
   // clamps, so a poisoned CoinGecko read cannot move price far or push it
-  // outside the configured band. Note also that the pool was never the price
-  // SOURCE: every non-error path below pushes the CoinGecko value.
+  // outside the configured band. The pool is the price source only when
+  // CoinGecko gives no price.
   //
-  // Mainnet no longer force-enables strict for the same reason. When a pool
-  // buffer is grown (increaseObservationCardinalityNext), isRealTwap flips true
-  // and the guard becomes load-bearing again with no code change.
+  // Mainnet no longer force-enables strict for the same reason. Once the buffers
+  // of all three pools are grown (increaseObservationCardinalityNext), isRealTwap
+  // flips true and the guard applies again, but only to sends that don't allow a
+  // single source. Scheduled runs and the mainnet workflow always allow one.
   // Distinguish "pool absent" from "pool present but not a TWAP". A missing
   // pool is an infrastructure failure and still hard-fails under the guard —
   // the operator asked for corroboration and the read did not happen. A pool
@@ -687,7 +683,7 @@ function reconcileVnsPrice({
           `CoinGecko/V3 TWAP deviation ${deviation.toFixed(1)} bps exceeds ${maxDeviationBps}`,
         );
       }
-      // Pool advisory: a thin/lagging testnet TWAP routinely diverges from
+      // Pool advisory: a thin or lagging pool price routinely diverges from
       // CoinGecko on fast moves. Trust CoinGecko (the canonical VC/USD source)
       // and surface the disagreement instead of going stale.
       logger.warn(
@@ -751,10 +747,9 @@ function reconcileVnsPrice({
 
 // `targetChainId` is the chain the updater is actually connected to. In main()
 // it is the value returned by resolveCheckedProvider(), which has already
-// asserted the live RPC's chainId equals EXPECTED_TARGET_CHAIN_ID — so the
-// mainnet strict gate in reconcileVnsPrice() keys on the verified connected
-// chain, not merely on the configured expectation. Defaults to the expectation
-// for standalone/exported callers.
+// asserted the live RPC's chainId equals EXPECTED_TARGET_CHAIN_ID. Defaults
+// to the expectation for standalone/exported callers. No chain is treated
+// differently here: the guard depends on the settings and on the pools.
 async function resolveVnsOraclePrice(targetChainId = EXPECTED_TARGET_CHAIN_ID) {
   const [coingeckoResult, poolResult] = await Promise.allSettled([
     fetchCoinGeckoPrice(),

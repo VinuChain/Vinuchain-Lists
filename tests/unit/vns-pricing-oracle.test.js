@@ -97,9 +97,10 @@ describe('VNS pricing oracle registry', () => {
     // not: all three VinuChain pools have observationCardinality 1, so observe()
     // returns spot rather than a TWAP. Forcing strict against a spot quote
     // guarantees an outage (guard fails -> no update -> StaleAnswer ->
-    // rentPrice() reverts) while defending nothing, since the pool was never the
-    // price source. The gate now keys on whether a real TWAP exists, so growing
-    // a pool's observation buffer re-arms it with no code change.
+    // rentPrice() reverts) while defending nothing. The pool is the price source
+    // only when CoinGecko gives no price. Once all three pools keep a price
+    // history, the guard applies again, but only to sends that don't allow a
+    // single source.
     expect(updater).to.include('const observationCardinality = Number(');
     expect(updater).to.include('const isRealTwap = observationCardinality > 1;');
     expect(updater).to.include('const poolCanCorroborate = pool ? Boolean(pool.isRealTwap) : true;');
