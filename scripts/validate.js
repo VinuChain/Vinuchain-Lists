@@ -10,7 +10,6 @@ const path = require('path');
 const Ajv = require('ajv');
 const addFormats = require('ajv-formats');
 
-// Import utility modules
 const {
   MAX_TOKENS,
   MAX_PROJECTS,
@@ -44,11 +43,9 @@ const { validateLogo } = require('./validators/logo-validator');
 
 const logger = require('./utils/logger');
 
-// Initialize AJV with schemas
 const ajv = new Ajv({ allErrors: true, strict: false });
 addFormats(ajv);
 
-// Load schemas with error handling (addresses QUALITY-09)
 const tokenSchema = loadSchema(
   path.join(__dirname, '../schemas/token.schema.json'),
   'Token Schema'
@@ -66,17 +63,17 @@ const validateContractSchema = ajv.compile(contractSchema);
 // mainnet (207) is not a false-positive duplicate, and cross-references can
 // never match an entry from the wrong chain.
 const allAddresses = new Set();
-const tokenAddresses = new Map(); // "chainId:address" -> token data (addresses QUALITY-05)
+const tokenAddresses = new Map(); // "chainId:address" -> token data
 const contractAddresses = new Map(); // "chainId:address" -> {project, contract}
 
 function chainAddressKey(chainId, address) {
   return `${chainId}:${address}`;
 }
 
-// Track token symbols/names per chain to detect impersonation collisions
-// (addresses AUD-06). Keyed by `${chainId}:${SYMBOL}` so the same symbol on
-// testnet and mainnet is allowed, but two different mainnet addresses both
-// claiming "USDT" is a hard error unless explicitly allowlisted.
+// Track token symbols/names per chain to detect impersonation collisions.
+// Keyed by `${chainId}:${SYMBOL}` so the same symbol on testnet and mainnet is
+// allowed, but two different mainnet addresses both claiming "USDT" is a hard
+// error unless explicitly allowlisted.
 const tokenSymbolsByChain = new Map(); // "chainId:SYMBOL" -> address
 const tokenNamesByChain = new Map(); // "chainId:name" (lowercased) -> address
 
@@ -115,19 +112,16 @@ function validateTokens(tokensDir) {
     return 0;
   }
 
-  // Read directory safely
   const dirResult = safeReadDir(tokensDir);
   if (!dirResult.success) {
     logger.error(`Failed to read tokens directory: ${dirResult.error}`);
     return 0;
   }
 
-  // Filter for address directories (addresses CRITICAL-02)
   const tokenDirs = dirResult.entries.filter(f => {
     const fullPath = path.join(tokensDir, f);
     if (!isDirectory(fullPath)) return false;
 
-    // Validate directory name is safe address format
     const validation = validateAddressDirectory(f, tokensDir);
     if (!validation.valid) {
       logger.error(validation.error);
@@ -137,7 +131,7 @@ function validateTokens(tokensDir) {
     return true;
   });
 
-  // DoS bound on whole-repo validation (addresses MEDIUM-03).
+  // DoS bound on whole-repo validation.
   // This guards against an attacker committing thousands of token directories,
   // not against legitimate batch size — validate.js always validates the entire
   // tree. If this fires, the registry has grown past its safety ceiling and the
@@ -155,7 +149,6 @@ function validateTokens(tokensDir) {
   let tokenCount = 0;
 
   for (const addressDir of tokenDirs) {
-    // Construct path safely (addresses CRITICAL-02)
     const pathResult = safePathJoin(tokensDir, addressDir, `${addressDir}.json`);
     if (!pathResult.valid) {
       logger.error(pathResult.error);
@@ -164,7 +157,6 @@ function validateTokens(tokensDir) {
 
     const tokenPath = pathResult.path;
 
-    // Read and parse JSON safely (addresses CRITICAL-03, HIGH-03)
     let tokenData;
     try {
       tokenData = safeReadJSON(tokenPath);
@@ -173,7 +165,6 @@ function validateTokens(tokensDir) {
       continue;
     }
 
-    // Validate against schema
     if (!validateTokenSchema(tokenData)) {
       logger.error(`Schema validation failed for ${addressDir}.json`);
       validateTokenSchema.errors.forEach(err => {
@@ -182,7 +173,6 @@ function validateTokens(tokensDir) {
       continue;
     }
 
-    // Comprehensive address validation (addresses CRITICAL-02, QUALITY-02)
     const addressValidation = validateTokenAddress(
       tokenData.address,
       addressDir,
@@ -193,7 +183,7 @@ function validateTokens(tokensDir) {
       continue;
     }
 
-    // Validate URLs with SSRF protection (addresses HIGH-01, HIGH-02)
+    // Validate URLs with SSRF protection
     // Note: 'support' is email field, not URL, so excluded from this check
     const urlFields = ['logoURI', 'website', 'github', 'twitter', 'telegram', 'discord', 'coingecko', 'coinmarketcap'];
     const urlValidation = validateURLs(tokenData, urlFields);
@@ -202,7 +192,6 @@ function validateTokens(tokensDir) {
       continue;
     }
 
-    // Validate email domains (addresses MEDIUM-05)
     if (tokenData.support && /@/.test(tokenData.support)) {
       const emailValidation = validateEmail(tokenData.support, 'support email');
       if (!emailValidation.valid) {
@@ -214,14 +203,12 @@ function validateTokens(tokensDir) {
       }
     }
 
-    // Check for unusual decimals (addresses QUALITY-08)
     if (tokenData.decimals > RECOMMENDED_MAX_DECIMALS) {
       logger.warn(
         `  ${tokenData.symbol}: Unusual decimals (${tokenData.decimals}) - verify this is correct`
       );
     }
 
-    // Validate logo file exists and meets requirements
     const tokenDirPath = path.join(tokensDir, addressDir);
     const logoValidation = validateLogo(tokenDirPath, tokenData.address, tokenData.symbol);
     if (!logoValidation.valid) {
@@ -238,9 +225,9 @@ function validateTokens(tokensDir) {
       continue;
     }
 
-    // Detect symbol/name impersonation collisions on the same chain
-    // (addresses AUD-06). Two different addresses claiming the same symbol on
-    // the same chain is the classic phishing-substitution vector.
+    // Detect symbol/name impersonation collisions on the same chain. Two
+    // different addresses claiming the same symbol on the same chain is the
+    // classic phishing-substitution vector.
     const symbolKey = `${tokenData.chainId}:${tokenData.symbol.toUpperCase()}`;
     const nameKey = `${tokenData.chainId}:${tokenData.name.toLowerCase()}`;
     if (tokenSymbolsByChain.has(symbolKey) && !collisionAllowlist.symbols.has(symbolKey)) {
@@ -263,7 +250,7 @@ function validateTokens(tokensDir) {
     tokenNamesByChain.set(nameKey, tokenData.address);
 
     allAddresses.add(chainAddressKey(tokenData.chainId, tokenData.address));
-    tokenAddresses.set(chainAddressKey(tokenData.chainId, tokenData.address), tokenData); // Cache for later (addresses QUALITY-05)
+    tokenAddresses.set(chainAddressKey(tokenData.chainId, tokenData.address), tokenData);
 
     tokenCount++;
     logger.success(`${tokenData.symbol} (${tokenData.name}) - ${addressDir}`);
@@ -281,7 +268,6 @@ function validateTokens(tokensDir) {
  * @returns {boolean} True if contract is valid
  */
 function validateContractFiles(contract, projectSlug, projectPath) {
-  // Validate contract name for safety (addresses CRITICAL-01)
   const nameValidation = validateContractName(contract.name);
   if (!nameValidation.valid) {
     logger.error(`  ${nameValidation.error}`);
@@ -295,7 +281,6 @@ function validateContractFiles(contract, projectSlug, projectPath) {
     return false;
   }
 
-  // Validate address checksum
   const addressValidation = validateEIP55Checksum(contract.address, contract.name);
   if (!addressValidation.valid) {
     logger.error(`  ${addressValidation.error}`);
@@ -318,7 +303,6 @@ function validateContractFiles(contract, projectSlug, projectPath) {
   }
   contractAddresses.set(contractKey, { project: projectSlug, contract: contract.name });
 
-  // Verify contract files exist (using safe path construction - addresses CRITICAL-01)
   const solPathResult = safePathJoin(projectPath, `${artifactName}.sol`);
   const abiPathResult = safePathJoin(projectPath, `${artifactName}_abi.json`);
 
@@ -335,33 +319,28 @@ function validateContractFiles(contract, projectSlug, projectPath) {
   const solPath = solPathResult.path;
   const abiPath = abiPathResult.path;
 
-  // Check Solidity file
   const solReadResult = safeReadFile(solPath);
   if (!solReadResult.success) {
     logger.error(`  Missing ${artifactName}.sol: ${solReadResult.error}`);
     return false;
   }
 
-  // Validate Solidity content (addresses MEDIUM-04, MISSING-09)
   const solValidation = validateSolidityFile(solReadResult.content, artifactName);
   if (!solValidation.valid) {
     logger.error(`  ${artifactName}.sol: ${solValidation.error}`);
     return false;
   }
 
-  // Log Solidity warnings
   if (solValidation.warnings && solValidation.warnings.length > 0) {
     solValidation.warnings.forEach(w => logger.warn(`  ${artifactName}.sol: ${w}`));
   }
 
-  // Check ABI file
   const abiReadResult = safeReadFile(abiPath);
   if (!abiReadResult.success) {
     logger.error(`  Missing ${artifactName}_abi.json: ${abiReadResult.error}`);
     return false;
   }
 
-  // Parse and validate ABI (addresses HIGH-04, MISSING-10)
   let abi;
   try {
     abi = safeReadJSON(abiPath);
@@ -376,7 +355,6 @@ function validateContractFiles(contract, projectSlug, projectPath) {
     return false;
   }
 
-  // Log ABI warnings
   if (abiValidation.warnings && abiValidation.warnings.length > 0) {
     abiValidation.warnings.forEach(w => logger.warn(`  ${w}`));
   }
@@ -399,21 +377,19 @@ function validateContracts(contractsDir) {
     return { projectCount: 0, contractCount: 0 };
   }
 
-  // Read directory safely
   const dirResult = safeReadDir(contractsDir);
   if (!dirResult.success) {
     logger.error(`Failed to read contracts directory: ${dirResult.error}`);
     return { projectCount: 0, contractCount: 0 };
   }
 
-  // Filter for project directories
   const projectDirs = dirResult.entries.filter(f => {
     const fullPath = path.join(contractsDir, f);
     return isDirectory(fullPath);
   });
 
-  // DoS bound on whole-repo validation (addresses MEDIUM-03). See the
-  // MAX_TOKENS note above — this is a safety ceiling, not a per-PR batch limit.
+  // DoS bound on whole-repo validation. See the MAX_TOKENS note above — this
+  // is a safety ceiling, not a per-PR batch limit.
   if (projectDirs.length > MAX_PROJECTS) {
     logger.error(
       `Project count ${projectDirs.length} exceeds the validation safety ceiling ` +
@@ -432,7 +408,6 @@ function validateContracts(contractsDir) {
 
     logger.info(`\n  📁 Project: ${projectSlug}`);
 
-    // Read project info file
     let projectData;
     try {
       projectData = safeReadJSON(infoPath);
@@ -441,7 +416,6 @@ function validateContracts(contractsDir) {
       continue;
     }
 
-    // Validate against schema
     if (!validateContractSchema(projectData)) {
       logger.error(`  Schema validation failed for ${projectSlug}/info.json`);
       validateContractSchema.errors.forEach(err => {
@@ -450,7 +424,6 @@ function validateContracts(contractsDir) {
       continue;
     }
 
-    // Validate project URLs (addresses HIGH-01, HIGH-02)
     const projectUrlFields = ['website', 'github', 'twitter', 'telegram', 'discord'];
     const urlValidation = validateURLs(projectData, projectUrlFields);
     if (!urlValidation.valid) {
@@ -458,7 +431,6 @@ function validateContracts(contractsDir) {
       continue;
     }
 
-    // Validate contact email if present (addresses MEDIUM-05)
     if (projectData.contact) {
       const emailValidation = validateEmail(projectData.contact, 'contact email');
       if (!emailValidation.valid) {
@@ -470,7 +442,6 @@ function validateContracts(contractsDir) {
       }
     }
 
-    // Check contract count rate limit (addresses MEDIUM-03)
     if (projectData.contracts.length > MAX_CONTRACTS_PER_PROJECT) {
       logger.error(
         `  Too many contracts in ${projectSlug}: ${projectData.contracts.length} ` +
@@ -479,10 +450,9 @@ function validateContracts(contractsDir) {
       continue;
     }
 
-    // Validate each contract
     let projectValid = true;
 
-    // Check for duplicate contract names within project (addresses LOW-03).
+    // Check for duplicate contract names within project.
     // Scoped per chain and generation: a legacy-YYYY-MM row deliberately
     // shares its name with the current deployment it was superseded by.
     const contractNames = new Set();
@@ -558,9 +528,6 @@ function validateCrossReferences(contractsDir) {
   }
 }
 
-/**
- * Main validation entry point
- */
 function main() {
   logger.info('\n🔍 Validating VinuChain Lists Repository\n');
   logger.info('='.repeat(60));
@@ -568,19 +535,15 @@ function main() {
   const tokensDir = path.join(__dirname, '../tokens');
   const contractsDir = path.join(__dirname, '../contracts');
 
-  // Validate tokens
   const tokenCount = validateTokens(tokensDir);
 
-  // Validate contracts
   const { projectCount, contractCount } = validateContracts(contractsDir);
 
-  // Cross-reference validation
   validateCrossReferences(contractsDir);
 
   // registry/*.json and labels/labels.json against their schemas
   validateRegistrySources();
 
-  // Print summary
   logger.summary();
 
   const { errors, warnings } = logger.getCounters();
@@ -592,7 +555,6 @@ function main() {
   logger.info(`Total contracts: ${contractCount}`);
   logger.info(`Total unique addresses: ${allAddresses.size}`);
 
-  // Exit with appropriate code
   if (errors > 0) {
     logger.error(`\n❌ Validation failed with ${errors} error(s)\n`);
     process.exit(EXIT_CODES.VALIDATION_ERROR);
@@ -617,7 +579,6 @@ function validateRegistrySources(root = path.join(__dirname, '..')) {
   if (!errors.length) for (const [source] of SOURCES) logger.success(source);
 }
 
-// Run main function
 if (require.main === module) {
   try {
     main();
