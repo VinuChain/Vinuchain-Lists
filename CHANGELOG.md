@@ -164,7 +164,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   publish job. The VNS oracle workflows keep their explicit `cache: 'npm'`.
 - `scripts/deploy-vns-oracle-stack.js` maps the price source to its on-chain tag (at most 32
   bytes), as the updater does. The deploy used to revert with `SourceTooLong()` whenever the pool
-  price was advisory (#156).
+  was advisory and its price deviated from CoinGecko's by more than the cap (#156).
 
 ### Removed
 
