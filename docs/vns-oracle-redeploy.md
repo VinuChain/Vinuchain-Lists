@@ -29,7 +29,7 @@ The namespace admin `0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd` signs **13 tran
 | 4 | 48 | Deploy `StaticBulkRenewal` at `0xD67cB7047542E0EC3ea8c33463E13894e7e82670` | 462,160 |
 | 5 | 49 | Give the new `VinuUsdOracle` to the updater `0xD77b037c1F6F8Eb0D21629C97F6E330a7816557e` | 28,555 |
 | 6–9 | 50–53 | Allow the new controller on the base registrar, NameWrapper, ReverseRegistrar and DefaultReverseRegistrar | 190,777 |
-| **Gate** | | The updater has written a price to the new oracle that nobody sent by hand and that stays valid for at least 6 more hours, a name has been registered on the new controller, and the VNS app uses it. The page checks all but the last. **Whether the app has moved, a person has to check** | |
+| **Gate** | | The updater has written a price to the new oracle that nobody sent by hand and that stays valid for at least 6 more hours, a name has been registered on the new controller, and the VNS app uses it. **A person has to check two things: that the app has moved, and that [nobody started or restarted the update](#was-an-update-really-started-by-nobody).** The page checks the rest, and that the update isn't marked as sent by hand | |
 | 10–13 | 54–57 | Revoke the old controller `0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695` on the same four contracts | 103,178 |
 
 The total is about 5.32 million gas. At the live gas price of 41 gwei (25 December 2026) that is about 0.22 VC. The page asks for 25% more gas than the estimate, and the chain charges 10% of the gas that isn't used, which adds less than 0.01 VC. The admin holds 98 VC.
@@ -79,14 +79,14 @@ The name is `redeploy-test-` followed by the block at which the packet was built
 
 This shows that the owner's wallet can handle the page. **Nothing is signed.**
 
-1. The agent builds a packet, starts the page as above and gives you its SHA-256.
+1. The agent builds a packet, notes the commit it was built from (`git rev-parse HEAD`), starts the page as above and gives you its SHA-256.
 2. Open the page and choose **Connect wallet**. The page stops unless the wallet is on chain 206 with the admin account `0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd`.
 3. Choose **Sign step 1 of 13**. The wallet opens a request.
 4. In the wallet, check that the network is chain **206**, the account is the admin address above, and the request deploys a contract, so it names no recipient. Check that the data starts and ends like the data on the page. The address where the new contract is expected is on the page, not in the wallet.
 5. **Press Reject.** The page says that it stopped. Nothing was sent, and the admin's nonce is still 45.
 6. Open `http://127.0.0.1:8129/#test-name`, switch the wallet to the test account and choose **Connect wallet**. The right answer is "Stopped: Steps 1 to 9 of the redeploy come first". If the page says that the wallet is on the admin account, connect the test account to the page in the wallet as well, and check again. Then switch back to the admin account.
 
-**If you press Confirm by mistake:** sign nothing else, and tell the agent. Step 1 is then on the chain: it created the new oracle, which nothing uses yet, so registrations carry on as before and there is nothing to undo. The addresses stay right too. Keep that `packet.json`, because it can't be built again after step 1. At T, use the same file instead of building a new one, and sign from step 2. T is then the time step 2 is mined. Until then, send nothing else from the admin account. By then the new oracle's starting price will have expired. That is harmless: the VNS app moves only after the first update, and an expired oracle still accepts one. If the price has moved by more than 20% by then, that first update needs `step_recovery`.
+**If you press Confirm by mistake:** sign nothing else, and tell the agent. Step 1 is then on the chain: it created the new oracle, which nothing uses yet, so registrations carry on as before and there is nothing to undo. The addresses stay right too. Keep that `packet.json`, because it can't be built again after step 1. Serve it only from a checkout of the commit it was built from: a later version of the code may refuse it. At T, use the same file instead of building a new one, and sign from step 2. T is then the time step 2 is mined. Until then, send nothing else from the admin account. By then the new oracle's starting price will have expired. That is harmless: the VNS app moves only after the first update, and an expired oracle still accepts one. If the price has moved by more than 20% by then, that first update needs `step_recovery`.
 
 `scripts/deploy-vns-oracle-stack.js --send` does the same job but reads a raw private key from the environment. Don't use it for this run.
 

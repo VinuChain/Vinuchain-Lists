@@ -62,7 +62,7 @@ function assemble({ deployment, firstNonce, price, testAccount, block }) {
   const [oracle, premium, controller, bulk] = [0, 1, 2, 3].map(
     (i) => getCreateAddress({ from: admin, nonce: firstNonce + i }),
   );
-  const gate = 'The VNS app uses the new controller. This page can\'t check that, so wait for the go-ahead. It does check that an update that nobody started by hand has reached the new oracle, that its price stays valid for at least 6 hours, and that a name has been registered on the new controller.';
+  const gate = 'The VNS app uses the new controller, and nobody restarted the run that updated the new oracle. This page can\'t check those two, so wait for the go-ahead. It does check that an update that isn\'t marked as sent by hand has reached the new oracle, that its price stays valid for at least 6 hours, and that a name has been registered on the new controller.';
 
   const create = (title, name, args, address) => {
     const { bytecode, interface: contract } = stack.factory(name);

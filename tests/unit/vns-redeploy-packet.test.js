@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { Interface, id } = require('ethers');
 const { factory } = require('../../scripts/deploy-vns-oracle-stack');
+const { toOracleSourceTag } = require('../../scripts/update-vns-oracle');
 const { assertPlausiblePrice, assertRecordedLimits, assertUnchanged, assemble } = require('../../scripts/vns-redeploy/packet');
 
 const deployment = JSON.parse(
@@ -94,6 +95,12 @@ describe('VNS oracle redeploy packet (#129)', () => {
     assertRecordedLimits(price, deployment);
     const oracleStack = { ...deployment.oracleStack, oracleMaxAgeSeconds: '3600' };
     expect(() => assertRecordedLimits(price, { oracleStack })).to.throw('limits differ');
+  });
+
+  it('knows every source that the updater can write for an update that nobody started by hand', () => {
+    const updaterCode = fs.readFileSync(path.join(__dirname, '../../scripts/update-vns-oracle.js'), 'utf8');
+    const named = updaterCode.match(/\bsource: .*'.*/g).flatMap((line) => line.match(/'[^']+'/g)).map((text) => toOracleSourceTag(text.slice(1, -1)));
+    expect(build(45).unattendedSources).to.have.members([...new Set(named)]);
   });
 
   it('refuses to serve a packet that was changed after it was built', function () {

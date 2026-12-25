@@ -101,7 +101,10 @@ async function progress() {
   const next = steps[done.indexOf(false)];
   // A deployment's address depends on its nonce. The other steps work with any nonce.
   if (next?.creates && next.nonce !== nonce) {
-    throw new Error(`"${next.title}" needs nonce ${next.nonce}, but the admin's nonce is ${nonce}, so the contract would get another address. Sign nothing else: this packet can't be used any more, and a new one is needed`);
+    // One outdated answer from the RPC gives the wrong nonce, or hides a contract that is already there.
+    throw new Error(`"${next.title}" needs nonce ${next.nonce}, but the admin's nonce is ${nonce}. The network's answer may be out of date: check again in a minute. ${nonce > next.nonce
+      ? 'If the page still says this, sign nothing else: the contract would get another address, so this packet can\'t be used any more, and a new one is needed'
+      : 'If the page still says this, sign nothing and tell the agent'}`);
   }
   return { done, next, nonce };
 }
