@@ -2,10 +2,8 @@
 /**
  * transfer-vns-ownership.js
  *
- * Helper for closing audit finding H-02 (2026-05-19 multi-bot review): the
- * deployer EOA `0xf9c82B…f347` currently owns every VNS contract. Splitting
- * ownership across role-scoped EOAs requires per-contract transferOwnership
- * txs.
+ * Moves ownership of the VNS contracts from the deployer EOA `0xf9c82B…f347`
+ * to a role-scoped owner, with one transferOwnership tx per contract.
  *
  * !!! CRITICAL WARNING !!!
  * None of the VNS contracts use OpenZeppelin Ownable2Step. transferOwnership
@@ -99,7 +97,6 @@ const OWNABLE_ABI = [
 
 const ANSI = {
   red: '[31m',
-  yellow: '[33m',
   reset: '[0m',
   bold: '[1m',
 };

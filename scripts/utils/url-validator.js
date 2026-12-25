@@ -19,7 +19,6 @@ function validateURLFormat(urlString) {
     return { valid: false, error: 'URL must be a string' };
   }
 
-  // Check length
   if (urlString.length > MAX_URL_LENGTH) {
     return {
       valid: false,
@@ -27,17 +26,14 @@ function validateURLFormat(urlString) {
     };
   }
 
-  // Check for newlines
   if (/[\n\r]/.test(urlString)) {
     return { valid: false, error: 'URL contains newline characters' };
   }
 
-  // Check for whitespace
   if (/\s/.test(urlString)) {
     return { valid: false, error: 'URL contains whitespace' };
   }
 
-  // Validate HTTPS pattern
   if (!URL_HTTPS_PATTERN.test(urlString)) {
     return { valid: false, error: 'URL must start with https:// and be properly formatted' };
   }
@@ -53,12 +49,10 @@ function validateURLFormat(urlString) {
 function isBlockedHost(hostname) {
   const lowerHostname = hostname.toLowerCase();
 
-  // Check exact matches
   if (BLOCKED_HOSTS.includes(lowerHostname)) {
     return true;
   }
 
-  // Check IP pattern matches
   for (const pattern of BLOCKED_IP_PATTERNS) {
     if (pattern.test(lowerHostname)) {
       return true;
@@ -75,7 +69,6 @@ function isBlockedHost(hostname) {
  * @returns {{valid: boolean, error?: string}} Validation result
  */
 function validateURL(urlString, fieldName = 'URL') {
-  // Basic format validation
   const formatCheck = validateURLFormat(urlString);
   if (!formatCheck.valid) {
     return { valid: false, error: `${fieldName}: ${formatCheck.error}` };
@@ -84,17 +77,11 @@ function validateURL(urlString, fieldName = 'URL') {
   try {
     const url = new URL(urlString);
 
-    // Protocol must be HTTPS
-    if (url.protocol !== 'https:') {
-      return { valid: false, error: `${fieldName} must use HTTPS protocol` };
-    }
-
     // https://real.example@evil.example/ goes to evil.example
     if (url.username || url.password) {
       return { valid: false, error: `${fieldName} must not contain a username or password` };
     }
 
-    // Check for blocked hosts
     if (isBlockedHost(url.hostname)) {
       return {
         valid: false,
@@ -133,7 +120,6 @@ function validateURLs(obj, urlFields) {
       continue;
     }
 
-    // Validate the URL
     const result = validateURL(value, field);
     if (!result.valid) {
       errors.push(result.error);

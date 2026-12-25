@@ -24,7 +24,6 @@ const { safeReadJSON } = require('./utils/safe-json');
 
 const CONTRACTS_DIR = path.join(__dirname, '../contracts');
 
-// chainId → output filename
 const NETWORK_FILES = {
   207: 'mainnet-marketplace.json',
   206: 'testnet-marketplace.json',
@@ -61,7 +60,7 @@ function loadMarketplaceEntries() {
       continue;
     }
 
-    if (!data || typeof data !== 'object' || !data.marketplace) continue;
+    if (!data || !data.marketplace) continue;
     entries.push({ slug, marketplace: data.marketplace });
   }
 
@@ -88,7 +87,6 @@ function toOutputEntry(mp) {
   // Optional Blockscout field used by some builds
   if (mp.site !== undefined) entry.site = mp.site;
 
-  // Optional socials — only emit when defined
   if (mp.twitter !== undefined) entry.twitter = mp.twitter;
   if (mp.telegram !== undefined) entry.telegram = mp.telegram;
   if (mp.discord !== undefined) entry.discord = mp.discord;
@@ -122,7 +120,6 @@ function buildNetworkMaps(entries) {
     }
   }
 
-  // Sort each network's list deterministically by id
   for (const [, list] of maps) {
     list.sort((a, b) => a.id.localeCompare(b.id));
   }
@@ -136,13 +133,10 @@ function main() {
   const entries = loadMarketplaceEntries();
   const networkMaps = buildNetworkMaps(entries);
 
-  // Ensure output directory exists
-  if (!fs.existsSync(out)) {
-    fs.mkdirSync(out, { recursive: true });
-  }
+  fs.mkdirSync(out, { recursive: true });
 
   for (const [chainId, filename] of Object.entries(NETWORK_FILES)) {
-    const list = networkMaps.get(Number(chainId)) || [];
+    const list = networkMaps.get(Number(chainId));
     const outPath = path.join(out, filename);
     fs.writeFileSync(outPath, JSON.stringify(list, null, '\t') + '\n');
     process.stderr.write(`Wrote ${list.length} entries to ${outPath}\n`);
@@ -157,5 +151,3 @@ if (require.main === module) {
     process.exit(1);
   }
 }
-
-module.exports = { loadMarketplaceEntries, buildNetworkMaps, toOutputEntry };

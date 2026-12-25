@@ -50,34 +50,28 @@ function warn(msg) {
 function validateEntry(slug, mp) {
   process.stdout.write(`  Checking ${slug}...\n`);
 
-  // Required fields
   for (const field of REQUIRED_FIELDS) {
     if (mp[field] === undefined || mp[field] === null) {
       err(`${slug}: missing required field "${field}"`);
     }
   }
 
-  // id must be a non-empty slug
   if (mp.id !== undefined && (typeof mp.id !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(mp.id))) {
     err(`${slug}: marketplace.id "${mp.id}" is not a valid lowercase slug`);
   }
 
-  // url must be HTTPS
   if (mp.url && !mp.url.startsWith('https://')) {
     err(`${slug}: marketplace.url must start with https://`);
   }
 
-  // logo must be HTTPS
   if (mp.logo && !mp.logo.startsWith('https://')) {
     err(`${slug}: marketplace.logo must start with https://`);
   }
 
-  // site (optional) must be HTTPS when present
   if (mp.site !== undefined && !mp.site.startsWith('https://')) {
     err(`${slug}: marketplace.site must start with https://`);
   }
 
-  // categories whitelist
   if (Array.isArray(mp.categories)) {
     for (const cat of mp.categories) {
       if (!CATEGORY_WHITELIST.has(cat)) {
@@ -89,7 +83,6 @@ function validateEntry(slug, mp) {
     }
   }
 
-  // networks must reference known chain IDs
   if (Array.isArray(mp.networks)) {
     for (const chainId of mp.networks) {
       if (chainId !== 206 && chainId !== 207) {
@@ -101,12 +94,10 @@ function validateEntry(slug, mp) {
     }
   }
 
-  // external must be boolean
   if (mp.external !== undefined && typeof mp.external !== 'boolean') {
     err(`${slug}: marketplace.external must be a boolean`);
   }
 
-  // shortDescription length advisory
   if (mp.shortDescription && mp.shortDescription.length > 160) {
     warn(`${slug}: shortDescription is ${mp.shortDescription.length} chars (recommended ≤160)`);
   }
@@ -121,7 +112,7 @@ function main() {
     process.exit(1);
   }
 
-  const allEntries = []; // { slug, mp, chainId } — for uniqueness checks
+  const allEntries = []; // { slug, id, chainId } — for uniqueness checks
 
   for (const slug of fs.readdirSync(CONTRACTS_DIR).sort()) {
     const infoPath = path.join(CONTRACTS_DIR, slug, 'info.json');
@@ -178,5 +169,3 @@ if (require.main === module) {
     process.exit(1);
   }
 }
-
-module.exports = { validateEntry, CATEGORY_WHITELIST, REQUIRED_FIELDS };
