@@ -63,6 +63,11 @@ describe('Solidity Validator', () => {
       expect(result.error).to.include('pragma');
     });
 
+    it('should reject a pragma that is only in a comment', () => {
+      expect(validateSolidityFile('// pragma solidity ^0.8.0;\ncontract TestContract {}', 'TestContract').error)
+        .to.include('pragma');
+    });
+
     it('should reject file without matching contract declaration', () => {
       const code = `
         // SPDX-License-Identifier: MIT
@@ -75,6 +80,33 @@ describe('Solidity Validator', () => {
       const result = validateSolidityFile(code, 'TestContract');
       expect(result.valid).to.be.false;
       expect(result.error).to.include('No declaration found');
+    });
+
+    it('should reject a declaration whose name only starts with the expected name', () => {
+      for (const name of ['TestContractFactory', 'TestContract_V2', 'TestContract$']) {
+        const result = validateSolidityFile(`pragma solidity ^0.8.0; contract ${name} {}`, 'TestContract');
+        expect(result.valid, name).to.be.false;
+      }
+    });
+
+    it('should ignore a declaration in a comment or string, but not one after a string that looks like a comment', () => {
+      const check = body => validateSolidityFile(`pragma solidity ^0.8.0;\n${body}`, 'TestContract').valid;
+      expect(check('/* contract TestContract {} */ contract Other {}')).to.be.false;
+      expect(check('// contract TestContract {}\ncontract Other {}')).to.be.false;
+      expect(check('contract Other {} /* contract TestContract {}')).to.be.false;
+      expect(check('string constant s = "contract TestContract"; contract Other {}')).to.be.false;
+      for (const string of ['"*/*"', "'/*'", '"\\"/*"', "'\\'/*'", '"x\\\n/* y"', '"x\\\r\n/* y"', "'x\\\r\n/* y'"]) {
+        expect(check(`string constant s = ${string}; contract /* x */ TestContract {} /* end */`), string).to.be.true;
+      }
+    });
+
+    it('should stay fast on long hostile input', () => {
+      for (const slow of [
+        '/*a'.repeat(100000), `"${'\\"'.repeat(100000)}`, `'${"\\'".repeat(100000)}`, 'contract TestContract '.repeat(20000),
+      ]) {
+        expect(validateSolidityFile(`pragma solidity ^0.8.0;\n${slow}`, 'TestContract').valid).to.be.false;
+      }
+      expect(validateSolidityFile('pragma solidity '.repeat(30000), 'TestContract').error).to.include('pragma');
     });
 
     it('should warn about missing SPDX license', () => {

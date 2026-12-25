@@ -16,17 +16,14 @@ function validateSafeFilename(filename) {
     return { valid: false, error: 'Filename must be a string' };
   }
 
-  // Check for path traversal
   if (filename.includes('..') || filename.includes('/') || filename.includes('\\')) {
     return { valid: false, error: `Path traversal detected in filename: ${filename}` };
   }
 
-  // Check for null bytes
   if (filename.includes('\0')) {
     return { valid: false, error: 'Filename contains null byte' };
   }
 
-  // Check for control characters
   if (/[\x00-\x1F\x7F]/.test(filename)) {
     return { valid: false, error: 'Filename contains control characters' };
   }
@@ -55,79 +52,40 @@ function validateContractName(contractName) {
 }
 
 /**
- * Safely construct file path and verify it's within allowed directory
- * @param {string} baseDir - Base directory path
+ * Join parts to a base directory; validateSafeFilename keeps every part inside it
+ * @param {string} baseDir - Base directory path, not empty
  * @param {...string} parts - Path parts to join
  * @returns {{valid: boolean, path?: string, error?: string}} Validation result
  */
 function safePathJoin(baseDir, ...parts) {
-  try {
-    // Validate each part
-    for (const part of parts) {
-      const validation = validateSafeFilename(part);
-      if (!validation.valid) {
-        return validation;
-      }
+  for (const part of parts) {
+    const validation = validateSafeFilename(part);
+    if (!validation.valid) {
+      return validation;
     }
-
-    // Construct path
-    const fullPath = path.join(baseDir, ...parts);
-
-    // Resolve to absolute paths
-    const resolvedPath = path.resolve(fullPath);
-    const resolvedBase = path.resolve(baseDir);
-
-    // Verify path is within base directory
-    if (!resolvedPath.startsWith(resolvedBase + path.sep) && resolvedPath !== resolvedBase) {
-      return {
-        valid: false,
-        error: `Path escapes base directory: ${parts.join('/')}`,
-      };
-    }
-
-    return { valid: true, path: fullPath };
-  } catch (e) {
-    return { valid: false, error: `Path construction failed: ${e.message}` };
   }
+
+  return { valid: true, path: path.join(baseDir, ...parts) };
 }
 
-/**
- * Check if file exists and is readable
- * Uses single operation to avoid race condition
- * @param {string} filePath - Path to check
- * @returns {{exists: boolean, readable: boolean, error?: string}} Check result
- */
-function checkFileAccess(filePath) {
-  try {
-    fs.accessSync(filePath, fs.constants.R_OK);
-    return { exists: true, readable: true };
-  } catch (e) {
-    if (e.code === 'ENOENT') {
-      return { exists: false, readable: false };
-    }
-    return { exists: true, readable: false, error: e.message };
-  }
+function readError(e, target, kind) {
+  if (e.code === 'ENOENT') return `${kind} not found: ${path.basename(target)}`;
+  if (e.code === 'EACCES') return `Permission denied: ${path.basename(target)}`;
+  return `Error reading ${kind.toLowerCase()}: ${e.message}`;
 }
 
 /**
  * Safely read file with existence check in single operation
  * Avoids TOCTOU race condition
  * @param {string} filePath - Path to read
- * @param {string} encoding - File encoding (default: utf8)
  * @returns {{success: boolean, content?: string, error?: string}} Read result
  */
-function safeReadFile(filePath, encoding = 'utf8') {
+function safeReadFile(filePath) {
   try {
-    const content = fs.readFileSync(filePath, encoding);
+    const content = fs.readFileSync(filePath, 'utf8');
     return { success: true, content };
   } catch (e) {
-    if (e.code === 'ENOENT') {
-      return { success: false, error: `File not found: ${path.basename(filePath)}` };
-    } else if (e.code === 'EACCES') {
-      return { success: false, error: `Permission denied: ${path.basename(filePath)}` };
-    } else {
-      return { success: false, error: `Error reading file: ${e.message}` };
-    }
+    return { success: false, error: readError(e, filePath, 'File') };
   }
 }
 
@@ -141,13 +99,7 @@ function safeReadDir(dirPath) {
     const entries = fs.readdirSync(dirPath);
     return { success: true, entries };
   } catch (e) {
-    if (e.code === 'ENOENT') {
-      return { success: false, error: `Directory not found: ${path.basename(dirPath)}` };
-    } else if (e.code === 'EACCES') {
-      return { success: false, error: `Permission denied: ${path.basename(dirPath)}` };
-    } else {
-      return { success: false, error: `Error reading directory: ${e.message}` };
-    }
+    return { success: false, error: readError(e, dirPath, 'Directory') };
   }
 }
 
@@ -169,7 +121,6 @@ module.exports = {
   validateSafeFilename,
   validateContractName,
   safePathJoin,
-  checkFileAccess,
   safeReadFile,
   safeReadDir,
   isDirectory,

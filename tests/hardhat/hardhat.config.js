@@ -1,7 +1,7 @@
 /**
- * Hardhat project used only for behavioural unit tests of the pre-compiled
- * VinuUsdOracle artifact at
- * contracts/vns/source/artifacts/contracts/ethregistrar/VinuUsdOracle.sol/VinuUsdOracle.json.
+ * Hardhat project for tests that run the pre-compiled VNS artifacts in
+ * contracts/vns/source/artifacts on a local EVM: VinuUsdOracle's behaviour and
+ * the whole of scripts/bootstrap-vns.js.
  *
  * It lives in its own directory, with its own `package.json` declaring
  * `"type": "module"`, because hardhat 3 refuses to run in a CommonJS package.

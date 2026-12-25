@@ -17,9 +17,12 @@
  * Testnet did the reverse; renewAll() and the resolver's trusted path have been
  * dead ever since.
  *
- * RESUMABILITY. 31 steps against real money. Progress is written to the state
- * file after every step, and a re-run skips completed steps and re-verifies
- * them rather than redeploying. A failure at step 20 must never redo step 1.
+ * RESUMABILITY. 28 steps against real money. Progress is written to the state
+ * file after every step, and a re-run skips completed steps once it has checked
+ * that each deployed contract still has code. A failure at step 20 must never
+ * redo step 1. Each transaction is saved before it is sent, so a run that dies
+ * while sending or waiting never sends a second one, and a re-run must pass the
+ * same flags for every step not yet done. After the last step the stack is checked; a failed check exits 1.
  *
  * Root.lock is deliberately NOT part of this script. It is irreversible and
  * lives in lock-vinu-root.js behind its own confirmation.
@@ -27,7 +30,7 @@
  * Usage:
  *   node scripts/bootstrap-vns.js --network testnet --gateway-url <https URL>          # dry run (plan only)
  *   node scripts/bootstrap-vns.js --network testnet --gateway-url <https URL> --send   # execute
- *   node scripts/bootstrap-vns.js --network mainnet --gateway-url <https URL> --send   # after 2026-08-29
+ *   node scripts/bootstrap-vns.js --network mainnet --gateway-url <https URL> --send   # execute
  *
  * Flags (any other flag or argument is refused):
  *   --network testnet|mainnet   default testnet
@@ -325,21 +328,93 @@ function ignoredFlags(state, argv = process.argv) {
 }
 
 class State {
-  constructor(file) {
+  constructor(file, chainId) {
     this.file = file;
-    this.data = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { contracts: {}, steps: {} };
+    this.data = {
+      // lock-vinu-root.js and transfer-vns-ownership.js read these two from the mainnet file.
+      chainId,
+      constants: { namehashVinu: NAMEHASH_VINU, labelhashVinu: LABELHASH_VINU },
+      contracts: {},
+      steps: {},
+      ...(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}),
+    };
+    if (this.data.chainId !== chainId) throw new Error(`${file} is for chain ${this.data.chainId}, not ${chainId}`);
   }
   done(step) { return Boolean(this.data.steps[step]); }
   addr(name) { return this.data.contracts[name]?.address; }
+  // A signed transaction ({ hash, raw }) whose result is not recorded yet.
+  submitted(step) {
+    const tx = this.data.submitted?.[step];
+    if (tx !== undefined && !/^0x[0-9a-f]{64}$/i.test(tx?.hash)) {
+      throw new Error(`step ${step}: its "submitted" entry in ${this.file} must be an object whose "hash" is a transaction hash`);
+    }
+    return tx;
+  }
+  submit(step, tx) {
+    this.data.submitted = { ...this.data.submitted, [step]: tx };
+    this.save();
+  }
   record(step, payload) {
     this.data.steps[step] = { at: new Date().toISOString(), ...payload };
+    if (this.data.submitted) delete this.data.submitted[step];
+    if (Object.keys(this.data.submitted || {}).length === 0) delete this.data.submitted;
     this.save();
   }
   recordContract(name, address, txHash, blockNumber) {
     this.data.contracts[name] = { address, transactionHash: txHash, blockNumber };
     this.save();
   }
-  save() { fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2) + '\n'); }
+  // Through a second file, so a full disk or a kill cannot leave half a record.
+  save() {
+    fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(this.data, null, 2) + '\n');
+    fs.renameSync(`${this.file}.tmp`, this.file);
+  }
+}
+
+// Sends a step's transaction and returns its receipt. The signed transaction is saved before
+// it goes out, so whatever happens next, a re-run sends that same transaction or picks up its
+// receipt, and never sends a second one: step 3, for one, would then revert for ever.
+// An entry whose hash was replaced by hand (a wallet speed-up) is checked on chain, not sent.
+async function sendOnce(state, step, signer, { to = null, data }) {
+  const { provider } = signer;
+  const lower = (a) => a?.toLowerCase();
+  let { hash, raw } = state.submitted(step) || {};
+  let replacement;
+  if (hash) {
+    const receipt = await provider.getTransactionReceipt(hash);
+    const reverted = receipt?.status === 0;
+    const own = Boolean(raw) && ethers.keccak256(raw) === hash;
+    // Our own reverted transaction may have had wrong flags, and the new one may differ.
+    if (!(own && reverted)) {
+      const sent = receipt || !own ? await provider.getTransaction(hash) : ethers.Transaction.from(raw);
+      if (!sent) throw new Error(`step ${step}: the RPC does not have transaction ${hash}. Check the hash in ${state.file}, and run again`);
+      if (lower(sent.to) !== lower(to) || sent.data !== data || lower(sent.from) !== lower(signer.address)) {
+        throw new Error(`step ${step} was ${receipt ? 'already sent' : 'signed, and may have been sent,'} as ${hash}, with other arguments or another key than this run has. ${receipt || !own
+          ? `Run again with the flags and keys of that run. If you put that hash in by hand, it does something else: delete this step's "submitted" entry in ${state.file}`
+          : `Run again with the flags and keys of that run. Or, only if the chain does not know that hash and nonce ${sent.nonce} of ${signer.address} is unused, delete this step's "submitted" entry in ${state.file}`}`);
+      }
+      if (receipt && !reverted) return receipt;
+      if (!receipt && !own) replacement = sent;
+    }
+    if (reverted) raw = null; // it changed nothing, so send a new one
+  }
+  if (!raw && !replacement) {
+    raw = await signer.signTransaction(await signer.populateTransaction({ to, data }));
+    hash = ethers.keccak256(raw);
+    state.submit(step, { hash, raw });
+  }
+  try {
+    // A node refuses a transaction it already has, so ask for it before giving up.
+    const tx = replacement || await provider.broadcastTransaction(raw).catch(async (e) => {
+      const known = await provider.getTransaction(hash).catch(() => null);
+      if (known) return known;
+      throw e;
+    });
+    return await tx.wait();
+  } catch (e) {
+    if (e.code === 'CALL_EXCEPTION') throw new Error(`step ${step} reverted in ${hash}; run again to send a new transaction`);
+    throw new Error(`step ${step}: no result for ${hash} (${e.shortMessage || e.message}). Run again: it is sent again or picked up. If that keeps failing, look at this step's "submitted" entry in ${state.file}. If another transaction took its nonce and does the same (a wallet speed-up), replace "hash" with that one's hash. If the other one does something else, or the node refuses this one for its fee and it was never mined, delete the entry`);
+  }
 }
 
 // Dry-run lines print a list argument as JSON, so every entry of the gateway
@@ -358,11 +433,12 @@ async function main() {
     ? 'https://mainnet.vinuexplorer.org/name-services/metadata/{id}'
     : 'https://testnet.vinuexplorer.org/name-services/metadata/{id}'));
   const initialAnswer = requireInitialAnswer(arg('--initial-answer', '35270')); // 8 decimals
-  const state = new State(path.join(ROOT, 'contracts/vns', net.state));
+  const state = new State(path.join(ROOT, 'contracts/vns', net.state), net.chainId);
   const ignored = ignoredFlags(state);
   if (ignored) throw new Error(`ABORT: ${ignored}`);
 
-  const provider = new ethers.JsonRpcProvider(net.rpc, undefined, { staticNetwork: true });
+  // No cache: ethers would reuse a nonce for 250 ms, and so sign the next step with a used one.
+  const provider = new ethers.JsonRpcProvider(net.rpc, undefined, { staticNetwork: true, cacheTimeout: -1 });
   const chainId = Number((await provider.getNetwork()).chainId);
   if (chainId !== net.chainId) throw new Error(`RPC is chain ${chainId}, expected ${net.chainId} for ${netName}`);
 
@@ -418,6 +494,11 @@ async function main() {
     if (problem) throw new Error(`ABORT: ${problem}`);
   }
 
+  const plan = (step, label, action) => {
+    const sent = state.submitted(step);
+    console.log(`[${step}] ${label.padEnd(30)} ${sent ? `signed as ${sent.hash} and may have been sent, result not recorded` : `would ${action}`}`);
+  };
+
   const deploy = async (step, name, signer, args) => {
     if (state.done(step)) {
       const a = state.addr(name);
@@ -425,28 +506,23 @@ async function main() {
       console.log(`[${step}] ${name.padEnd(30)} SKIP (already at ${a})`);
       return a;
     }
-    if (!send) { console.log(`[${step}] ${name.padEnd(30)} would deploy(${args.map(showArg).join(', ')})`); return `<${name}>`; }
+    if (!send) { plan(step, name, `deploy(${args.map(showArg).join(', ')})`); return `<${name}>`; }
     const art = artifact(name);
     const f = new ethers.ContractFactory(art.abi, art.bytecode, signer);
-    const c = await f.deploy(...args);
-    const tx = c.deploymentTransaction();
-    await c.waitForDeployment();
-    const a = await c.getAddress();
-    const rcpt = await provider.getTransactionReceipt(tx.hash);
-    state.recordContract(name, a, tx.hash, rcpt.blockNumber);
-    state.record(step, { action: 'deploy', name, address: a, tx: tx.hash });
+    const rcpt = await sendOnce(state, step, signer, { data: (await f.getDeployTransaction(...args)).data });
+    const a = rcpt.contractAddress;
+    state.recordContract(name, a, rcpt.hash, rcpt.blockNumber);
+    state.record(step, { action: 'deploy', name, address: a, tx: rcpt.hash });
     console.log(`[${step}] ${name.padEnd(30)} ${a}`);
     return a;
   };
 
   const call = async (step, label, signer, to, abi, fn, args) => {
     if (state.done(step)) { console.log(`[${step}] ${label.padEnd(30)} SKIP`); return; }
-    if (!send) { console.log(`[${step}] ${label.padEnd(30)} would call ${fn}(${args.map(showArg).join(', ')})`); return; }
-    const c = new ethers.Contract(to, abi, signer);
-    const tx = await c[fn](...args);
-    const r = await tx.wait();
-    state.record(step, { action: fn, label, to, tx: tx.hash, block: r.blockNumber });
-    console.log(`[${step}] ${label.padEnd(30)} ${tx.hash}`);
+    if (!send) { plan(step, label, `call ${fn}(${args.map(showArg).join(', ')})`); return; }
+    const r = await sendOnce(state, step, signer, { to, data: new ethers.Interface(abi).encodeFunctionData(fn, args) });
+    state.record(step, { action: fn, label, to, tx: r.hash, block: r.blockNumber });
+    console.log(`[${step}] ${label.padEnd(30)} ${r.hash}`);
   };
 
   // ---- 1-4: registry + root, with the controller granted to the admin itself ----
@@ -522,31 +598,44 @@ async function main() {
 
   // ---- 29: verify ----
   console.log('\n=== verification ===');
+  const failures = [];
+  const verify = async (name, read, ok, show = String) => {
+    let result;
+    try {
+      const value = await read();
+      result = `${show(value)} ${ok(value) ? 'OK' : 'MISMATCH'}`;
+      if (!ok(value)) failures.push(name);
+    } catch (e) {
+      result = `FAILED: ${e.shortMessage || e.message}`;
+      failures.push(name);
+    }
+    console.log(`${name.padEnd(26)}: ${result}`);
+  };
   const reg = new ethers.Contract(ens, ['function owner(bytes32) view returns (address)'], provider);
-  const vinuOwner = await reg.owner(NAMEHASH_VINU);
-  console.log('registry.owner(vinu)      :', vinuOwner, vinuOwner.toLowerCase() === baseReg.toLowerCase() ? 'OK' : 'MISMATCH');
+  await verify('registry.owner(vinu)', () => reg.owner(NAMEHASH_VINU), (a) => a.toLowerCase() === baseReg.toLowerCase());
   const br = new ethers.Contract(baseReg, ['function baseNode() view returns (bytes32)'], provider);
-  const baseNode = await br.baseNode();
-  console.log('baseRegistrar.baseNode    :', baseNode, baseNode === NAMEHASH_VINU ? 'OK' : 'MISMATCH');
+  await verify('baseRegistrar.baseNode', () => br.baseNode(), (node) => node === NAMEHASH_VINU);
   const ctl = new ethers.Contract(controller,
     ['function paused() view returns (bool)', 'function rentPrice(string,uint256) view returns (tuple(uint256,uint256))'], provider);
-  console.log('controller.paused()       :', await ctl.paused());
-  try {
-    const p = await ctl.rentPrice('bootstrapsmoke', 31536000n);
-    console.log('rentPrice(14 chars, 1y)   :', ethers.formatEther(p[0] + p[1]), 'VC');
-  } catch (e) { console.log('rentPrice                 : REVERTED —', e.shortMessage || e.message); }
+  await verify('controller.paused()', () => ctl.paused(), (paused) => !paused);
+  await verify('rentPrice(14 chars, 1y)', () => ctl.rentPrice('bootstrapsmoke', 31536000n), (p) => p[0] > 0n,
+    (p) => `${ethers.formatEther(p[0] + p[1])} VC`);
 
   const rootC = new ethers.Contract(root,
     ['function controllers(address) view returns (bool)', 'function locked(bytes32) view returns (bool)'], provider);
-  console.log('root.controllers(admin)   :', await rootC.controllers(admin.address));
-  console.log('root.locked(vinu)         :', await rootC.locked(LABELHASH_VINU), '(false is expected — locking is a separate, irreversible decision)');
+  await verify('root.controllers(admin)', () => rootC.controllers(admin.address), Boolean);
+  // Either value is fine: locking is a separate, irreversible decision (lock-vinu-root.js).
+  await verify('root.locked(vinu)', () => rootC.locked(LABELHASH_VINU), () => true);
+  const provided = new ethers.Contract(gateway, ['function gateways() view returns (string[])'], provider);
+  await verify('gateways()', () => provided.gateways(), (held) => !gatewayMismatch(gateway, [...held], gateways), showArg);
 
   console.log(`\nWrote ${state.file}`);
   console.log('NEXT: wire the oracle cron BEFORE 12h elapse, or latestAnswer() reverts StaleAnswer and rentPrice() with it.');
+  if (failures.length > 0) throw new Error(`verification failed: ${failures.join(', ')}`);
 }
 
 if (require.main === module) {
   main().catch((e) => { console.error('FAILED:', e.message); process.exit(1); });
 }
 
-module.exports = { arg, checkArgv, requireGateways, requireMetadataUri, requireInitialAnswer, ignoredFlags, gatewayMismatch, LOCAL_BATCH_GATEWAY };
+module.exports = { arg, checkArgv, requireGateways, requireMetadataUri, requireInitialAnswer, ignoredFlags, gatewayMismatch, State, sendOnce, LOCAL_BATCH_GATEWAY };

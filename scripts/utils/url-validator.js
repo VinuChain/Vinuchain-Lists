@@ -2,11 +2,11 @@
  * URL validation utilities with SSRF protection
  */
 
+const net = require('net');
 const {
   MAX_URL_LENGTH,
   URL_HTTPS_PATTERN,
-  BLOCKED_HOSTS,
-  BLOCKED_IP_PATTERNS,
+  BLOCKED_HOSTNAMES,
 } = require('./constants');
 
 /**
@@ -19,7 +19,6 @@ function validateURLFormat(urlString) {
     return { valid: false, error: 'URL must be a string' };
   }
 
-  // Check length
   if (urlString.length > MAX_URL_LENGTH) {
     return {
       valid: false,
@@ -27,17 +26,14 @@ function validateURLFormat(urlString) {
     };
   }
 
-  // Check for newlines
   if (/[\n\r]/.test(urlString)) {
     return { valid: false, error: 'URL contains newline characters' };
   }
 
-  // Check for whitespace
   if (/\s/.test(urlString)) {
     return { valid: false, error: 'URL contains whitespace' };
   }
 
-  // Validate HTTPS pattern
   if (!URL_HTTPS_PATTERN.test(urlString)) {
     return { valid: false, error: 'URL must start with https:// and be properly formatted' };
   }
@@ -46,26 +42,15 @@ function validateURLFormat(urlString) {
 }
 
 /**
- * Check if hostname is blocked for SSRF protection
+ * Check if hostname is blocked for SSRF protection: any IP address, or a local or metadata name
  * @param {string} hostname - Hostname to check
  * @returns {boolean} True if hostname is blocked
  */
 function isBlockedHost(hostname) {
-  const lowerHostname = hostname.toLowerCase();
+  // URL.hostname keeps the brackets on IPv6 and any trailing dots
+  const host = hostname.toLowerCase().replace(/^\[|\]$|\.+$/g, '');
 
-  // Check exact matches
-  if (BLOCKED_HOSTS.includes(lowerHostname)) {
-    return true;
-  }
-
-  // Check IP pattern matches
-  for (const pattern of BLOCKED_IP_PATTERNS) {
-    if (pattern.test(lowerHostname)) {
-      return true;
-    }
-  }
-
-  return false;
+  return net.isIP(host) !== 0 || BLOCKED_HOSTNAMES.some(name => host === name || host.endsWith(`.${name}`));
 }
 
 /**
@@ -75,7 +60,6 @@ function isBlockedHost(hostname) {
  * @returns {{valid: boolean, error?: string}} Validation result
  */
 function validateURL(urlString, fieldName = 'URL') {
-  // Basic format validation
   const formatCheck = validateURLFormat(urlString);
   if (!formatCheck.valid) {
     return { valid: false, error: `${fieldName}: ${formatCheck.error}` };
@@ -84,26 +68,20 @@ function validateURL(urlString, fieldName = 'URL') {
   try {
     const url = new URL(urlString);
 
-    // Protocol must be HTTPS
-    if (url.protocol !== 'https:') {
-      return { valid: false, error: `${fieldName} must use HTTPS protocol` };
-    }
-
     // https://real.example@evil.example/ goes to evil.example
     if (url.username || url.password) {
       return { valid: false, error: `${fieldName} must not contain a username or password` };
     }
 
-    // Check for blocked hosts
     if (isBlockedHost(url.hostname)) {
       return {
         valid: false,
-        error: `${fieldName} hostname is blocked (potential SSRF): ${url.hostname}`,
+        error: `${fieldName} hostname is blocked (potential SSRF): ${url.hostname}. IP addresses and local names are not allowed`,
       };
     }
 
-    // Check for unusual ports (potential port scanning)
-    if (url.port && url.port !== '443') {
+    // url.port is empty for 443, the HTTPS default
+    if (url.port) {
       return {
         valid: false,
         error: `${fieldName} uses non-standard HTTPS port: ${url.port}`,
@@ -133,7 +111,6 @@ function validateURLs(obj, urlFields) {
       continue;
     }
 
-    // Validate the URL
     const result = validateURL(value, field);
     if (!result.valid) {
       errors.push(result.error);
