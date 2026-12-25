@@ -127,6 +127,7 @@ npm run validate           # Validate tokens, contracts, registry files and labe
 npm run validate:onchain   # Cross-check every entry against the live chain it declares
 npm run capture:codehashes # Pin each entry's deployed-bytecode keccak256 as codeHash
 npm run build              # Generate the @vinu/registry package into lib/
+npm run validate:marketplace  # Check the marketplace blocks in contracts/*/info.json
 npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs, explorer API bases, native logo, apps, labels, VinuSwap pools)
 npm run validate:package:live  # ...and probe every chain's RPCs, compare with VinuChain mainnet and testnet, then fetch each explorer site and API (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment

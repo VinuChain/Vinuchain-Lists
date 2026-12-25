@@ -16,7 +16,7 @@ describe('validate-marketplace.js', function () {
     expect(r.stdout).to.include('Checking ');
   });
 
-  it('reports every bad URL and networks value, and a duplicate id', () => {
+  it('reports every bad URL and networks value, and an id repeated on one chain but not across chains', () => {
     const good = {
       id: 'app', title: 'App', url: 'https://app.example/', logo: 'https://app.example/logo.png',
       shortDescription: 'An app', description: 'An app', categories: ['DEX'], author: 'App', external: true, networks: [207],
@@ -31,7 +31,7 @@ describe('validate-marketplace.js', function () {
     };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'marketplace-'));
     try {
-      for (const [slug, [bad]] of [['good', [{}]], ['same-id', [{ id: 'good' }]], ...Object.entries(cases)]) {
+      for (const [slug, [bad]] of [['good', [{}]], ['same-id', [{ id: 'good' }]], ['other-chain', [{ id: 'good', networks: [206] }]], ...Object.entries(cases)]) {
         fs.mkdirSync(path.join(dir, slug));
         fs.writeFileSync(path.join(dir, slug, 'info.json'), JSON.stringify({ marketplace: { ...good, id: slug, ...bad } }));
       }
