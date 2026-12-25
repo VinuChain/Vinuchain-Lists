@@ -637,6 +637,101 @@ describe('on-chain validator', () => {
       expect(r.skippedChains).to.deep.equal([]);
     });
 
+    // A reply that is not a 200. Retry-After 0 keeps the retries instant.
+    const refuse = (status, statusText) => ({
+      ok: false, status, statusText, text: async () => '',
+      headers: { get: k => (k.toLowerCase() === 'retry-after' ? '0' : null) },
+    });
+    const capture = () => {
+      const lines = [];
+      const write = line => lines.push(String(line));
+      return { lines, log: { error: write, warn: write, info: write, success: write, log: write } };
+    };
+    // Runs `body` with console.warn (stderr) captured, and returns its RETRY lines.
+    const retryLines = async (body) => {
+      const lines = [];
+      const saved = console.warn;
+      console.warn = line => lines.push(String(line));
+      try { await body(); } finally { console.warn = saved; }
+      return lines.filter(l => l.startsWith('RETRY '));
+    };
+
+    it('fails (does not skip) testnet when the probe still gets HTTP 429 after the retries (issue #167)', async () => {
+      const healthy = makeFetch({ chainId: 206 });
+      for (const method of ['eth_chainId', 'eth_blockNumber']) {
+        let calls = 0;
+        const fetchImpl = async (url, init) => {
+          if (JSON.parse(init.body).method !== method) return healthy(url, init);
+          calls++;
+          return refuse(429, 'Too Many Requests');
+        };
+        const { lines, log } = capture();
+        let r;
+        const retries = await retryLines(async () => { r = await runOnchainChecks({ tokens: [testnetToken], fetchImpl, log }); });
+        expect(r, method).to.deep.equal({ errors: 1, warnings: 0, skippedChains: [] });
+        expect(calls, method).to.equal(4);
+        expect(retries, method).to.have.length(3);
+        expect(lines.join('\n'), method).to.include('Chain 206 RPC still rate-limited (HTTP 429) after the retries');
+      }
+    });
+
+    it('still skips testnet with a warning on a timeout, and on a 503 that outlasts the retries', async () => {
+      const timesOut = (url, init) => new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+      });
+      for (const [what, fetchImpl] of [['timeout', timesOut], ['503', async () => refuse(503, 'Service Unavailable')]]) {
+        let r;
+        await retryLines(async () => { r = await runOnchainChecks({ tokens: [testnetToken], fetchImpl, log: silentLog, timeoutMs: 20 }); });
+        expect(r, what).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [206] });
+      }
+    });
+
+    it('passes after one HTTP 429, and logs the retry without the RPC URL path', async () => {
+      const key = 'k'.repeat(20);
+      process.env.VINUCHAIN_TESTNET_RPC_URL = `https://rpc.invalid/v1/${key}`; // restored by afterEach
+      const token = { ...testnetToken, codeHash: hashOf('0x6001') };
+      const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T' } } });
+      let calls = 0;
+      const fetchImpl = async (url, init) => (++calls === 1 ? refuse(429, 'Too Many Requests') : healthy(url, init));
+      let r;
+      const retries = await retryLines(async () => { r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog }); });
+      expect(r).to.deep.equal({ errors: 0, warnings: 0, skippedChains: [] });
+      expect(retries).to.deep.equal(['RETRY 1/3 eth_chainId at https://rpc.invalid: HTTP 429, waiting 0 ms']);
+    });
+
+    it('fails when symbol() is still rate-limited after the retries, even if name() answers', async () => {
+      const token = { ...testnetToken, codeHash: hashOf('0x6001') };
+      const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
+      const fetchImpl = async (url, init) => {
+        const { method, params } = JSON.parse(init.body);
+        if (method === 'eth_call' && params[0].data === SELECTOR_SYMBOL) return refuse(429, 'Too Many Requests');
+        return healthy(url, init);
+      };
+      let r;
+      await retryLines(async () => { r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog }); });
+      expect(r).to.deep.equal({ errors: 1, warnings: 0, skippedChains: [] });
+    });
+
+    it('uses a healthy fallback after a rate-limited endpoint, and fails when the other endpoints are down', async () => {
+      const healthy = makeFetch({ chainId: 206, accounts: { [testnetToken.address]: { code: '0x6001', decimals: 18, symbol: 'T' } } });
+      const fetchImpl = async (url, init) => {
+        if (url.includes('limited')) return refuse(429, 'Too Many Requests');
+        if (url.includes('down')) throw new Error('ECONNREFUSED');
+        return healthy(url, init);
+      };
+      const token = { ...testnetToken, codeHash: hashOf('0x6001') };
+      for (const [list, expected] of [
+        ['https://limited.invalid,https://ok.invalid', { errors: 0, warnings: 0, skippedChains: [] }],
+        ['https://limited.invalid,https://down.invalid', { errors: 1, warnings: 0, skippedChains: [] }],
+        ['https://down.invalid,https://limited.invalid', { errors: 1, warnings: 0, skippedChains: [] }],
+      ]) {
+        process.env.VINUCHAIN_TESTNET_RPC_URL = list; // restored by afterEach
+        let r;
+        await retryLines(async () => { r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog }); });
+        expect(r, list).to.deep.equal(expected);
+      }
+    });
+
     it('does NOT tolerate a mainnet (207) outage', async () => {
       const mainnetToken = { ...testnetToken, chainId: 207 };
       const fetchImpl = makeFetch({ failChainId: true });
