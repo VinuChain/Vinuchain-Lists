@@ -6,13 +6,9 @@ out/
 # Node modules
 node_modules/
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
 
 # IDE files
 .vscode/
-!.vscode/extensions.json
-!.vscode/launch.json
 .idea/
 *.swp
 *.swo
@@ -25,11 +21,6 @@ yarn-error.log*
 .serena/
 CLAUDE.md
 
-# Gradle
-.gradle/
-gradle-app.setting
-!gradle-wrapper.jar
-
 # Temporary files
 *.tmp
 *.temp
@@ -37,10 +28,8 @@ gradle-app.setting
 
 # OS files
 Thumbs.db
-.DS_Store
 
-# Compiled lists
-compiled/
+# Release archives
 *.zip
 
 # Environment variables
@@ -52,11 +41,10 @@ compiled/
 coverage/
 .nyc_output/
 
-# TypeScript (if added later)
+# TypeScript
 *.tsbuildinfo
 
 # Internal audit documentation
-README_AUDIT.md
 AUDIT*.md
 *_AUDIT.md
 
@@ -69,6 +57,8 @@ tests/hardhat/artifacts/
 # Hardhat-v3 (VNS source) regenerable build outputs
 contracts/vns/source/cache/
 contracts/vns/source/generated/
+contracts/vns/source/artifacts/**/artifacts.d.ts
+contracts/vns/source/artifacts/build-info/*.output.json
 node_modules
 
 # @vinu/registry build output (generated from the JSON sources; never committed)

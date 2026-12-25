@@ -38,7 +38,7 @@ If applicable, add screenshots or error logs to help explain your problem.
 
 **Environment (if applicable):**
  - OS: [e.g. Windows, macOS, Linux]
- - Node version: [e.g. 18.0.0]
+ - Node version: [e.g. 24.0.0]
  - npm version: [e.g. 9.0.0]
 
 **Additional context**
