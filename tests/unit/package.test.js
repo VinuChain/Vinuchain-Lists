@@ -1377,6 +1377,23 @@ module.exports = fakeFetch;
         }
       });
 
+      it('fails when the testnet RPC refuses with a JSON-RPC error under any code, at the probe or partway', async () => {
+        const refusal = () => ({
+          ...refuse(200, 'OK'), ok: true,
+          text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32029, message: 'rate limit exceeded: slow down' } }),
+        });
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        for (const [failing, expected] of [['eth_chainId', 2], ['eth_getCode', 1], ['eth_getStorageAt', 1]]) {
+          const { errors, warnings } = await runQuiet([testRow(T, test[T])], { test, main: {} }, {
+            testnetReply: method => (method === failing ? refusal() : undefined),
+            testnetRpcUrls: ['https://testnet-rpc.vinuchain.org'],
+          });
+          expect(warnings, failing).to.deep.equal([]);
+          expect(errors, failing).to.have.length(expected);
+          for (const line of errors) expect(line, failing).to.include('JSON-RPC error -32029');
+        }
+      });
+
       it('still warns on a testnet timeout, and on a 503 that outlasts the retries', async () => {
         const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
         const timesOut = (method, params, init) => new Promise((resolve, reject) => {

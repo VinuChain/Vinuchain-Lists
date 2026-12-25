@@ -221,6 +221,16 @@ describe('capture-codehashes exit code', function () {
     }
   });
 
+  it('exits 1 when the testnet RPC refuses the probe or a code read with a JSON-RPC error', () => {
+    const refusal = { error: { code: -32029, message: 'rate limit exceeded: slow down' } };
+    for (const key of ['206 eth_chainId', `${TEST} eth_getCode`]) {
+      const r = capture({ [key]: [refusal] });
+      expect(r.status, `${key}: ${r.output}`).to.equal(1);
+      expect(r.output, key).to.include('JSON-RPC error -32029');
+      expect(r.test, key).to.deep.equal(none);
+    }
+  });
+
   it('captures after one rate limit', () => {
     for (const [what, reply] of LIMITED) {
       const r = capture({ [`${TEST} eth_getCode`]: [reply, 'ok'] });

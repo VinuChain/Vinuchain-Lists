@@ -758,6 +758,37 @@ describe('on-chain validator', () => {
       }
     });
 
+    it('retries a rate limit under another JSON-RPC code when the whole message says so, then fails', async () => {
+      const healthy = makeFetch({ chainId: 206 });
+      const fetchImpl = async (url, init) => (JSON.parse(init.body).method === 'eth_chainId' ? rpcError(-32000, 'Too Many Requests') : healthy(url, init));
+      let r;
+      const retries = await retryLines(async () => { r = await runOnchainChecks({ tokens: [testnetToken], fetchImpl, log: silentLog }); });
+      expect(r).to.deep.equal({ errors: 1, warnings: 0, skippedChains: [] });
+      expect(retries).to.have.length(3);
+    });
+
+    it('fails when an RPC answers the probe, or symbol() on either chain, with any JSON-RPC error that is not a failed execution', async () => {
+      for (const [code, message] of [[-32029, 'rate limit exceeded: 100 requests per second, slow down'], [-32603, 'Internal error']]) {
+        for (const chainId of [206, 207]) {
+          const token = { ...testnetToken, chainId, codeHash: hashOf('0x6001') };
+          const healthy = makeFetch({ chainId, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
+          for (const [what, isRefused] of [
+            ['probe', method => method === 'eth_chainId'],
+            ['symbol()', (method, params) => method === 'eth_call' && params[0].data === SELECTOR_SYMBOL],
+          ]) {
+            const fetchImpl = async (url, init) => {
+              const { method, params } = JSON.parse(init.body);
+              return isRefused(method, params) ? rpcError(code, message) : healthy(url, init);
+            };
+            let r;
+            const retries = await retryLines(async () => { r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog }); });
+            expect(r, `chain ${chainId} ${what} ${code}`).to.deep.equal({ errors: 1, warnings: 0, skippedChains: [] });
+            expect(retries, `chain ${chainId} ${what} ${code}`).to.deep.equal([]);
+          }
+        }
+      }
+    });
+
     it('does not take a revert for a rate limit, whatever its reason says', async () => {
       const token = { ...testnetToken, codeHash: hashOf('0x6001') };
       const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
