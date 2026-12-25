@@ -21,7 +21,7 @@ jobs:
   watch:
     name: Check the price's age
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
       issues: write
@@ -38,13 +38,16 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
+      # The step timeouts add up to less than the job's, which would skip the alert.
       - name: Install dependencies
+        timeout-minutes: 5
         run: npm ci
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
 
       - name: Check that less than half of the price's lifetime has passed
-        timeout-minutes: 3
+        id: check
+        timeout-minutes: 9
         env:
           VNS_ORACLE_RPC_URLS: ${{ vars.VNS_ORACLE_RPC_URLS || vars.VNS_ORACLE_RPC_URL || 'https://testnet-rpc.vinuchain.org' }}
         run: node scripts/check-vns-oracle.js --watch
@@ -56,4 +59,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VNS_ORACLE_ALERT_ASSIGNEE: ${{ vars.VNS_ORACLE_ALERT_ASSIGNEE }}
+          # No reason from the check means that it never read the oracle.
+          VNS_ORACLE_ALERT_REASON: ${{ steps.check.outputs.reason || 'unreadable' }}
         run: node scripts/vns-oracle-alert.js failure

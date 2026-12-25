@@ -6,8 +6,8 @@
 //
 // - The first failed run opens an issue and assigns it to the login in the
 //   VNS_ORACLE_ALERT_ASSIGNEE repository variable.
-// - Later failures add a reminder only after 12 quiet hours, but each one tries
-//   again to assign a person if nobody is assigned yet.
+// - Later failures add a comment only for a new reason or after 12 quiet hours,
+//   but each one tries again to assign a person if nobody is assigned yet.
 // - The next successful update closes the issue, so every outage gets its own.
 //
 // Only issues opened by the workflow itself are ever touched. Uses no
@@ -19,6 +19,16 @@ const BOT = 'github-actions[bot]';
 const LABEL = 'oracle-cron-failure';
 const MARKER = '<!-- vns-oracle-alert chain=206 -->';
 const REMINDER_MS = 12 * 60 * 60 * 1000;
+
+// Fixed sentences, because the issue's text is also how a later run knows which
+// reasons a person has already been told about.
+const REASONS = {
+  failed: 'An update of the testnet VC/USD oracle failed.',
+  overdue: 'No update of the testnet VC/USD price has arrived for half of the time that it stays valid.',
+  expired: 'The testnet VC/USD price has expired.',
+  invalid: 'The testnet VC/USD oracle gives an answer that fails the health check.',
+  unreadable: 'The watch could not read the testnet VC/USD oracle, so its price may or may not be up to date.',
+};
 
 async function openAlerts(api) {
   const issues = await api('GET', `/issues?state=open&creator=${encodeURIComponent(BOT)}&per_page=100`);
@@ -41,20 +51,21 @@ async function assign(api, issue, login) {
   return "GitHub can't assign the login in the repository variable `VNS_ORACLE_ALERT_ASSIGNEE`";
 }
 
-async function reportFailure({ api, assignee, runUrl, now = Date.now() }) {
+async function reportFailure({ api, assignee, runUrl, reason = 'failed', now = Date.now() }) {
+  const text = REASONS[reason];
   let [issue] = await openAlerts(api);
   let done = 'is already open for this outage';
-  if (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS) {
-    await api('POST', `/issues/${issue.number}/comments`, {
-      body: `Updates are still failing. Latest run: ${runUrl}`,
-    });
-    done = 'got a reminder';
+  const isNew = issue && !issue.body.includes(text);
+  if (isNew || (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS)) {
+    await api('POST', `/issues/${issue.number}/comments`, { body: `${text} Latest run: ${runUrl}` });
+    if (isNew) await api('PATCH', `/issues/${issue.number}`, { body: `${issue.body}\n\n**Later:** ${text}` });
+    done = isNew ? 'got a new reason' : 'got a reminder';
   } else if (!issue) {
     issue = await api('POST', '/issues', {
-      title: 'Testnet VNS price updates are failing',
+      title: 'Testnet VNS price oracle needs attention',
       labels: [LABEL],
       body: `${MARKER}
-The testnet VC/USD oracle is not being updated: an update failed, or none arrived in time. If this goes on, the price expires and \`.vinu\` registrations and renewals on testnet stop.
+${text} While the price is expired, \`.vinu\` registrations and renewals on testnet don't work.
 
 - **Run:** ${runUrl}. Its summary or log gives the error and, for some errors, what to do.
 - **Before you send an update by hand:** follow "When an update fails" in \`contracts/vns/README.md\`.
@@ -99,6 +110,7 @@ async function main() {
     text = await report({
       api: githubApi(env),
       assignee: env.VNS_ORACLE_ALERT_ASSIGNEE,
+      reason: env.VNS_ORACLE_ALERT_REASON,
       runUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
     });
   } catch (error) {
@@ -112,4 +124,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { MARKER, reportFailure, reportSuccess };
+module.exports = { MARKER, REASONS, reportFailure, reportSuccess };

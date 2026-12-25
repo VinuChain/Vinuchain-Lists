@@ -1229,6 +1229,7 @@ module.exports = {
   resolveVnsOraclePrice,
   resolveExpectedOracleMaxAge,
   sanitizeRpcError,
+  sleep,
   toOracleAnswer,
   toOracleSourceTag,
   verifyOracleForUpdate,

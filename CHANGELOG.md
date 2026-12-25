@@ -339,7 +339,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--send` without a key, and shows the contracts before it asks for confirmation. The dry-run
   estimate now works.
 - A new scheduled workflow, `vns-oracle-watch.yml`, raises the same alert when no testnet update has
-  arrived for half of the price's lifetime (#164).
+  arrived for half of the price's lifetime, or when it can't read the oracle after 4 tries over 3
+  minutes. The issue names the reason, and a new reason is added to it at once (#164).
 
 ### Removed
 

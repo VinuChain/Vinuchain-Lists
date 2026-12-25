@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+const fs = require('fs');
 const { Contract, formatUnits, isCallException } = require('ethers');
 const {
   describeRpcUrl,
@@ -8,6 +9,7 @@ const {
   resolveCheckedProvider,
   rpcUrlsWithFallback,
   sanitizeRpcError,
+  sleep,
   writeRunSummary,
 } = require('./update-vns-oracle');
 
@@ -183,8 +185,13 @@ function safeErrorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function checkOracleHealth() {
-  const { expectedChainId, oracleAddress, rpcUrls } = resolveCheckConfig(process.env);
+// `attempt` counts from 0. Each one starts with the next RPC, so that a retry
+// isn't stuck with an endpoint that passes the probe and then fails the reads.
+async function checkOracleHealth(attempt = 0) {
+  const config = resolveCheckConfig(process.env);
+  const { expectedChainId, oracleAddress } = config;
+  const first = attempt % config.rpcUrls.length;
+  const rpcUrls = [...config.rpcUrls.slice(first), ...config.rpcUrls.slice(0, first)];
 
   const { provider, chainId, blockNumber, rpcUrl } = await resolveCheckedProvider(
     rpcUrls,
@@ -252,13 +259,36 @@ async function checkOracleHealth() {
   }
 }
 
+// A short RPC failure must not alert anyone, so the watch tries 4 times over 3
+// minutes before it says that the oracle can't be read.
+async function checkWithRetries({ check = checkOracleHealth, wait = () => sleep(60_000) } = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await check(attempt);
+    } catch (error) {
+      if (attempt === 3) throw error;
+      logger.warn('could not read the oracle, trying again in a minute', { error: error.message });
+      await wait();
+    }
+  }
+}
+
+// Which of the alert's reasons (vns-oracle-alert.js) applies to a failed report.
+function alertReason({ isFresh, ageSeconds, maxAgeSeconds }) {
+  if (!isFresh) return 'expired';
+  return ageSeconds * 2 >= maxAgeSeconds ? 'overdue' : 'invalid';
+}
+
 async function main() {
-  const report = await checkOracleHealth();
+  const report = await (WATCH ? checkWithRetries() : checkOracleHealth());
   if (report.ok) {
     logger.info('oracle health check passed', report);
   } else {
     logger.error('oracle health check failed', report);
     writeRunSummary(`### The oracle needs attention\n\n${report.errors.join('\n\n')}`);
+    if (WATCH && process.env.GITHUB_OUTPUT) {
+      fs.appendFileSync(process.env.GITHUB_OUTPUT, `reason=${alertReason(report)}\n`);
+    }
     process.exitCode = 1;
   }
 }
@@ -276,7 +306,9 @@ module.exports = {
   DEFAULT_RPC_BY_CHAIN,
   DEFAULT_TESTNET_ORACLE,
   ORACLE_HEALTH_ABI,
+  alertReason,
   checkOracleHealth,
+  checkWithRetries,
   describeConfirmedRevert,
   evaluateOracleHealth,
   resolveCheckConfig,

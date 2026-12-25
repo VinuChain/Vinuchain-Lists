@@ -699,6 +699,26 @@ describe('VNS oracle health check script', () => {
     expect(check(43_201, true).errors.join()).to.match(/stale/).and.not.match(/no update for/);
   });
 
+  it('retries a failed read before the watch gives up, and names the right reason (#164)', async () => {
+    const { alertReason, checkWithRetries } = require('../../scripts/check-vns-oracle');
+    const attempts = [];
+    const failing = (failures) => async (attempt) => {
+      attempts.push(attempt);
+      if (attempt < failures) throw new Error('RPC down');
+      return 'report';
+    };
+    const wait = async () => {};
+    expect(await checkWithRetries({ check: failing(3), wait })).to.equal('report');
+    expect(attempts).to.deep.equal([0, 1, 2, 3]);
+    const error = await checkWithRetries({ check: failing(4), wait }).catch((e) => e);
+    expect(error.message).to.equal('RPC down');
+
+    const reason = (ageSeconds, isFresh) => alertReason({ ageSeconds, isFresh, maxAgeSeconds: 43_200 });
+    expect(reason(43_201, false)).to.equal('expired');
+    expect(reason(21_600, true)).to.equal('overdue');
+    expect(reason(60, true)).to.equal('invalid');
+  });
+
   it('warns when on-chain maxAge diverges from recorded deployment metadata', () => {
     const result = evaluateOracleHealth({
       answer: 25867n,
