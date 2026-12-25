@@ -60,11 +60,11 @@ jobs:
 
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1 — pinned by commit SHA (AUD-09).
+        # actions/checkout@v7.0.1 — pinned by commit SHA, so a hijacked tag cannot run code here.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Setup Node.js
-        # actions/setup-node@v7.2.0 — pinned by commit SHA (AUD-09).
+        # actions/setup-node@v7.2.0 — pinned by commit SHA (see above).
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
@@ -134,11 +134,11 @@ jobs:
 
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1 — pinned by commit SHA (AUD-09).
+        # actions/checkout@v7.0.1 — pinned by commit SHA, so a hijacked tag cannot run code here.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Setup Node.js
-        # actions/setup-node@v7.2.0 — pinned by commit SHA (AUD-09).
+        # actions/setup-node@v7.2.0 — pinned by commit SHA (see above).
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
@@ -152,7 +152,7 @@ jobs:
 
       - name: Install dependencies
         # No dependency install scripts run in the job that holds the OIDC token and the
-        # secret (Opus R30-3); npm publish still runs the package's own prepack build.
+        # secret; npm publish still runs the package's own prepack build.
         run: npm ci --ignore-scripts
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
@@ -177,7 +177,7 @@ jobs:
           esac
 
       # Publish only @vinu/registry: whatever manifest reaches main and whatever the credential
-      # allows, a different package name stops here (Neon substitute R8 5).
+      # allows, a different package name stops here.
       - name: Check package name
         run: |
           set -euo pipefail
