@@ -78,10 +78,12 @@ distinguish which of several identically-bytecoded instances is present.
 
 **ERC-20 tokens fail closed on per-instance identity:** because `codeHash` alone
 cannot distinguish instances, token entries always require at least one cleanly-decoded
-matching on-chain string. `symbol()` and `name()` must both match the declared values
-(`symbol()` in any case). If one of them reverts or returns nothing, the other is enough,
-with a warning. If both do, that is a hard error, regardless of whether `codeHash` matches.
-`decimals()` is always a hard check too. A mismatching `symbol()` or `name()` is a hard
+matching on-chain string. `symbol()` must match the declared value, in any case. If it
+reverts or returns nothing, `name()` must match instead, with a warning. If neither has a
+value, that is a hard error, regardless of whether `codeHash` matches. When `symbol()`
+matches, `name()` is not compared yet
+([#197](https://github.com/VinuChain/Vinuchain-Lists/issues/197)). `decimals()` is always
+a hard check too. A mismatching `symbol()`, or a mismatching `name()` read in its place, is a hard
 error — that is the phishing-substitution signal this validator exists to catch.
 
 **`implCodeHash`** (on contract and token entries) adds depth for EIP-1967

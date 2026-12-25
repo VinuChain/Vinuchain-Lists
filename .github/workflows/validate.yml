@@ -254,7 +254,7 @@ jobs:
             })
 
       - name: Comment failure
-        # A job that hit its time limit may count as cancelled.
+        # A job that hit its time limit counts as cancelled.
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:

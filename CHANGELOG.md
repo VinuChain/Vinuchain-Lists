@@ -208,10 +208,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `validate:onchain` stops a chain at its first RPC failure that outlasts them, and says how many
   entries were not checked. `ONCHAIN_RPC_MAX_RETRIES`, `ONCHAIN_RPC_RETRY_BASE_MS` and
   `ONCHAIN_RPC_TIMEOUT_MS` must be whole numbers.
-- `validate:onchain` now compares a token's `name()` too, not only when `symbol()` gives nothing, and
-  a mismatch is an error. A token with a value for only one of them is accepted on that one, always
-  with a warning. A `symbol()` that could not be read used to be passed over, and an empty one
-  without a message.
+- `validate:onchain` falls back from `symbol()` to `name()` only when `symbol()` fails on chain or
+  returns nothing, always with a warning. A `symbol()` that could not be read used to fall back too,
+  and an empty one did so silently.
 - An outage that leaves a row, RPC URL or explorer URL unread is an error when the pull request adds
   or edits it, on every chain. Otherwise a token on another chain that could not be read is still a
   warning, which now says why. What was left unchecked is now a warning annotation on the run, and

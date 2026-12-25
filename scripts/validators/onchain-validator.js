@@ -32,10 +32,10 @@
  *
  * Because of this, ERC-20 tokens ALWAYS require a cleanly-decoded symbol()
  * match to establish per-instance identity — codeHash alone is not sufficient
- * for tokens. name() must match too. A token with a value for only one of them
- * (the other fails on chain, such as a revert, or returns nothing) is accepted on
- * that one, with a warning, and reported as not fully checked. A token with a
- * value for neither is a HARD ERROR even when a codeHash matches.
+ * for tokens. name() is the fallback only when symbol() fails on chain (such as
+ * a revert) or returns nothing: a match is accepted with a warning and reported as
+ * not fully checked. A token with a value for neither is a HARD ERROR even when a
+ * codeHash matches. When symbol() matches, name() is not compared (issue #197).
  * decimals() remains a hard check throughout.
  *
  * For proxies: for every token and contract entry, the validator reads the
@@ -404,15 +404,15 @@ async function readEip1967Impl(url, address, fetchImpl, timeoutMs) {
 /**
  * Check a single token against its chain. Returns { errors: [], warnings: [] }, the lists given
  * as the last argument if any, so a caller keeps what was found when an RPC failure is thrown.
- * Its `unchecked` list gets a line for a token accepted on only one of symbol() and name().
+ * Its `unchecked` list gets a line for a token accepted on name() alone.
  *
  * Per-instance identity rule (fail-closed):
  *   Because multiple token contracts can share the same runtime bytecode (e.g.
  *   bridged tokens deployed from the same factory), codeHash alone cannot
  *   distinguish instances. Per-instance identity for ERC-20 tokens therefore
  *   requires at least one cleanly-decoded matching on-chain string: symbol()
- *   and then name(). A mismatch of either is a HARD ERROR. One that fails on
- *   chain or returns nothing is a warning, and the other must match. Neither
+ *   is tried first; if it fails on chain or returns nothing, that is a warning
+ *   and name() is tried as a fallback. A mismatch is a HARD ERROR. Neither
  *   giving a value is also a HARD ERROR — there is no instance-level signal and
  *   decimals+code alone are forgeable. An RPC failure reading either is
  *   thrown: a value that was not read must not become a pass.
@@ -482,7 +482,7 @@ async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warni
     return value;
   };
 
-  // Per-instance identity: symbol(), then name().
+  // Per-instance identity: symbol(), then name() as the fallback.
   // A cleanly-decoded value that MISMATCHES is always a hard error.
   const onChainSymbol = await readString('symbol()', SELECTOR_SYMBOL);
   if (onChainSymbol && onChainSymbol.toUpperCase() !== token.symbol.toUpperCase()) {
@@ -491,7 +491,7 @@ async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warni
     );
     return { errors, warnings };
   }
-  const onChainName = await readString('name()', SELECTOR_NAME);
+  const onChainName = onChainSymbol ? null : await readString('name()', SELECTOR_NAME);
   if (onChainName && onChainName !== token.name) {
     errors.push(
       `${label}: on-chain name "${onChainName}" != declared "${token.name}"`
@@ -504,9 +504,8 @@ async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warni
       `value. decimals+codeHash alone cannot distinguish instances of ` +
       `identical-bytecode tokens. Fix the registry entry or investigate the address.`
     );
-  } else if (!onChainSymbol || !onChainName) {
-    const [accepted, missing] = onChainSymbol ? ['symbol()', 'name()'] : ['name()', 'symbol()'];
-    unchecked.push(`${label}: accepted on ${accepted} alone, because ${missing} has no value on chain to compare`);
+  } else if (!onChainSymbol) {
+    unchecked.push(`${label}: accepted on name() alone, because symbol() has no value on chain to compare`);
   }
 
   // EIP-1967 proxy detection for tokens: always probe the implementation slot

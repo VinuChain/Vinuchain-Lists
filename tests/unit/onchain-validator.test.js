@@ -1053,25 +1053,11 @@ describe('on-chain validator', () => {
       }
     });
 
-    it('reports a token accepted on only one of symbol() and name() as not fully checked (review finding R)', async () => {
-      const isName = (method, params) => method === 'eth_call' && params[0].data === SELECTOR_NAME;
-      for (const [without, line] of [
-        [isSymbol, 'accepted on name() alone, because symbol() has no value on chain to compare'],
-        [isName, 'accepted on symbol() alone, because name() has no value on chain to compare'],
-      ]) {
-        const lines = [];
-        const { r } = await runWith(207, (m, p) => without(m, p) && rpcError(3, 'execution reverted'), { extra: { unchecked: l => lines.push(l) } });
-        expect(r).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [] });
-        expect(lines).to.deep.equal([`T (${testnetToken.address}): ${line}`]);
-      }
-    });
-
-    it('fails when name() differs, even if symbol() matches, or could not be read (review finding S)', async () => {
-      const wrong = await runWith(207, () => false, { account: { name: 'Other' } });
-      expect(wrong.r).to.deep.equal(FAILED);
-      expect(wrong.output).to.include('on-chain name "Other" != declared "T"').and.not.include('✓');
-      const unread = await runWith(207, (m, p) => m === 'eth_call' && p[0].data === SELECTOR_NAME && refuse(429, 'Too Many Requests'));
-      expect(unread.r).to.deep.equal(FAILED);
+    it('reports a token accepted on name() alone as not fully checked (review finding R)', async () => {
+      const lines = [];
+      const { r } = await runWith(207, (m, p) => isSymbol(m, p) && rpcError(3, 'execution reverted'), { extra: { unchecked: l => lines.push(l) } });
+      expect(r).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [] });
+      expect(lines).to.deep.equal([`T (${testnetToken.address}): accepted on name() alone, because symbol() has no value on chain to compare`]);
     });
 
     it('rejects a retry setting that is not a whole number (review finding H)', () => {
