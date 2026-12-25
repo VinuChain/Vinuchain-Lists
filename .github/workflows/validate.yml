@@ -53,7 +53,7 @@ jobs:
       # What the @vinu/registry package exports: schemas for registry/*.json and labels,
       # EIP-55 checksums, duplicate symbol/address pairs, strict ABI parsing,
       # each chain's explorer API bases and native logo, the apps list, address labels,
-      # VinuSwap pools and pool init code hashes.
+      # VinuSwap pools and pool init code hashes, and the tokens on other chains.
       - name: Validate package exports
         run: npm run validate:package
 
@@ -116,8 +116,10 @@ jobs:
     # validator, in the right places: testnet (206) outages are skipped with a
     # loud warning, and each chain probes multiple RPC endpoints before
     # failing. A hard failure here means a real mismatch, a full mainnet RPC
-    # outage or a mainnet explorer outage that outlasts the retries — all are
-    # reasons not to merge registry changes.
+    # outage, a mainnet explorer outage that outlasts the retries, or, for a
+    # chain in registry/external-tokens.json, an RPC that answers another
+    # chain's ID or every RPC refusing the reads — all are reasons not to merge
+    # registry changes.
 
     steps:
       - name: Checkout code
@@ -145,7 +147,7 @@ jobs:
         env:
           ONCHAIN_RPC_RETRY_BASE_MS: '3000'
 
-      # Same RPC, package view: chain metadata, multicall3, blacklisted
+      # Same VinuChain RPCs, package view: chain metadata, multicall3, blacklisted
       # tokens/pools, the Controller's live fee-tier tick spacings, and, for
       # mainnet (207) and testnet (206) contract rows, code hashes and each ABI's
       # function selectors against the constants the deployed code pushes (a
@@ -153,6 +155,11 @@ jobs:
       # through Multicall3, and an unlisted pool of two registry tokens is a warning.
       # A labelled mainnet account must have no code. Then each chain's explorer site
       # and APIs. A testnet outage is a warning.
+      # Then the tokens in registry/external-tokens.json on their own chains'
+      # public RPCs (BNB Smart Chain): every listed RPC must answer its chain
+      # ID, and each token's code hash, symbol, name, decimals and EIP-1967 slot
+      # must match. An outage of those RPCs is a warning, but every RPC of a chain
+      # refusing (a JSON-RPC error that is not a rate limit) is an error.
       - name: Run package live check
         run: npm run validate:package:live
         env:

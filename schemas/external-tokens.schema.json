@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/VinuChain/vinuchain-lists/schemas/external-tokens.schema.json",
+  "title": "External-chain tokens",
+  "description": "Tokens on other chains that VinuChain apps show or price (registry/external-tokens.json). symbol, name and decimals record what the contract itself reports; codeHash pins its runtime bytecode. Pools on those chains stay with the apps.",
+  "type": "object",
+  "required": ["chains", "tokens"],
+  "additionalProperties": false,
+  "definitions": {
+    "chainId": { "type": "integer", "minimum": 1, "not": { "enum": [206, 207] } },
+    "httpsUrl": { "type": "string", "pattern": "^https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}(:[0-9]{1,5})?(/[^\\s]*)?$", "maxLength": 200 },
+    "origin": { "type": "string", "pattern": "^https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}(:[0-9]{1,5})?$", "maxLength": 200 }
+  },
+  "properties": {
+    "$schema": { "type": "string" },
+    "chains": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "rpcUrls", "explorer"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/definitions/chainId" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "rpcUrls": {
+            "description": "Public RPCs, used by validate:package:live to read each token.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/definitions/httpsUrl" }
+          },
+          "explorer": { "description": "Explorer site: token pages are <explorer>/token/<address>.", "$ref": "#/definitions/origin" }
+        }
+      }
+    },
+    "tokens": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["chainId", "address", "symbol", "name", "decimals", "codeHash"],
+        "additionalProperties": false,
+        "properties": {
+          "chainId": { "$ref": "#/definitions/chainId" },
+          "address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
+          "symbol": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "decimals": { "type": "integer", "minimum": 0, "maximum": 77 },
+          "codeHash": { "type": "string", "pattern": "^0x[a-f0-9]{64}$" },
+          "implCodeHash": { "description": "Only for an EIP-1967 proxy: keccak256 of its implementation's runtime bytecode. validate:package:live fails a token whose implementation slot is set without it, or that has it with an empty slot.", "type": "string", "pattern": "^0x[a-f0-9]{64}$" },
+          "note": { "type": "string", "minLength": 1, "maxLength": 300 }
+        }
+      }
+    }
+  }
+}

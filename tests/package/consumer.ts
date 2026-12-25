@@ -26,7 +26,7 @@ import { controllerLegacy202406Abi, vinuSwapFactoryAbi } from '@vinu/registry/ab
 import { basePoolAbi } from '@vinu/registry/abis/vinufinance';
 import { vinuEarnInitializableAbi } from '@vinu/registry/abis/vinuearn';
 import { requireContract, vinuearnContracts } from '@vinu/registry/contracts';
-import { tokens } from '@vinu/registry/tokens';
+import { externalTokensBySymbol, getExternalToken, tokens } from '@vinu/registry/tokens';
 
 // Addresses keep their literal type.
 const factory: '0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe' = vinuswapAddresses.factory;
@@ -77,6 +77,10 @@ nativeCurrencyLogos[1];
 // @ts-expect-error the logo is not part of viem's nativeCurrency
 vinuchain.nativeCurrency.logoURI;
 
+// External-chain tokens keep their literal address; lookups return ExternalToken | undefined.
+const bscVc: '0x2Bf83D080d8Bc4715984e75E5b3D149805d11751' = externalTokensBySymbol[56].VC.address;
+const bscVinuDecimals: number | undefined = getExternalToken(56, bscVc)?.decimals;
+
 // Tokens, status and fee tiers.
 const wvcDecimals: 18 = tokensBySymbol[207].WVC.decimals;
 const usdt: '0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41' = tokensBySymbol[207].USDT.address;
@@ -105,7 +109,7 @@ const legacyPool: VinuswapPool | undefined = getListedPool(usdt, usdt, 2500, 'le
 getListedPool(usdt, usdt, 500, 'legacy-2024-04');
 
 export {
-  factory, asAddress, legacyController, legacyCreate, legacyNoDefault, legacyCreateArity, legacyCreateArity7, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, paybackDeployBlock, deployBlockAsString, chainId, rpc, multicall, explorerApi, explorerRest, nativeLogo,
+  factory, asAddress, legacyController, legacyCreate, legacyNoDefault, legacyCreateArity, legacyCreateArity7, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, paybackDeployBlock, deployBlockAsString, chainId, rpc, multicall, explorerApi, explorerRest, nativeLogo, bscVc, bscVinuDecimals,
   wvcDecimals, status, firstFee, spacing, tokenCount, currentSpacing, legacySpacing, noCurrent,
   listedPool, poolHash, poolRouter, poolGeneration, legacyPool,
 };

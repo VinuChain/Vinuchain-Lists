@@ -1204,7 +1204,7 @@ module.exports = fakeFetch;
           expect(fatal).to.be.greaterThan(0);
           expect(lines.slice(0, fatal).filter(l => l.startsWith('FAIL '))).to.deep.equal(expected.map(e => `FAIL ${e}`));
           expect(lines[fatal]).to.match(/^FATAL while checking vinuswap fee \d+ tick spacing: .*ECONNRESET/);
-          expect(lines[fatal + 1]).to.equal('Every live check after that one did not run, on either chain.');
+          expect(lines[fatal + 1]).to.equal('Every live check after that one did not run, on either chain, and the external-chain tokens were not checked.');
         } finally {
           delete require.cache[require.resolve(preload)];
           fs.rmSync(preload, { force: true });

@@ -49,6 +49,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `reachedOnlyThrough` list depends on zod), so it is checked again on each bump,
   and checks that the package has no runtime dependencies. The README's Dependency Status gives
   the evidence (#123).
+- `registry/external-tokens.json` and its schema: tokens on other chains that VinuChain apps show
+  or price, starting with VC `0x2Bf8…1751`, VINU `0xfEbe…F0aa`, USDT `0x55d3…7955` and WBNB
+  `0xbb4C…095c` on BNB Smart Chain (56), each with the symbol, name and decimals the contract
+  reports and its code hash, plus the chain's RPCs and explorer. The package exports
+  `externalChains`, `externalTokens`, `externalTokensBySymbol` and `getExternalToken` from
+  `@vinu/registry/tokens`. `validate:package` checks checksums, links, repeats, that each token's
+  chain is described and not a VinuChain network, and that each chain has tokens;
+  `validate:package:live` checks that every listed RPC answers its chain's ID, then reads each
+  token's code hash, `symbol()`, `name()`, `decimals()` and EIP-1967 slot (a proxy needs
+  `implCodeHash`), moving to the next RPC when one fails partway (every RPC of a chain failing
+  is a warning, or an error when every failure is a JSON-RPC error that is not a rate limit; a
+  failed execution such as a revert, an invalid opcode or out of gas is an error on that token).
 - `@vinu/registry` package: typed, tree-shakeable ESM (`lib/*.mjs` + `.d.mts`) generated
   from the JSON sources by `npm run build`. Exports chain metadata, verified tokens with
   status, the token blacklist, contract addresses per product and generation, `as const`
