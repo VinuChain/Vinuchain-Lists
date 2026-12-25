@@ -77,8 +77,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to skip the chain as an outage, not hidden by the healthy fallback; ABIs with no contract row,
   such as `VinuSwapPool`, `TieredDiscount` and `WETH9`, are not compared). The validation, release
   and npm publish workflows run both live checks with a 3000 ms retry backoff
-  (`ONCHAIN_RPC_RETRY_BASE_MS`), and the package live check also with 3000 ms between requests
-  (`PACKAGE_LIVE_PACE_MS`), because the public RPC answers HTTP 429 at the 250 ms defaults. The
+  (`ONCHAIN_RPC_RETRY_BASE_MS`), because the public RPC seems to rate-limit bursts. The release
+  and npm publish workflows also pace the package live check at 3000 ms (`PACKAGE_LIVE_PACE_MS`);
+  the validation workflow paces it at the 250 ms default, which took that step from almost 5 min to
+  under a minute on CI runners with the same checks. The
   selector check is a linear scan: it walks the whole code one instruction at a time (push data is
   never read as code) and collects every PUSH0 to PUSH4 value as a 4-byte constant (shorter pushes
   left-padded, so selectors with leading zero bytes are found). Fewer than half of an ABI's

@@ -126,8 +126,8 @@ jobs:
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
 
-      # The public RPC answers HTTP 429 under load: pace requests and back off at the
-      # settings verified on this registry (3000 ms each; the 250 ms defaults hit 429).
+      # The public RPC seems to rate-limit bursts, so retries (HTTP 429, 502, 503, 504) back
+      # off from 3000 ms, the setting #116 passed with. This step sends its requests unpaced.
       # Asserts every entry's address has code on the chain it declares (and that
       # token decimals/symbol match) against the live RPC. Catches a deliberately
       # substituted-but-checksummed address that all off-chain checks miss.
@@ -148,7 +148,13 @@ jobs:
         run: npm run validate:package:live
         env:
           ONCHAIN_RPC_RETRY_BASE_MS: '3000'
-          PACKAGE_LIVE_PACE_MS: '3000'
+          # 250 ms (the script's default) before each contract row and each later contract
+          # read keeps those reads under ~12 requests/s; the RPC probes and explorer requests
+          # are not paced. The unpaced step above seems to be rate-limited only on fast
+          # runners (~40 requests/s), where one 3000 ms backoff absorbs it. At 3000 ms this
+          # step slept ~4.5 min. The release and npm publish workflows keep 3000 ms because
+          # those runs gate publishing.
+          PACKAGE_LIVE_PACE_MS: '250'
 
   comment:
     name: Comment on PR
