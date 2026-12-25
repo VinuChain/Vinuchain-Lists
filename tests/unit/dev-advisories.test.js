@@ -111,8 +111,9 @@ function recordProblems(record, lock) {
   }
   // The record holds while at least one copy is still affected (below the first fixed release).
   // With no fixed release every copy is, until the audit's range says otherwise.
-  const affected = copies(lock, record.package).filter(c => record.fixedIn === null || below(c.version, record.fixedIn));
-  if (!affected.length) {
+  // A package that is gone was reported above.
+  const installed = copies(lock, record.package);
+  if (installed.length && !installed.some(c => record.fixedIn === null || below(c.version, record.fixedIn))) {
     problems.push(`no installed ${record.package} is below ${record.fixedIn} (the first fixed release). ${outcomes}`);
   }
   return problems;
@@ -211,6 +212,8 @@ describe('accepted dev-only advisories (#123)', () => {
       const ws = { ...record, package: 'ws', range: '>=0', fixedIn: null, checkedWith: { ws: '8.0.0' }, dropCheck: undefined };
       const add = version => p => { p['node_modules/ws'] = { version, dev: true }; p['node_modules/hardhat'].dependencies.ws = '^8'; };
       expect(withLock(add('8.0.0'), ws)).to.equal('');
+      expect(withLock(() => {}, ws)).to.match(/^ws is no longer in package-lock\.json/).and.not.include('is below');
+      expect(withLock(p => { delete p['node_modules/zod']; })).to.include('zod is no longer in package-lock.json').and.not.include('is below');
       expect(withLock(add('8.1.0'), ws)).to.include('node_modules/ws is 8.1.0, accepted with 8.0.0')
         .and.include("affected range, drop the record").and.not.match(/config|TypeError|is below/);
     });
