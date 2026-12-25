@@ -4,10 +4,12 @@
  * Off-chain (checkRegistry): JSON Schema for the registry/*.json and labels sources, EIP-55
  * checksums on every address the package exports, duplicate symbol and address
  * pairs, that every ABI parses, each chain's explorer API bases and native logo,
- * the apps list and the address labels. The build refuses to emit a package that
- * fails these. VinuSwap pools (checkVinuswap): each listed pool's address is the CREATE2
- * address its generation's factory and pool init code hash give, its tokens are registry
- * tokens in order, its fee is a recorded tier, and every generation's factory has a hash.
+ * the apps list, the address labels, and the chains and tokens outside VinuChain
+ * (RPC and explorer links, repeats, tokens on a chain the file does not describe and
+ * chains with no tokens). The build refuses to emit a package that fails these.
+ * VinuSwap pools (checkVinuswap): each listed pool's address is the CREATE2 address its
+ * generation's factory and pool init code hash give, its tokens are registry tokens in
+ * order, its fee is a recorded tier, and every generation's factory has a hash.
  *
  * Live (checkRegistryLive, read-only): compares what the package exports with
  * VinuChain mainnet (chain 207) and testnet (chain 206). Every contract row on
@@ -240,7 +242,7 @@ function checkDuplicates(model) {
   return errors;
 }
 
-// The schema's patterns let some bad links through, such as an IP address or a port.
+// The schema's patterns let some bad links through, such as a port or a local or metadata name.
 function checkExternalUrls(model) {
   return model.external.chains.flatMap(c => [...c.rpcUrls.map(url => ['rpcUrl', url]), ['explorer', c.explorer]]
     .map(([field, url]) => validateURL(url, `external chain ${c.id} ${field} ${url}`))
@@ -954,9 +956,9 @@ async function checkExplorersLive(model, options = {}) {
 // unreachable, a timeout, a non-200 status, a body that is not a JSON-RPC object, a result that
 // is missing or not well-formed hex (32 bytes for a storage slot), or any other JSON-RPC error.
 // An `error` that is not an object, such as a gateway's plain text, is read the same way, but is
-// never a refusal. A JSON-RPC error that is not a rate limit is also tagged `nodeError`: when every RPC fails
-// that way, the caller reports an error rather than an outage. A rate limit (HTTP 429, or a
-// JSON-RPC rate-limit error) is tagged `rateLimited`, for the log only.
+// never a refusal. A JSON-RPC error that is not a rate limit is also tagged `nodeError`: when every
+// RPC fails that way, the caller reports an error rather than an outage. A rate limit (HTTP 429, or
+// a JSON-RPC rate-limit error) is tagged `rateLimited`, for the log only.
 const RATE_LIMIT_RPC_ERROR = /rate.?limit|too many requests|limit exceeded|capacity exceeded/i;
 const EXECUTION_FAILED = /revert|invalid opcode|invalid jump|out of gas|stack (underflow|overflow)|stack limit reached|return data out of bounds|gas uint64 overflow/i;
 const RESULT_SHAPE = {
@@ -1039,7 +1041,8 @@ async function checkExternalTokensLive(model, options = {}) {
   for (const chain of model.external.chains) {
     const healthy = [];
     // Every failure on this chain, as externalRpc's errors: an error is reported instead of a
-    // warning only when all of them are refusals (nodeError), so one outage anywhere keeps it a warning.
+    // warning only when all of them are refusals (nodeError), so one outage anywhere keeps it a
+    // warning.
     const chainFailures = [];
     const refusedOnly = () => chainFailures.length > 0 && chainFailures.every(e => e.nodeError);
     for (const candidate of chain.rpcUrls) {

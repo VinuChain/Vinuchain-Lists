@@ -48,10 +48,10 @@
  * implementation's code), one read of a listed VinuSwap pool, the code of a labelled account or a
  * blacklisted address, and an explorer's answer; a null answer for a row's own code counts as no
  * code, also a failed check. For a token on another chain, an undecodable answer is a failed check
- * (1), and a malformed RPC result hands over to the next RPC. An exception that stops the live run (a failed mainnet read, or
- * malformed data anywhere else, including an undecodable Multicall3 answer or completeness getPool
- * answer) is fatal (2), printed after every error found before it. A listed RPC that fails its
- * probe is an error or a warning, not an exception that stops the run.
+ * (1), and a malformed RPC result hands over to the next RPC. An exception that stops the live run
+ * (a failed mainnet read, or malformed data anywhere else, including an undecodable Multicall3
+ * answer or completeness getPool answer) is fatal (2), printed after every error found before it. A
+ * listed RPC that fails its probe is an error or a warning, not an exception that stops the run.
  */
 
 const { EXIT_CODES } = require('./utils/constants');
