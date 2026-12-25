@@ -63,12 +63,15 @@ async function post(url, method, params) {
 }
 
 // The only way this driver sends a transaction.
-async function send(url, tx) {
+// `margin` is what a wallet adds to the estimate, in percent. The admin's steps get none.
+async function send(url, tx, margin = 0) {
   if (new URL(url).hostname !== '127.0.0.1') throw new Error('Refused: transactions go to 127.0.0.1 only');
-  const gas = await post(url, 'eth_estimateGas', [tx]);
+  const estimate = Number(await post(url, 'eth_estimateGas', [tx]));
+  const gas = toQuantity(Math.ceil((estimate * (100 + margin)) / 100));
   const hash = await post(url, 'eth_sendTransaction', [{ ...tx, gas }]);
   const receipt = await post(url, 'eth_getTransactionReceipt', [hash]);
   assert.equal(Number(receipt.status), 1, `${hash} reverted`);
+  receipt.estimate = estimate;
   return receipt;
 }
 const fork = (method, ...params) => post(FORK, method, params);
@@ -367,7 +370,7 @@ async function main() {
     const contract = at(where);
     const { base, premium } = await contract.rentPrice(label, YEAR); // so a stale price can't pass for a refusal
     const commitment = await contract.makeCommitment(request);
-    await send(FORK, { from: BUYER, to: where, data: abi.encodeFunctionData('commit', [commitment]) });
+    await send(FORK, { from: BUYER, to: where, data: abi.encodeFunctionData('commit', [commitment]) }, 20);
     await fork('evm_increaseTime', Number(await contract.minCommitmentAge()) + 1);
     await fork('evm_mine');
     const tx = { from: BUYER, to: where, value: toQuantity(base + premium), data: abi.encodeFunctionData('register', [request]) };
@@ -375,7 +378,8 @@ async function main() {
       await assert.rejects(send(FORK, tx), /eth_estimateGas: .*revert/i);
       return;
     }
-    await send(FORK, tx);
+    const receipt = await send(FORK, tx, 20);
+    console.log(`  registered ${label}: gas used ${Number(receipt.gasUsed)}, estimate ${receipt.estimate}`);
     assert.ok(same(await at(REGISTRARS[0]).ownerOf(BigInt(id(label))), BUYER));
   }
   const works = async (onNew, onOld) => {
