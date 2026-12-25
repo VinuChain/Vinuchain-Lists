@@ -7,9 +7,10 @@ pragma solidity ^0.7.0;
 // 0c97358 (2023-08-23); compiled with solc 0.7.6 (optimizer on, 200 runs, Yul optimizer
 // off), with that repository's own files in CRLF line endings and OpenZeppelin 3.4.2 and
 // @uniswap/v3-core 1.0.1 as published, it reproduces the deployed runtime code byte for byte.
-// This file is that source with this comment added and the contract renamed from
-// `Controller`, only so the file declares its artifact; compiled with the same input it
-// gives the same code apart from the trailing metadata hash, which covers the source text.
+// This file is that source with this comment added, trailing whitespace removed from one
+// line, and the contract renamed from `Controller`, only so the file declares its
+// artifact; compiled with the same input it gives the same code apart from the trailing
+// metadata hash, which covers the source text.
 // Controller.sol is the current Controller, with a newer ABI.
 
 import '@openzeppelin/contracts/token/ERC20/IERC20.sol';
