@@ -227,7 +227,8 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
         const { method, params } = JSON.parse(init.body);
         calls.push({ url, method, params, init });
         const custom = fail && fail(url, method, params, calls.filter(c => c.url === url).length);
-        if (custom) return { status: custom[0], text: async () => custom[1] };
+        // Retry-After 0 keeps the retries of a rate limit instant.
+        if (custom) return { status: custom[0], headers: { get: () => '0' }, text: async () => custom[1] };
         let result;
         if (method === 'eth_chainId') result = chainIds[url] || '0x38';
         else if (method === 'eth_getCode') result = overrides.code?.[params[0].toLowerCase()] ?? CODE[params[0].toLowerCase()] ?? '0x6000';
@@ -250,11 +251,19 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
       for (const t of m.external.tokens) t.codeHash = keccak256(CODE[t.address.toLowerCase()] || '0x6000');
       return m;
     };
-    const run = (m, fetchImpl) => {
+    // `retries` is the RETRY lines, which go to stderr through console.warn.
+    const run = async (m, fetchImpl) => {
       const warnings = [];
       const logs = [];
-      return pv.checkExternalTokensLive(m, { fetchImpl, warn: w => warnings.push(w), log: l => logs.push(l) })
-        .then(errors => ({ errors, warnings, oks: logs.filter(l => l.startsWith('ok   external token')) }));
+      const stderr = [];
+      const saved = console.warn;
+      console.warn = line => stderr.push(String(line));
+      try {
+        const errors = await pv.checkExternalTokensLive(m, { fetchImpl, warn: w => warnings.push(w), log: l => logs.push(l) });
+        return { errors, warnings, oks: logs.filter(l => l.startsWith('ok   external token')), retries: stderr.filter(l => l.startsWith('RETRY ')) };
+      } finally {
+        console.warn = saved;
+      }
     };
     const okLines = EXPECTED.map(t => `ok   external token ${t.symbol} ${t.address} (chain 56)`);
     const tokenReadsTo = (calls, url) => calls.filter(c => c.url === url && c.method !== 'eth_chainId');
@@ -349,7 +358,7 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
     // After the chain ID probe, the first RPC fails on its 6th call (USDT's slot read) and from
     // then on: with a 429 status whose body would otherwise read as "no code", a JSON-RPC error
     // that is not a revert, a body that is not a usable JSON-RPC answer, a malformed slot, or a
-    // dropped connection. The token is read again, and the rest too, from the second, which stays
+    // dropped connection. A rate limit is retried three times first. The token is read again, and the rest too, from the second, which stays
     // in use (the first is not asked again), and the handover is a warning.
     for (const [kind, answer] of [
       ['an HTTP 429', () => [429, JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x' })]],
@@ -374,7 +383,9 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
         expect(r.warnings[0].startsWith(`external chain 56 rpcUrl ${RPC1} failed reading USDT (`), r.warnings[0]).to.equal(true);
         expect(r.warnings[0].endsWith(`); continuing with ${RPC2}`), r.warnings[0]).to.equal(true);
         expect(r.oks).to.deep.equal(okLines);
-        expect(tokenReadsTo(calls, RPC1)).to.have.length(5);
+        const retried = /HTTP 429|429 status|code 429|-32005|Too Many Requests/.test(kind) ? 3 : 0;
+        expect(r.retries).to.have.length(retried);
+        expect(tokenReadsTo(calls, RPC1)).to.have.length(5 + retried);
         expect(tokenReadsTo(calls, RPC2)).to.have.length(4 * 5);
       });
     }
@@ -388,10 +399,11 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
       expect(tokenReadsTo(calls, RPC2)).to.have.length(4 * 5);
     });
 
-    // Every RPC failing on a token's reads: an outage (rate limits, HTTP errors) is a warning; a
-    // JSON-RPC error that is not a rate limit, on every RPC, is an error.
+    // Every RPC failing on a token's reads: an outage is a warning; a rate limit that outlasts the
+    // retries (issue #167), or a JSON-RPC error on every RPC, is an error.
     const everyRpc = answer => fakeFetch({ fail: (url, method) => (method !== 'eth_chainId' ? answer() : undefined) }).fetchImpl;
     for (const [kind, answer] of [
+      ['HTTP 429', () => [429, '']],
       ['code -32005', () => [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'backoff' } })]],
       ['code 429', () => [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: 429, message: 'slow' } })]],
       ['"rate limited"', () => [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'rate limited' } })]],
@@ -400,12 +412,49 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
       ['"capacity exceeded"', () => [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'capacity exceeded' } })]],
       ['"Too Many Requests"', () => [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'Too Many Requests' } })]],
     ]) {
-      it(`warns when every RPC is rate-limited (${kind})`, async () => {
+      it(`reports an error when every RPC is still rate-limited after the retries (${kind})`, async () => {
         const r = await run(fakeModel(), everyRpc(answer));
-        expect(r.errors).to.deep.equal([]);
-        expect(r.warnings[r.warnings.length - 1]).to.match(/^external chain 56 \(BNB Smart Chain\): every RPC failed partway, 4 token\(s\) not checked \(USDT, VC, VINU, WBNB\)/);
+        expect(r.retries).to.have.length(6);
+        expect(r.warnings).to.have.length(1);
+        expect(r.errors).to.have.length(1);
+        expect(r.errors[0]).to.match(/^external chain 56 \(BNB Smart Chain\): every RPC failed partway, 4 token\(s\) not checked \(USDT, VC, VINU, WBNB\)/);
       });
     }
+
+    it('reports an error when tokens go unread because one RPC is rate-limited and the other is down', async () => {
+      const down = () => { throw new Error('ECONNREFUSED'); };
+      for (const [first, second] of [[() => [429, ''], down], [down, () => [429, '']]]) {
+        const answer = url => (url === RPC1 ? first() : second());
+        const probe = await run(fakeModel(), fakeFetch({ fail: answer }).fetchImpl);
+        expect(probe.errors).to.deep.equal([NO_USABLE]);
+        const partway = await run(fakeModel(), fakeFetch({ fail: (url, method) => (method === 'eth_chainId' ? undefined : answer(url)) }).fetchImpl);
+        expect(partway.errors).to.have.length(1);
+        expect(partway.errors[0]).to.include('every RPC failed partway, 4 token(s) not checked');
+      }
+    });
+
+    it('passes without a handover after one rate limit, and logs the retry', async () => {
+      for (const [reason, answer] of [
+        ['HTTP 429', [429, '']],
+        ['JSON-RPC error -32005', [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'backoff' } })]],
+      ]) {
+        let limited = 0;
+        const { fetchImpl, calls } = fakeFetch({ fail: (url, method) => (method === 'eth_getCode' && ++limited === 1 ? answer : undefined) });
+        const r = await run(fakeModel(), fetchImpl);
+        expect([r.errors, r.warnings], reason).to.deep.equal([[], []]);
+        expect(r.oks, reason).to.deep.equal(okLines);
+        expect(r.retries, reason).to.deep.equal([`RETRY 1/3 eth_getCode at ${RPC1}: ${reason}, waiting 0 ms`]);
+        expect(tokenReadsTo(calls, RPC2), reason).to.deep.equal([]);
+      }
+    });
+
+    it('takes only a whole rate-limit message for one, not a limit or a 429 inside another message', async () => {
+      for (const message of ['block gas limit exceeded', 'header 14290 not found', 'timestamp 1766429429 is in the future']) {
+        const r = await run(fakeModel(), fakeFetch({ fail: url => (url === RPC1 ? [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32000, message } })] : undefined) }).fetchImpl);
+        expect(r.warnings, message).to.deep.equal([`external chain 56 rpcUrl ${RPC1} refused: eth_chainId: RPC error -32000: ${message}`]);
+        expect(r.retries, message).to.deep.equal([]);
+      }
+    });
 
     for (const [kind, answer] of [
       ['-32603 Internal error', () => [200, JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'Internal error' } })]],
@@ -474,8 +523,8 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
     it('reads an error that is not an object: its text is kept, and it is never a refusal', async () => {
       const every = error => fakeFetch({ fail: () => [200, JSON.stringify({ error })] }).fetchImpl;
       const limited = await run(fakeModel(), every('rate limit exceeded'));
-      expect(limited.errors).to.deep.equal([]);
-      expect(limited.warnings).to.deep.equal([...[RPC1, RPC2].map(u => `external chain 56 rpcUrl ${u} rate-limited: eth_chainId: RPC error rate limit exceeded`), NO_USABLE]);
+      expect(limited.errors).to.deep.equal([NO_USABLE]);
+      expect(limited.warnings).to.deep.equal([RPC1, RPC2].map(u => `external chain 56 rpcUrl ${u} rate-limited: eth_chainId: RPC error rate limit exceeded`));
       const down = await run(fakeModel(), every(['backend', 'down']));
       expect(down.errors).to.deep.equal([]);
       expect(down.warnings[0]).to.equal(`external chain 56 rpcUrl ${RPC1} unreachable: eth_chainId: RPC error ["backend","down"]`);
