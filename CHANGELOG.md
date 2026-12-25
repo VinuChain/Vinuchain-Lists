@@ -108,8 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Contact and website fields use the current vinuchain.org addresses: `hello@vinuchain.org`,
   and websites that answer without a redirect (`https://www.vinuchain.org`,
-  `https://www.vinunft.org`, `https://www.vitainu.org`, `https://vinuchain.vinuswap.org`). A
-  test keeps the earlier addresses out.
+  `https://www.vinunft.org`, `https://www.vitainu.org`, `https://vinuchain.vinuswap.org`), and
+  the VinuHub token website is lower-case (`https://vinuhub.org`). A test keeps the earlier
+  addresses out.
 - VinuSwap roles (`contractRoles`) resolve by contract name in each generation rather than by
   artifact, so a row with its own artifact still fills its role.
 - The EIP-1967 implementation slot is read strictly by `validate:onchain`,
