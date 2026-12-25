@@ -8,10 +8,11 @@ pragma solidity ^0.5.0;
 // https://github.com/block42-blockchain-company/fantom-staker-info at commit
 // 1b1484130ed3a54752cefeccf1b26623047787eb, under the MIT License below (also in
 // LICENSES/MIT-block42.txt; see THIRD_PARTY_NOTICES.md). This file is those two files with
-// Ownable inlined in place of its import and this header added. Compiled with solc 0.5.17, optimizer off (the version the
-// deployed code's metadata names), the original files give the deployed runtime code apart
-// from the trailing metadata hash, which covers the source text and paths of the original
-// build; that build's exact paths are not known, so no byte-for-byte match is claimed.
+// Ownable inlined in place of its import and this header added. Compiled with solc 0.5.17,
+// optimizer off (the version the deployed code's metadata names), the original files give the
+// deployed runtime code apart from the trailing metadata hash, which covers the source text
+// and paths of the original build; that build's exact paths are not known, so no
+// byte-for-byte match is claimed.
 //
 // MIT License
 //

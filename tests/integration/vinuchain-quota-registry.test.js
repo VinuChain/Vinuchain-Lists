@@ -21,8 +21,10 @@ function readText(relativePath) {
   return fs.readFileSync(path.join(__dirname, "../..", relativePath), "utf8");
 }
 
+// Testnet rows only: mainnet rows share these names (the mainnet Quota V1 proxy and
+// implementation), and a lookup must not depend on row order.
 function getContract(info, name) {
-  return info.contracts.find((entry) => entry.name === name);
+  return info.contracts.find((entry) => entry.name === name && entry.chainId === 206);
 }
 
 function hasPayableStakeFor(abi) {

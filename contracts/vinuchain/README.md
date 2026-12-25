@@ -17,7 +17,7 @@ every function selector in each row's ABI is in the deployed code.
 | `NodeDriver.sol`, `NodeDriverAuth.sol` | NodeDriver and NodeDriverAuth 207 | This repo | Pinned by `codeHash` and checked live; no rebuild is recorded here |
 | `StakerInfo.sol` | StakerInfo 207 `0xb914…877C`, 206 `0x6b39…112A` | [block42-blockchain-company/fantom-staker-info](https://github.com/block42-blockchain-company/fantom-staker-info) at commit `1b1484130ed3a54752cefeccf1b26623047787eb`, `smart-contract/contracts/StakerInfo.sol` and `Ownable.sol`. MIT License, Copyright (c) 2020 block42 Blockchain Company GmbH; the full notice is in the file. Ownable is inlined here. | solc 0.5.17, optimizer off: the deployed code apart from the trailing metadata hash. The original build's file paths are not known, so no byte-for-byte match is claimed. |
 | `EntryPoint.sol` | EntryPoint 206 | `contracts/core/EntryPoint.sol` from eth-infinitism/account-abstraction v0.7.0 (also npm `@account-abstraction/contracts` 0.7.0), with OpenZeppelin 5.0.0. GPL-3.0, per the file's SPDX line and the upstream repository's `LICENSE`. | solc 0.8.23, 1,000,000 runs, viaIR, paris: byte for byte, metadata hash included, once the SenderCreator immutable is masked. The code hash is the same as the canonical EntryPoint v0.7 on Ethereum mainnet. There is no code at this address on VinuChain mainnet (207). |
-| `OptimizedTransparentUpgradeableProxy.sol` | Quota/Payback V1 proxies 206 `0x824B…9C5D` and 207 `0x1c42…cda6` | This repo | The two proxies have the same code hash; pinned and checked live |
+| `OptimizedTransparentUpgradeableProxy.sol` | Quota/Payback V1 proxies 206 `0x824B…9C5D` and 207 `0x1c42…cda6` | [wighawag/hardhat-deploy](https://github.com/wighawag/hardhat-deploy) `solc_0.7/proxy/OptimizedTransparentUpgradeableProxy.sol` at commit `ef1abc1e8bd909f7bc2381365bbe060de0b80e06`, byte for byte. MIT, Copyright (c) 2020 Ronan Sandford. | The two proxies have the same code hash; pinned and checked live |
 | `QuotaContract.sol` | QuotaContract 206 and 207 (legacy) | This repo | The two implementations have the same code hash; pinned and checked live |
 | `QuotaContractV2.sol` | QuotaContractV2 206 `0x89D1…29e4`, 207 `0x5D98…44AB` | This repo | Pinned by `codeHash` and checked live |
 | `QuotaContractV2Legacy202605.sol` | Superseded QuotaContractV2 206 `0xdEA4…c850` | The explorer's verified source for [that address](https://testnet.vinuexplorer.org/address/0xdEA4687FDBA2528d1b30222e199c90b63AF8c850) (verified 2026-05-14, read 2026-12-25), taken from the explorer API | solc 0.8.19, 200 runs, literal metadata: byte for byte, metadata hash included. The file here renames the contract so it declares its artifact, so only the metadata hash differs. |
@@ -26,8 +26,10 @@ every function selector in each row's ABI is in the deployed code.
 
 `0xdEA4…c850` was replaced by `0x89D1…29e4` two days after it was deployed. Its
 `stakeFor(address)` makes the receiver the owner of the stake, so the wallet that funded it
-cannot withdraw it, and it has no `unstakeFor` or `getFundedStake`. Do not fund it. It is
-listed because it still holds stake and its history is on chain.
+cannot withdraw it, and it has no `unstakeFor` or `getFundedStake`. Do not fund it. It has no
+stake left (`totalStake()` is 0 at testnet block 1,766,154), but it still holds 1,010 VC: one
+unlocked withdrawal request (id 1, unlocked 2026-05-22) that its delegator can take with
+`withdrawStake(1)`. It is listed for that balance and for its history on chain.
 
 ## Mainnet Quota/Payback V1 (legacy-2024-05)
 

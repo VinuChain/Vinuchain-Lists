@@ -8,7 +8,9 @@ in [`LICENSES/`](LICENSES/).
 | File | Origin | Licence |
 |---|---|---|
 | `contracts/vinuchain/StakerInfo.sol` | [block42-blockchain-company/fantom-staker-info](https://github.com/block42-blockchain-company/fantom-staker-info) at commit `1b1484130ed3a54752cefeccf1b26623047787eb` (`smart-contract/contracts/StakerInfo.sol` and `Ownable.sol`). Copyright (c) 2020 block42 Blockchain Company GmbH. | MIT, [`LICENSES/MIT-block42.txt`](LICENSES/MIT-block42.txt) |
+| `contracts/vinuchain/OptimizedTransparentUpgradeableProxy.sol` | `solc_0.7/proxy/OptimizedTransparentUpgradeableProxy.sol` from [wighawag/hardhat-deploy](https://github.com/wighawag/hardhat-deploy) at commit `ef1abc1e8bd909f7bc2381365bbe060de0b80e06`, unchanged. Copyright (c) 2020 Ronan Sandford. | MIT, [`LICENSES/MIT-hardhat-deploy.txt`](LICENSES/MIT-hardhat-deploy.txt) |
 | `contracts/vinuchain/EntryPoint.sol` | `contracts/core/EntryPoint.sol` from [eth-infinitism/account-abstraction](https://github.com/eth-infinitism/account-abstraction) v0.7.0. Modified on 2026-12-25 by adding a header comment; the code is unchanged. | GPL-3.0 (the file's SPDX header and the upstream repository's `LICENSE`), [`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt) |
 
-Other sources in `contracts/` whose SPDX header names a licence other than MIT are listed in
-#146, which adds their notices.
+Other third-party sources in `contracts/`, including those whose SPDX header names a licence
+other than MIT, are listed in https://github.com/VinuChain/Vinuchain-Lists/issues/146, which adds
+their notices.
