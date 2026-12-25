@@ -1,9 +1,9 @@
 {
   "name": "VinuSwap",
-  "website": "https://vinuswap.org",
+  "website": "https://vinuchain.vinuswap.org",
   "description": "VinuSwap — concentrated liquidity DEX on VinuChain based on Uniswap v3, with tiered VINU-balance discounts, protocol fee splitting via Controller, and NFT-represented positions",
-  "contact": "hello@vinuchain.com",
-  "security": "hello@vinuchain.com",
+  "contact": "hello@vinuchain.org",
+  "security": "hello@vinuchain.org",
   "contracts": [
     {
       "name": "VinuSwapFactory",

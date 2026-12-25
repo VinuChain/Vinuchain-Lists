@@ -549,7 +549,7 @@ const token = require('./tokens/0x00c1E515EA9579856304198EFb15f525A0bb50f6/0x00c
 console.log(token.symbol);    // "VINU"
 console.log(token.name);      // "Vita Inu"
 console.log(token.decimals);  // 18
-console.log(token.website);   // "https://vitainu.org"
+console.log(token.website);   // "https://www.vitainu.org"
 ```
 
 ### Load Contract Data
@@ -559,7 +559,7 @@ console.log(token.website);   // "https://vitainu.org"
 const vinuswap = require('./contracts/vinuswap/info.json');
 
 console.log(vinuswap.name);       // "VinuSwap"
-console.log(vinuswap.website);    // "https://vinuswap.org"
+console.log(vinuswap.website);    // "https://vinuchain.vinuswap.org"
 // Every deployment, current and legacy (`generation`, default "current")
 const current = vinuswap.contracts.filter(c => (c.generation || 'current') === 'current');
 
@@ -939,7 +939,7 @@ We are committed to providing a welcoming and inclusive environment. Please read
 
 ### Links
 
-- **VinuChain Website:** [vinuchain.org](https://vinuchain.org)
+- **VinuChain Website:** [vinuchain.org](https://www.vinuchain.org)
 - **Block Explorer:** [VinuExplorer](https://vinuexplorer.org/)
 - **RPC Endpoint:** https://rpc.vinuchain.org/
 - **GitHub:** [VinuChain/vinuchain-lists](https://github.com/VinuChain/vinuchain-lists)
