@@ -9,24 +9,33 @@ const { expect } = require('chai');
 
 const { ROOT } = require('../../scripts/package/load-registry');
 
-// Every tracked file except the changelog, which records past addresses as history. Each pattern
-// ends at a character that cannot continue a host name, so vinuchain.community or vinunft.organic
-// don't match, while an address followed by a full stop still does.
-const grep = pattern => {
+// git grep over tracked files, '' when nothing matches. The default scope is every tracked file
+// except the changelog, which may record past addresses as history.
+const grep = (pattern, { ignoreCase = true, paths = ['.', ':!CHANGELOG.md', ':!tests/unit/website-links.test.js'] } = {}) => {
   try {
-    return execFileSync('git', ['grep', '-n', '-i', '-E', pattern, '--', '.', ':!CHANGELOG.md', ':!tests/unit/website-links.test.js'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    const flags = ignoreCase ? ['-n', '-i', '-E'] : ['-n', '-E'];
+    return execFileSync('git', ['grep', ...flags, pattern, '--', ...paths], { cwd: ROOT, encoding: 'utf8' }).trim();
   } catch (e) {
     if (e.status === 1) return '';
     throw e;
   }
 };
 
+// Each pattern ends at a character that is not a letter, digit or hyphen, so vinuchain.community
+// or vinunft.organic don't match, while an address followed by a full stop or a path still does
+// (as would vinuchain.com.example, a false alarm in the safe direction).
 describe('contact and website addresses', () => {
   it('use vinuchain.org, not vinuchain.com', () => {
     expect(grep('vinuchain\\.com([^a-z0-9-]|$)')).to.equal('');
   });
 
-  it('use the www or app address, not the bare domain', () => {
-    expect(grep('https?://(vinuchain|vinunft|vitainu|vinuswap)\\.org([^a-z0-9-]|$)')).to.equal('');
+  it('use the www or app address, not the bare domain or www.vinuswap.org', () => {
+    // VinuSwap answers on vinuchain.vinuswap.org; www.vinuswap.org is not its address.
+    expect(grep('https?://((vinuchain|vinunft|vitainu|vinuswap)|www\\.vinuswap)\\.org([^a-z0-9-]|$)')).to.equal('');
+  });
+
+  it('write host names in lower case in the published data', () => {
+    const published = ['tokens/*.json', 'tokens/**/*.json', 'contracts/*/info.json', 'registry/*.json'];
+    expect(grep('https?://[^/" ]*[A-Z]', { ignoreCase: false, paths: published })).to.equal('');
   });
 });
