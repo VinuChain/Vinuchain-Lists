@@ -58,11 +58,16 @@ async function currentStep() {
   return done;
 }
 
-async function updaterHasWritten() {
-  const logs = await rpc('eth_getLogs', [{
-    address: packet.addresses.oracle, topics: [packet.answerUpdatedTopic], fromBlock: `0x${packet.block.toString(16)}`, toBlock: 'latest',
-  }]);
-  return logs.length > 1; // the first is the constructor's
+async function countLogs(address, topic) {
+  const fromBlock = `0x${packet.block.toString(16)}`;
+  return (await rpc('eth_getLogs', [{ address, topics: [topic], fromBlock, toBlock: 'latest' }])).length;
+}
+
+async function checkGate() {
+  if (!$('gate').firstElementChild.checked) throw new Error('Tick the box first');
+  // The first AnswerUpdated is the constructor's.
+  if ((await countLogs(packet.addresses.oracle, packet.answerUpdatedTopic)) < 2) throw new Error('The updater has not written to the new oracle yet');
+  if ((await countLogs(packet.addresses.controller, packet.nameRegisteredTopic)) < 1) throw new Error('No name has been registered on the new controller yet');
 }
 
 let shown = -1;
@@ -87,10 +92,7 @@ $('go').onclick = async () => {
     const done = await currentStep();
     if (done !== shown) return show(done); // sign only the step that is on screen
     const next = steps[done];
-    if (next.gate) {
-      if (!$('gate').firstElementChild.checked) throw new Error('Tick the box first');
-      if (!(await updaterHasWritten())) throw new Error('The updater has not written to the new oracle yet');
-    }
+    if (next.gate) await checkGate();
     say(`Check step ${next.step} in your wallet, then confirm it.`);
     const { to, data, value } = next;
     const tx = { from: admin, to, data, value };

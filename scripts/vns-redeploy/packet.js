@@ -43,7 +43,7 @@ function buildSteps({ admin, updater, firstNonce, contracts, price }) {
   const [oracle, premium, controller, bulk] = [0, 1, 2, 3].map(
     (i) => getCreateAddress({ from: admin, nonce: firstNonce + i }),
   );
-  const gate = 'Wait for the go-ahead: the updater has written a price to the new oracle, the VNS app uses the new controller, and a test registration on it has succeeded.';
+  const gate = 'The VNS app uses the new controller. This page can\'t check that, so wait for the go-ahead. It does check that the updater has written a price to the new oracle and that a name has been registered on the new controller.';
 
   const create = (title, name, args, address) => ({
     title,
@@ -138,6 +138,7 @@ async function buildPacket() {
     updater,
     priceUsd: price.usd,
     answerUpdatedTopic: AnswerUpdated,
+    nameRegisteredTopic: stack.factory('ETHRegistrarController').interface.getEvent('NameRegistered').topicHash,
     ...built,
   };
 }

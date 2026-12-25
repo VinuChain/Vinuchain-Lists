@@ -27,7 +27,7 @@ The namespace admin `0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd` signs **13 tran
 | 4 | 48 | Deploy `StaticBulkRenewal` at `0xD67cB7047542E0EC3ea8c33463E13894e7e82670` | 462,160 |
 | 5 | 49 | Give the new `VinuUsdOracle` to the updater `0xD77b037c1F6F8Eb0D21629C97F6E330a7816557e` | 28,555 |
 | 6–9 | 50–53 | Allow the new controller on the base registrar, NameWrapper, ReverseRegistrar and DefaultReverseRegistrar | 190,777 |
-| **Gate** | | The updater has written a price to the new oracle, the VNS app uses the new controller, and a test registration on it has succeeded | |
+| **Gate** | | The updater has written a price to the new oracle, the VNS app uses the new controller, and a test registration on it has succeeded. The page checks the first and the last. **Whether the app has moved, a person has to check** | |
 | 10–13 | 54–57 | Revoke the old controller `0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695` on the same four contracts | 103,178 |
 
 The total is about 5.32 million gas, or 0.14 VC at the rehearsal's gas price. The admin holds 98 VC.
@@ -45,7 +45,7 @@ node scripts/vns-redeploy/packet.js > packet.json
 node scripts/vns-redeploy/packet.js --serve packet.json   # http://127.0.0.1:8129/
 ```
 
-A page is needed because browser wallets usually have no form for deploying a contract from raw data, and steps 1–4 are deployments. The page stops if the account, chain or nonce is wrong. After each step it checks the result on chain before offering the next one. Progress is read from the chain, so reloading is safe.
+A page is needed because browser wallets usually have no form for deploying a contract from raw data, and steps 1–4 are deployments. The page stops if the account, chain or nonce is wrong. After each step it checks the result on chain before offering the next one. It refuses step 10 until the chain shows an update by the updater on the new oracle and a name registered on the new controller. It can't see which controller the VNS app uses, so step 10 also has a box to tick. Progress is read from the chain, so reloading is safe.
 
 The admin account must be in a wallet that the browser can reach: a hardware wallet connected through the extension, or the account in the extension itself. If the account exists only as a raw key, the owner has to import it into a wallet once. That import is the only time the key is handled.
 
@@ -65,28 +65,52 @@ This shows that the owner's wallet can handle the page. **Nothing is signed.**
 
 ## Timed checklist
 
-**T** is the time step 1 is mined. The new oracle's price expires at **T + 12 h** unless the updater has written to it. Start early in the day, and only when everyone involved is free for the next few hours.
+**T** is the time step 1 is mined. The new oracle's price expires at **T + 12 h** unless the updater has written to it. Start early in the day, and only when everyone involved is free for the next few hours. The other times are the earliest ones: start a row only when the one before it has passed its check.
 
 | When | Who | Do | Check | If it fails |
 |---|---|---|---|---|
 | Before T | Agent | Confirm every condition at the top. Bring the follow-up pull request up to date with `main`. Have the VNS app's address change ready to merge. | CI is green | Don't start |
 | Before T | Owner | [Check the wallet](#check-the-wallet-first-owner-on-a-day-before-t), and reject the request | The admin's nonce is still 45 | Build a new packet and update the addresses |
-| T − 15 min | Agent | Build the packet and simulate it | The addresses match the table; the first nonce is 45; the admin has no pending transaction; the old oracle's last update is less than 6 h old | Don't start; rebuild |
+| T − 15 min | Agent | Build the packet and simulate it | The addresses match the table; the first nonce is 45; the admin has no pending transaction; the old oracle's last update is less than 6 h old. Keep `packet.json` until the redeploy is finished: it holds the rollback transactions | Don't start; rebuild |
 | T | Owner | Sign steps 1–4 | The page finds code at each expected address | **Stop. Nothing uses the new contracts yet**, so there is nothing to undo |
 | T + 10 min | Owner | Sign step 5 | `owner()` on the new oracle is the updater | Stop. If the address is wrong, deploy again: the transfer is one-step and can't be undone by the admin |
 | T + 15 min | Owner | Sign steps 6–9 | `controllers(new)` is true on all four | Rollback A |
-| T + 20 min | Agent | Put the real transaction hashes and blocks in the follow-up pull request, and each new contract's creation block in its `contracts/vns/info.json` row as `deployBlock`. Run `npm run validate:package:live`. | Every new row is complete and its code hash matches. The pull request's On-chain Cross-check, red until now because the contracts didn't exist, runs again and is **green**. Don't merge before that | Fix the record; the chain needs no change |
-| T + 45 min | Agent, with the owner's OK | Run `vns-oracle-update` by hand from the pull request's branch, in `send` mode | The new oracle's `updatedAt()` moves, and `npm run vns:oracle:check` passes | The old controller still works, so there is time. Fix and retry before T + 8 h |
-| T + 1 h | Agent | Merge the follow-up pull request and the VNS app change | The app quotes from the new controller. The owner signs a test registration on it from prepared, simulated transactions, and it succeeds | Revert the merge. The old oracle and controller still work |
-| T + 2 h, and only after the test registration has succeeded | Owner | Sign steps 10–13. After that, a browser tab still open on the old app can't register until it is reloaded | `controllers(old)` is false on all four; the new ones are still true | Rollback B |
-| T + 6 h | Agent | Confirm that a **scheduled** run updated the new oracle | The run succeeded, and `updatedAt()` moved | Run it by hand before T + 12 h, then fix the schedule |
+| T + 20 min | Agent | Put the real transaction hashes and blocks in the follow-up pull request, and each new contract's creation block in its `contracts/vns/info.json` row as `deployBlock`. Run `npm run validate:package:live`. | Every new row is complete and its code hash matches. The pull request's On-chain Cross-check, red until now because the contracts didn't exist, runs again and is **green**. The reviewer confirms that nothing else changed. Don't merge before that | Fix the record; the chain needs no change |
+| T + 45 min | Agent, with the owner's OK | With the On-chain Cross-check green, [merge the follow-up pull request](#why-the-merge-comes-before-the-first-update). Then run `vns-oracle-update` by hand on `main`, in `send` mode | The new oracle's `updatedAt()` moves, and `npm run vns:oracle:check` passes | [Go back to the old oracle](#go-back-to-the-old-oracle): revert the merge, so that the hourly runs update the old oracle again, and move the outside timer back. The old controller works all along, because the old oracle's price lasts 24 h after its last update. Then fix the cause, and merge and send again before T + 8 h |
+| T + 1 h | Agent | Merge the VNS app change | The app quotes from the new controller. The owner signs a test registration on it from prepared, simulated transactions, and it succeeds | Revert the VNS app change. The old controller still works |
+| Before T + 2 h | Agent | If a timer outside GitHub starts the updates (#158), check that it reads the new oracle. It takes the address from `contracts/vns/deployment-testnet.json` on `main`, so the merge deploys it again | Its first hourly run after the merge logs the new oracle's address, and the same `updatedAt()` as the chain | Deploy it again by hand from `main`. Until it has moved, it still starts updates of the new oracle, but about 3 h after the old oracle's last update it raises a false alert |
+| T + 2 h, and only after the test registration has succeeded and the app uses the new controller | Owner | Sign steps 10–13. After that, a browser tab still open on the old app can't register until it is reloaded | `controllers(old)` is false on all four; the new ones are still true | Rollback B |
+| T + 3 h | Agent | Fill in the date and merge the docs change (VinuChain/VinuChain-Docs#27) | The live pages show the new addresses | Fix the docs; the chain needs no change |
+| T + 6 h | Agent | Confirm that a run that nobody started by hand updated the new oracle | The run succeeded, `updatedAt()` moved, and `source()` doesn't end in `+manual` | Run it by hand before T + 12 h, then fix what starts it |
 | **T + 8 h** | Agent | **Decision point.** If the updater still can't write to the new oracle, don't sign steps 10–13 | | Rollback A. If steps 10–13 are already signed, Rollback B first |
 
-**Rollback A: withdraw the new controller.** Four transactions from the admin: `packet.json` → `rollback.revokeNewController`. Revert the follow-up pull request too, if it is merged.
+### Why the merge comes before the first update
 
-**Rollback B: restore the old controller.** Four transactions from the admin: `packet.json` → `rollback.restoreOldController`. The old controller can only quote while the old oracle is fresh, which is 24 h after its last update. So revert the follow-up pull request as well, which points the updater back at the old oracle.
+After the merge, everything on `main` works on the new oracle: the hourly updates, the health check and the watch. Without it, the hourly runs would go on updating the old oracle, and every update of the new one would have to be sent by hand from a branch.
+
+The merge also publishes a package release that names the new contracts as the current ones. By then that is true: they are on the chain, the new controller is allowed, and the new oracle holds its starting price until T + 12 h. The old controller stays allowed until step 10. The VNS app keeps its own copy of the addresses, so it moves only with its own change.
+
+### Rollbacks
+
+**Rollback A: withdraw the new controller.**
+
+1. Agent: revert the VNS app change, if it is merged, so that the app offers the old controller again.
+2. Admin: sign the four transactions in `packet.json` → `rollback.revokeNewController`. Check that `controllers(new)` is false on all four contracts.
+3. If the follow-up pull request is merged: [go back to the old oracle](#go-back-to-the-old-oracle).
+
+**Rollback B: restore the old controller.**
+
+1. Admin: sign the four transactions in `packet.json` → `rollback.restoreOldController`. Check that `controllers(old)` is true on all four contracts.
+2. [Go back to the old oracle](#go-back-to-the-old-oracle). The old controller can quote only while the old oracle's price is fresh, which is for 24 h after its last update.
+3. Agent: revert the VNS app change, and the docs change if it is merged.
 
 The rollback transactions aren't in the signing page and carry no nonces. Sign them in the order listed.
+
+#### Go back to the old oracle
+
+1. Agent: revert the follow-up pull request. That points the updater, the health check and the watch back at the old oracle, and publishes a release with the old addresses.
+2. Agent, with the owner's OK: run `vns-oracle-update` by hand on `main`, in `send` mode. Check that the **old** oracle's `updatedAt()` moves. If the price has moved by more than 20% since its last update, tick `step_recovery` as well.
+3. Agent: check the timer outside GitHub (#158), if there is one. Its next hourly run must log the **old** oracle's address and the same `updatedAt()` as the chain. If it doesn't, deploy it again by hand from `main`.
 
 ## Keep the old controller, or revoke it?
 
@@ -111,16 +135,13 @@ The updater owns today's `ExponentialPremiumPriceOracle`. This packet leaves the
 
 ## Rehearsal
 
-The deploy ran on a local fork of chain 206 at block 1,766,547, with the admin and the updater impersonated. Nothing was sent to the real chain.
+**This packet, in its own order and through the signing page,** runs on a local fork of chain 206 in GitHub Actions, with the admin and the updater impersonated and a stand-in wallet that passes the page's requests to the fork. Nothing is sent to the real chain. The pull request's description links the run at its final version. Every run has to pass all of these:
 
-- With revoking and with keeping, every transaction succeeded and all four addresses matched the nonces.
-- `update-vns-oracle.js --send`, run as the updater, wrote a price to the new oracle one hour later.
-- That rehearsal used the deploy script's order, which revokes before the ownership transfer, and it also moved the premium oracle.
+- All 13 steps succeed in order, and the four addresses match the nonces.
+- The page refuses a wrong account, chain or nonce. It refuses step 10 until the box is ticked, the updater has written to the new oracle, and a name is registered on the new controller. A name registered on the old one doesn't count.
+- The real update script writes to the new oracle after step 9, once as a run by hand and once as a scheduled run.
+- Names can be registered on the controllers that should work, and not on the others, after step 9, after step 13, and after rollback A, rollback B, and B followed by A.
 
-**This packet, in its own order and through the signing page,** ran on a fork at block 1,766,747 in [GitHub Actions](https://github.com/VinuChain/Vinuchain-Lists/actions/runs/51771158246), at c2f7800. A stand-in wallet passed the page's requests to the fork.
-
-- All 13 steps succeeded in order. The page refused a wrong account, chain or nonce, and it refused step 10 until the updater had written.
-- The real update script wrote to the new oracle after step 9, and a test name was registered on the new controller.
-- Rollback A, rollback B, and B followed by A each left the right controllers working.
+An earlier rehearsal of `deploy-vns-oracle-stack.js`, which revokes before it transfers the ownership and also moves the premium oracle, succeeded both with revoking and with keeping the old controller.
 
 **Rehearse again after any change to `packet.js`, `sign.html` or the packet. The run on the pull request's final version is the one that counts.** A stand-in wallet can't show how a real one behaves, so the owner's wallet check above is still needed.
