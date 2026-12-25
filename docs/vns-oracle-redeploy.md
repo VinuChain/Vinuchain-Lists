@@ -140,6 +140,11 @@ Also add each new contract's creation block to its row in `contracts/vns/info.js
 
 After the merge, everything on `main` works on the new oracle: the hourly updates, the health check and the watch. Without it, the hourly runs would go on updating the old oracle, and every update of the new one would have to be sent by hand from a branch.
 
+**What the watch does from then on:** it raises an alert once the new oracle's last update is 6 hours old, and the deployment counts as the first update. The next successful update closes the alert. Expect one in two cases:
+
+- **Step 1 was confirmed early by mistake:** the alert can come right after the merge. It says that the price has expired and that registrations don't work. The first part is true, but the old controller still works, and the update by hand fixes the price.
+- **Only the update by hand has arrived:** the alert comes from about T + 6 h 45 min. It is right: no update has come by itself yet. See the decision point.
+
 The merge also makes a GitHub release that names the new contracts as the current ones. By then that is true: they are on the chain, the new controller is allowed, and the new oracle holds its starting price until T + 12 h. The npm package `@vinu/registry` is published separately, by hand. Don't publish it between the merge and step 13. The old controller stays allowed until step 10. The VNS app keeps its own copy of the addresses, so it moves only with its own change.
 
 ### Rollback
