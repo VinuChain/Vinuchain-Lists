@@ -317,8 +317,8 @@ async function checkRegistryLive(model, options = {}) {
   // check (its slot or its implementation's code) is an error on that row and the run goes on
   // (exit 1). An exception that stops the run (a failed mainnet read, or malformed data anywhere
   // else: code at a row's own address, a chain head, an ABI that does not parse, an undecodable
-  // fee-tier answer) reaches that catch (the CLI exits 2). A listed RPC failing its probe is caught below
-  // and recorded, not an exception that stops the run.
+  // fee-tier answer) reaches that catch (the CLI exits 2). A listed RPC failing its probe is
+  // caught below and recorded, not an exception that stops the run.
   const errors = [];
   let checking = 'the live checks';
 
@@ -329,8 +329,8 @@ async function checkRegistryLive(model, options = {}) {
     const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
     // Every chain's exported RPCs must answer its own chain ID (Neon substitute R1 2: a testnet
     // URL pointing at mainnet). Any failure on mainnet is an error; on another chain an
-    // endpoint answering the wrong chain or a malformed value is an error and an unreachable one a warning (testnet
-    // outages are not registry errors).
+    // endpoint answering the wrong chain or a malformed value is an error and an unreachable one
+    // a warning (testnet outages are not registry errors).
     for (const chain of model.chains) {
       for (const rpc of chain.rpcUrls || []) {
         try {
@@ -433,8 +433,8 @@ async function checkRegistryLive(model, options = {}) {
     // code, proxy slot or implementation code), the rows not yet checked are skipped with a
     // warning naming where it stopped, and errors already found stand. That is outage policy,
     // not error reporting: any other exception is handled as on mainnet (see the top). An RPC
-    // answering another chain's ID or a malformed value is an error. ONCHAIN_STRICT_TESTNET=1 makes an outage an
-    // error too, as it does for validate:onchain.
+    // answering another chain's ID or a malformed value is an error. ONCHAIN_STRICT_TESTNET=1
+    // makes an outage an error too, as it does for validate:onchain.
     const testnet = model.chains.find(c => c.id === TESTNET);
     const testnetRows = Object.values(model.projects).some(p => p.contracts.some(c => c.chainId === TESTNET));
     // As for mainnet above: rows on a chain the registry has no metadata for cannot be checked,

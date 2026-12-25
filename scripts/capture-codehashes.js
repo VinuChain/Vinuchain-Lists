@@ -182,8 +182,8 @@ function collectTargets(tokensDir, contractsDir) {
 /**
  * Whether a failure to resolve a chain's RPC skips that chain instead of failing the run: only a
  * testnet outage, and not with strict testnet. A reachable endpoint answering another chain's ID
- * or a malformed value (`badAnswer`, including one in a fallback list) always
- * fails, as in validate:onchain (Opus review of #131, R2 1).
+ * or a malformed value (`badAnswer`, including one in a fallback list) always fails, as in
+ * validate:onchain (Opus review of #131, R2 1).
  */
 function rpcFailureTolerated(chainId, error, strictTestnet) {
   return chainId === TESTNET_CHAIN_ID && !strictTestnet && !(error && error.badAnswer);

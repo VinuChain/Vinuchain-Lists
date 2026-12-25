@@ -4,19 +4,20 @@
  * Validates what the @vinu/registry package exports.
  *
  *   node scripts/validate-package.js          off-chain: schemas, checksums, duplicates, ABIs
- *   node scripts/validate-package.js --live   also checks live, read-only: probes every listed RPC of
- *                                             every chain for that chain's eth_chainId (a mainnet
- *                                             failure or a wrong chain is an error, an unreachable
- *                                             testnet RPC a warning); on mainnet (207), then testnet
- *                                             (206), checks each contract row's code, pinned code
- *                                             hashes and EIP-1967 implementations, and compares its
- *                                             ABI's selectors with the 4-byte constants the deployed
- *                                             code pushes, a linear scan (any missing selector is an
- *                                             error). A testnet outage, at the start or partway,
- *                                             skips the rows not yet checked with a warning (an
- *                                             error with ONCHAIN_STRICT_TESTNET=1).
- *                                             RPC methods: eth_chainId, eth_blockNumber, eth_getCode,
- *                                             eth_getStorageAt, eth_call
+ *   node scripts/validate-package.js --live   also checks live, read-only: probes every listed RPC
+ *                                             of every chain for that chain's eth_chainId (a
+ *                                             mainnet failure, a wrong chain or a malformed answer
+ *                                             is an error, an unreachable testnet RPC a warning);
+ *                                             on mainnet (207), then testnet (206), checks each
+ *                                             contract row's code, pinned code hashes and EIP-1967
+ *                                             implementations, and compares its ABI's selectors
+ *                                             with the 4-byte constants the deployed code pushes, a
+ *                                             linear scan (any missing selector is an error). A
+ *                                             testnet outage, at the start or partway, skips the
+ *                                             rows not yet checked with a warning (an error with
+ *                                             ONCHAIN_STRICT_TESTNET=1). RPC methods: eth_chainId,
+ *                                             eth_blockNumber, eth_getCode, eth_getStorageAt,
+ *                                             eth_call
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.

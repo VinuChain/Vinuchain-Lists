@@ -35,15 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   EIP-1967 proxy check (the slot or the implementation's code) is an error on that row and the
   later rows are still checked (exit 1); an RPC listed for a chain that fails its probe is an
   error or warning like any other; an exception that stops the run (a failed mainnet read during
-  the checks, or malformed data anywhere else: code at a row's own address, a chain head, an ABI that does not
-  parse, an undecodable fee-tier answer) makes the CLI print the error list, then the failure and
-  what was being checked, say the remaining checks did not run, and exit 2 (on mainnet, a failed
-  proxy-slot or implementation read used to be reported as one more error, exit 1; other failed
-  reads already exited 2, without the errors found before them);
-  contract rows on chain 206 with no chain 206 in `registry/chains.json` are an error; and an RPC
-  override list in which an endpoint tried before the healthy one answers another chain's ID is
-  an error for both live checks and for `npm run capture:codehashes`, which used to skip the
-  chain as an outage, not hidden by the healthy fallback;
+  the checks, or malformed data anywhere else: code at a row's own address, a chain head, an ABI
+  that does not parse, an undecodable fee-tier answer) makes the CLI print the error list, then
+  the failure and what was being checked, say the remaining checks did not run, and exit 2 (on
+  mainnet, a failed proxy-slot or implementation read used to be reported as one more error,
+  exit 1; other failed reads already exited 2, without the errors found before them); contract
+  rows on chain 206 with no chain 206 in `registry/chains.json` are an error; and an RPC
+  override list in which an endpoint tried before the healthy one answers another chain's ID, or
+  a malformed chain ID or block number, is an error for both live checks and for `npm run
+  capture:codehashes`, which used to skip the chain as an outage, not hidden by the healthy
+  fallback;
   ABIs with no contract row, such as `VinuSwapPool`,
   `TieredDiscount` and `WETH9`, are not compared). The validation, release and npm publish
   workflows run both live checks with a 3000 ms retry backoff (`ONCHAIN_RPC_RETRY_BASE_MS`), and
