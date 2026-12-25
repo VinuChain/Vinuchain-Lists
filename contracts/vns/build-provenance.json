@@ -168,7 +168,7 @@
       "source": "source/contracts/ethregistrar/VinuUsdOracle.sol",
       "artifact": "source/artifacts/contracts/ethregistrar/VinuUsdOracle.sol/VinuUsdOracle.json",
       "abi": "abis/contracts/ethregistrar/VinuUsdOracle.sol/VinuUsdOracle_abi.json",
-      "purpose": "Bounded owner-updated VC/USD oracle for VNS pricing; updater fetches fresh CoinGecko data and requires guarded VinuSwap V3 TWAP agreement before normal sends. Hardened 12h maxAge artifacts are the next deploy target; active testnet deployment metadata remains the source of truth until an authorized redeploy."
+      "purpose": "Bounded owner-updated VC/USD oracle for VNS pricing; updater uses the CoinGecko price and compares it with the VinuSwap V3 pools, which are advisory while any of them reports only a spot price. Hardened 12h maxAge artifacts are the next deploy target; active testnet deployment metadata remains the source of truth until an authorized redeploy."
     }
   ]
 }
