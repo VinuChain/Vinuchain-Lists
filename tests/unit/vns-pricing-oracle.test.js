@@ -529,31 +529,42 @@ describe('a malformed private key', () => {
     }
   });
 
-  it('is never printed by the updater, and stops it before it reads an RPC', function () {
-    this.timeout(20_000);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vns-key-'));
-    try {
-      const summary = path.join(dir, 'summary.md');
-      const run = spawnSync(process.execPath, ['scripts/update-vns-oracle.js', '--send'], {
-        cwd: root,
-        encoding: 'utf8',
-        timeout: 15_000,
-        env: {
-          ...process.env,
-          GITHUB_STEP_SUMMARY: summary,
-          VNS_ORACLE_PRIVATE_KEY: malformed[1],
-          VNS_ORACLE_RPC_URLS: 'http://127.0.0.1:1',
-          VNS_PRICE_RPC_URLS: 'http://127.0.0.1:1',
-        },
-      });
-      const output = [run.stdout, run.stderr, fs.readFileSync(summary, 'utf8')];
-      expect(run.status).to.equal(1);
-      expect(output[2]).to.include('VNS_ORACLE_PRIVATE_KEY is not a valid private key');
-      for (const text of output) expectHidden(text, malformed[1]);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
+  // The RPC is a closed port, so a script that called it first would fail in another way.
+  for (const [script, ...args] of [
+    ['update-vns-oracle.js', '--send'],
+    ['transfer-vns-ownership.js', '--send', `--new-owner=0x${'11'.repeat(20)}`],
+    ['lock-vinu-root.js'],
+    ['deploy-vns-oracle-stack.js'],
+  ]) {
+    it(`stops ${script} before any RPC call and is never printed`, function () {
+      this.timeout(20_000);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vns-key-'));
+      try {
+        const summary = path.join(dir, 'summary.md');
+        fs.writeFileSync(summary, '');
+        const run = spawnSync(process.execPath, [`scripts/${script}`, ...args], {
+          cwd: root,
+          encoding: 'utf8',
+          timeout: 15_000,
+          env: {
+            ...process.env,
+            GITHUB_STEP_SUMMARY: summary,
+            VNS_DEPLOYER_PRIVATE_KEY: malformed[1],
+            VNS_ORACLE_PRIVATE_KEY: malformed[1],
+            VNS_ORACLE_RPC_URL: 'http://127.0.0.1:1',
+            VNS_ORACLE_RPC_URLS: 'http://127.0.0.1:1',
+            VNS_PRICE_RPC_URLS: 'http://127.0.0.1:1',
+          },
+        });
+        const output = `${run.stdout}${run.stderr}${fs.readFileSync(summary, 'utf8')}`;
+        expect(run.status).to.equal(1);
+        expect(output).to.include('is not a valid private key');
+        expectHidden(output, malformed[1]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 });
 
 describe('VNS oracle health check script', () => {
