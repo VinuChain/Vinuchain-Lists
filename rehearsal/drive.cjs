@@ -418,8 +418,8 @@ async function main() {
     for (const [fault, message] of [
       [{ account: BUYER }, /^Stopped: Switch the wallet to 0x/],
       [{ chain: '0xcf' }, /^Stopped: Switch the wallet to chain 206; it is on 207/],
-      [{ latest: toQuantity(n - 1), pending: toQuantity(n - 1) }, new RegExp(`needs nonce ${n}, but the admin's nonce is ${n - 1}`)],
-      [{ latest: toQuantity(n + 1), pending: toQuantity(n + 1) }, new RegExp(`needs nonce ${n}, but the admin's nonce is ${n + 1}, .*Sign nothing else`)],
+      [{ latest: toQuantity(n - 1), pending: toQuantity(n - 1) }, new RegExp(`needs nonce ${n}, but the admin's nonce is ${n - 1}\\. .*check again in a minute\\. .*sign nothing and tell the agent`)],
+      [{ latest: toQuantity(n + 1), pending: toQuantity(n + 1) }, new RegExp(`needs nonce ${n}, but the admin's nonce is ${n + 1}\\. .*check again in a minute\\. .*sign nothing else: .*packet can't be used any more`)],
       [{ latest: toQuantity(n), pending: toQuantity(n + 1) }, /still pending/],
     ]) {
       Object.assign(faults, fault);
