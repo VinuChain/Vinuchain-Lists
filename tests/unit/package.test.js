@@ -1357,6 +1357,26 @@ module.exports = fakeFetch;
         }
       });
 
+      it('fails on a testnet JSON-RPC rate limit that outlasts the retries, at the probe or partway', async () => {
+        const limit = () => ({
+          ...refuse(200, 'OK'), ok: true,
+          text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'limit exceeded' } }),
+        });
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']), [U]: codeWith(['a', 'b', 'c', 'd']) };
+        for (const [failing, stopped] of [
+          ['eth_chainId', /^chain 206 contract rows not checked: .*JSON-RPC error -32005/],
+          ['eth_getCode', new RegExp(`^chain 206 check stopped at t/X ${U}; .*JSON-RPC error -32005`)],
+          ['eth_getStorageAt', new RegExp(`^chain 206 check stopped at t/X ${U}; .*JSON-RPC error -32005`)],
+        ]) {
+          const { errors, warnings } = await runQuiet([testRow(T, test[T]), testRow(U, test[U])], { test, main: {} }, {
+            testnetReply: (method, params) => (method === failing && (!params.length || params[0].toLowerCase() === U) ? limit() : undefined),
+          });
+          expect(warnings, failing).to.deep.equal([]);
+          expect(errors, failing).to.have.length(1);
+          expect(errors[0], failing).to.match(stopped);
+        }
+      });
+
       it('still warns on a testnet timeout, and on a 503 that outlasts the retries', async () => {
         const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
         const timesOut = (method, params, init) => new Promise((resolve, reject) => {

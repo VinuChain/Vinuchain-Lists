@@ -416,10 +416,11 @@ globalThis.fetch = async (url, init) => {
       expect(seen.filter(s => s.url === `${M}/api/v2/stats`)).to.have.length(1);
     });
 
-    it('after the retries, a mainnet 429 or 503 is an error and a testnet 429 a warning', async () => {
+    it('after the retries, a 429 is an error on either chain, and a 503 an error on mainnet and a warning on testnet', async () => {
       const overrides = {
         [`${M}/`]: [429, ''],
         [`${M}/api/v2/stats`]: [503, ''],
+        [`${T}/`]: [503, ''],
         [`${T}/api/v2/stats`]: [429, ''],
       };
       const { fetchImpl, seen } = fakeFetch(overrides);
@@ -427,11 +428,12 @@ globalThis.fetch = async (url, init) => {
       expect(errors).to.deep.equal([
         `chain 207 explorer ${M}/: answered 429, expected 200 with no redirect`,
         `chain 207 explorer ${M}/api/v2/stats: answered 503, expected 200 with no redirect`,
+        `chain 206 explorer ${T}/api/v2/stats: answered 429, expected 200 with no redirect`,
       ]);
-      expect(warnings).to.deep.equal([`chain 206 explorer ${T}/api/v2/stats: answered 429`]);
+      expect(warnings).to.deep.equal([`chain 206 explorer ${T}/: answered 503`]);
       expect(seen.filter(s => s.url === `${M}/`)).to.have.length(3);
       const strict = await run(fakeFetch(overrides).fetchImpl, { maxRetries: 0, strictTestnet: true });
-      expect(strict.errors).to.have.length(3);
+      expect(strict.errors).to.have.length(4);
       expect(strict.warnings).to.deep.equal([]);
     });
 

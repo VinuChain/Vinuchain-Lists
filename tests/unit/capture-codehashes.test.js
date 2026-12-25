@@ -2,7 +2,12 @@
  * scripts/capture-codehashes.js: which RPC failures skip a chain instead of failing the run.
  */
 
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
 const { expect } = require('chai');
+const { keccak256 } = require('ethers');
 const { readImplAddr, rpcFailureTolerated } = require('../../scripts/capture-codehashes');
 const { resolveCheckedRpc, runOnchainChecks } = require('../../scripts/validators/onchain-validator');
 
@@ -128,4 +133,129 @@ describe('capture-codehashes implementation slot', () => {
       expect(e.message).to.include('malformed EIP-1967 implementation slot value');
     });
   }
+});
+
+// Runs the script itself on a throwaway registry, with fetch replaced: a run that leaves an entry's
+// pins missing or stale must not exit 0, except for a testnet outage (issue #167).
+describe('capture-codehashes exit code', function () {
+  this.timeout(60_000);
+  const MAIN = `0x${'11'.repeat(20)}`;
+  const TEST = `0x${'22'.repeat(20)}`;
+  const IMPL = `0x${'33'.repeat(20)}`;
+  const STALE = `0x${'ee'.repeat(32)}`;
+  const CODE = '0x6001';
+  const HASH = keccak256(CODE);
+  const repo = path.join(__dirname, '../..');
+  let root;
+
+  // Replies by "<chain or address> <method>": a list is used up one reply per call, its last one
+  // repeating. "drop" is a refused connection, a number an HTTP status, an object a JSON-RPC body.
+  const PRELOAD = `
+    const replies = JSON.parse(process.env.FAKE_REPLIES);
+    globalThis.fetch = async (url, init) => {
+      const { method, params } = JSON.parse(init.body);
+      const chain = url.includes('testnet') ? 206 : 207;
+      const list = replies[(params[0] || chain) + ' ' + method];
+      let reply = list && (list.length > 1 ? list.shift() : list[0]);
+      if (reply === 'drop') throw new Error('ECONNREFUSED');
+      const status = typeof reply === 'number' ? reply : 200;
+      if (reply === undefined || reply === 'ok') {
+        reply = { result: { eth_chainId: '0x' + chain.toString(16), eth_blockNumber: '0x1', eth_getCode: '${CODE}', eth_getStorageAt: '0x' + '0'.repeat(64) }[method] };
+      }
+      return {
+        ok: status === 200, status, statusText: '', headers: { get: () => '0' }, text: async () => JSON.stringify(reply),
+      };
+    };`;
+
+  before(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-'));
+    fs.cpSync(path.join(repo, 'scripts'), path.join(root, 'scripts'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'preload.js'), PRELOAD);
+  });
+  after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const file = address => path.join(root, 'tokens', address, `${address}.json`);
+  // Captures one mainnet and one testnet token; `pins` are the testnet token's own beforehand.
+  function capture(replies, { args = [], pins = {} } = {}) {
+    for (const [address, chainId, extra] of [[MAIN, 207, {}], [TEST, 206, pins]]) {
+      fs.mkdirSync(path.dirname(file(address)), { recursive: true });
+      fs.writeFileSync(file(address), JSON.stringify({ symbol: 'T', address, chainId, ...extra }));
+    }
+    const env = { ...process.env, NODE_PATH: path.join(repo, 'node_modules'), FAKE_REPLIES: JSON.stringify(replies) };
+    for (const name of ['VINUCHAIN_MAINNET_RPC_URL', 'VINUCHAIN_TESTNET_RPC_URL', 'ONCHAIN_STRICT_TESTNET', 'ONCHAIN_RPC_MAX_RETRIES', 'NODE_OPTIONS']) delete env[name];
+    const run = spawnSync(process.execPath, ['-r', path.join(root, 'preload.js'), path.join(root, 'scripts/capture-codehashes.js'), ...args], { env, encoding: 'utf8' });
+    const pinsOf = address => {
+      const { codeHash, implCodeHash } = JSON.parse(fs.readFileSync(file(address), 'utf8'));
+      return { codeHash, implCodeHash };
+    };
+    return { status: run.status, output: run.stdout + run.stderr, main: pinsOf(MAIN), test: pinsOf(TEST) };
+  }
+  const LIMITED = [['HTTP 429', 429], ['JSON-RPC -32005', { error: { code: -32005, message: 'limit exceeded' } }]];
+  const none = { codeHash: undefined, implCodeHash: undefined };
+  const pinned = { codeHash: HASH, implCodeHash: undefined };
+
+  it('exits 0 when every entry is captured', () => {
+    const r = capture({});
+    expect(r.status, r.output).to.equal(0);
+    expect([r.main, r.test]).to.deep.equal([pinned, pinned]);
+  });
+
+  it('exits 1 when the testnet probe is still rate-limited after the retries', () => {
+    for (const [what, reply] of LIMITED) {
+      const r = capture({ '206 eth_chainId': [reply] }, { args: ['--force'], pins: { codeHash: STALE } });
+      expect(r.status, `${what}: ${r.output}`).to.equal(1);
+      expect(r.output, what).to.include('Chain 206 RPC still rate-limited after the retries');
+      expect(r.test.codeHash, what).to.equal(STALE);
+    }
+  });
+
+  it("exits 1 when an entry's code read is still rate-limited after the retries, on either chain", () => {
+    for (const address of [MAIN, TEST]) {
+      for (const [what, reply] of LIMITED) {
+        const r = capture({ [`${address} eth_getCode`]: [reply] });
+        expect(r.status, `${address} ${what}: ${r.output}`).to.equal(1);
+        expect(r.output).to.include('Left UNPINNED').and.include(address);
+        expect(address === MAIN ? r.main : r.test).to.deep.equal(none);
+        expect(address === MAIN ? r.test : r.main, 'the other entry').to.deep.equal(pinned);
+      }
+    }
+  });
+
+  it('captures after one rate limit', () => {
+    for (const [what, reply] of LIMITED) {
+      const r = capture({ [`${TEST} eth_getCode`]: [reply, 'ok'] });
+      expect(r.status, `${what}: ${r.output}`).to.equal(0);
+      expect(r.test, what).to.deep.equal(pinned);
+    }
+  });
+
+  it('exits 1 when a mainnet read fails, or an address has no code', () => {
+    for (const reply of ['drop', { result: '0x' }]) {
+      const r = capture({ [`${MAIN} eth_getCode`]: [reply] });
+      expect(r.status, r.output).to.equal(1);
+      expect(r.main).to.deep.equal(none);
+    }
+  });
+
+  it('exits 1 when only half of an entry was updated, also on a testnet outage', () => {
+    const slot = { result: `0x${IMPL.slice(2).padStart(64, '0')}` };
+    for (const replies of [
+      { [`${TEST} eth_getStorageAt`]: ['drop'] },
+      { [`${TEST} eth_getStorageAt`]: [slot], [`${IMPL} eth_getCode`]: ['drop'] },
+    ]) {
+      const r = capture(replies, { args: ['--force'], pins: { codeHash: STALE, implCodeHash: STALE } });
+      expect(r.status, r.output).to.equal(1);
+      expect(r.test).to.deep.equal({ codeHash: HASH, implCodeHash: STALE });
+    }
+  });
+
+  it('still exits 0 on a testnet outage that wrote nothing, and reports the entry; strict fails', () => {
+    for (const replies of [{ '206 eth_chainId': ['drop'] }, { [`${TEST} eth_getCode`]: ['drop'] }]) {
+      const r = capture(replies);
+      expect(r.status, r.output).to.equal(0);
+      expect(r.output).to.include('Left UNPINNED').and.include(TEST);
+      expect([r.main, r.test]).to.deep.equal([pinned, none]);
+      expect(capture(replies, { args: ['--strict-testnet'] }).status).to.equal(1);
+    }
+  });
 });

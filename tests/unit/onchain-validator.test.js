@@ -671,7 +671,7 @@ describe('on-chain validator', () => {
         expect(r, method).to.deep.equal({ errors: 1, warnings: 0, skippedChains: [] });
         expect(calls, method).to.equal(4);
         expect(retries, method).to.have.length(3);
-        expect(lines.join('\n'), method).to.include('Chain 206 RPC still rate-limited (HTTP 429) after the retries');
+        expect(lines.join('\n'), method).to.include('Chain 206 RPC still rate-limited after the retries');
       }
     });
 
@@ -710,6 +710,80 @@ describe('on-chain validator', () => {
       let r;
       await retryLines(async () => { r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog }); });
       expect(r).to.deep.equal({ errors: 1, warnings: 0, skippedChains: [] });
+    });
+
+    // A node can also report its rate limit in a JSON-RPC error, on an HTTP 200.
+    const rpcError = (code, message) => ({
+      ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code, message } }),
+      headers: { get: k => (k.toLowerCase() === 'retry-after' ? '0' : null) },
+    });
+
+    it('fails (does not skip) testnet when the probe still gets a JSON-RPC rate limit after the retries', async () => {
+      const healthy = makeFetch({ chainId: 206 });
+      for (const code of [-32005, 429]) {
+        for (const method of ['eth_chainId', 'eth_blockNumber']) {
+          const fetchImpl = async (url, init) => (JSON.parse(init.body).method === method ? rpcError(code, 'limit exceeded') : healthy(url, init));
+          const { lines, log } = capture();
+          let r;
+          const retries = await retryLines(async () => { r = await runOnchainChecks({ tokens: [testnetToken], fetchImpl, log }); });
+          const what = `${method} ${code}`;
+          expect(r, what).to.deep.equal({ errors: 1, warnings: 0, skippedChains: [] });
+          expect(retries, what).to.have.length(3);
+          expect(retries[0], what).to.equal(`RETRY 1/3 ${method} at https://testnet-rpc.vinuchain.org: JSON-RPC error ${code}, waiting 0 ms`);
+          expect(lines.join('\n'), what).to.include('Chain 206 RPC still rate-limited after the retries');
+        }
+      }
+    });
+
+    it('fails on either chain when any read of a token still gets a JSON-RPC rate limit after the retries', async () => {
+      for (const chainId of [206, 207]) {
+        const token = { ...testnetToken, chainId, codeHash: hashOf('0x6001') };
+        const healthy = makeFetch({ chainId, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
+        // name() is only read when symbol() gives nothing, so there symbol() reverts.
+        for (const [what, isLimited, symbolReverts] of [
+          ['code', method => method === 'eth_getCode'],
+          ['symbol()', (method, params) => method === 'eth_call' && params[0].data === SELECTOR_SYMBOL],
+          ['name()', (method, params) => method === 'eth_call' && params[0].data === SELECTOR_NAME, true],
+        ]) {
+          const fetchImpl = async (url, init) => {
+            const { method, params } = JSON.parse(init.body);
+            if (isLimited(method, params)) return rpcError(-32005, 'limit exceeded');
+            if (symbolReverts && method === 'eth_call' && params[0].data === SELECTOR_SYMBOL) return rpcError(3, 'execution reverted');
+            return healthy(url, init);
+          };
+          let r;
+          await retryLines(async () => { r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog }); });
+          expect(r.errors, `chain ${chainId} ${what}`).to.equal(1);
+        }
+      }
+    });
+
+    it('does not take a revert for a rate limit, whatever its reason says', async () => {
+      const token = { ...testnetToken, codeHash: hashOf('0x6001') };
+      const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
+      for (const code of [3, -32000, -32015]) {
+        const fetchImpl = async (url, init) => {
+          const { method, params } = JSON.parse(init.body);
+          if (method === 'eth_call' && params[0].data === SELECTOR_SYMBOL) return rpcError(code, 'execution reverted: rate limit exceeded, too many requests (429)');
+          return healthy(url, init);
+        };
+        let r;
+        const retries = await retryLines(async () => { r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog }); });
+        // name() identifies the token, so the symbol() revert is only a warning.
+        expect(r, `code ${code}`).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [] });
+        expect(retries, `code ${code}`).to.deep.equal([]);
+      }
+    });
+
+    it('passes after one JSON-RPC rate limit', async () => {
+      const token = { ...testnetToken, codeHash: hashOf('0x6001') };
+      const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T' } } });
+      let calls = 0;
+      const fetchImpl = async (url, init) => (++calls === 1 ? rpcError(-32005, 'limit exceeded') : healthy(url, init));
+      let r;
+      const retries = await retryLines(async () => { r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog }); });
+      expect(r).to.deep.equal({ errors: 0, warnings: 0, skippedChains: [] });
+      expect(retries).to.have.length(1);
     });
 
     it('uses a healthy fallback after a rate-limited endpoint, and fails when the other endpoints are down', async () => {
