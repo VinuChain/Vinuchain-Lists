@@ -62,9 +62,9 @@ const SHOULD_SEND = process.argv.includes('--send');
 // Retry strategy for transient broadcast / confirmation failures. Three
 // attempts with exponential back-off (30s -> 90s -> 270s) covers a transient
 // RPC outage at the target endpoint and a brief peer-side reject without
-// pushing past the GitHub Actions 15-minute job timeout. A final failure
-// surfaces as a non-zero exit so the cron alarms instead of silently going
-// stale.
+// pushing past the workflows' timeouts (9 minutes for the testnet step, 15 for
+// the mainnet job). A final failure surfaces as a non-zero exit so the cron
+// alarms instead of silently going stale.
 const BROADCAST_MAX_ATTEMPTS = Math.max(
   1,
   Number(process.env.VNS_ORACLE_BROADCAST_MAX_ATTEMPTS || 3),
@@ -1198,6 +1198,11 @@ if (require.main === module) {
       `### Oracle update failed\n\n${[message, error?.advice].filter(Boolean).join('\n\n')}`,
     );
     process.exitCode = 1;
+  }).finally(() => {
+    // ethers retries an RPC that stopped answering without end, which would keep a
+    // finished run alive until its step times out. unref: other runs end by
+    // themselves, before this.
+    setTimeout(() => process.exit(), 1000).unref();
   });
 }
 

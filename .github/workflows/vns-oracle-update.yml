@@ -103,12 +103,13 @@ jobs:
       - name: Setup Node.js
         # actions/setup-node@v7.2.0 — pinned by commit SHA (see above).
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        timeout-minutes: 2
         with:
           node-version: '24'
           cache: 'npm'
 
-      # Every step that can hang has its own timeout, and together they stay below
-      # the job's, because a job timeout would skip the alert.
+      # From setup-node on, every step has its own timeout, and together they stay
+      # below the job's, because a job timeout would skip the alert.
       - name: Install dependencies
         timeout-minutes: 5
         run: npm ci
