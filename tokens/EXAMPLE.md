@@ -56,7 +56,7 @@ The JSON file must contain the following structure:
   "codeHash": "0xa5c8...<64 hex>",
   "description": "Bridged VINU on VinuChain, bringing the vibrant community and innovative features of Vita Inu to the VinuChain ecosystem.",
   "project": "vinuswap",
-  "logoURI": "https://vinuexplorer.org/icons/vitainu.svg",
+  "logoURI": "https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/tokens/0x00c1E515EA9579856304198EFb15f525A0bb50f6/0x00c1E515EA9579856304198EFb15f525A0bb50f6.png",
   "website": "https://www.vitainu.org",
   "support": "hello@vitainu.org",
   "github": "https://github.com/vita-inu",
@@ -75,7 +75,7 @@ The JSON file must contain the following structure:
     {
       "severity": "low",
       "description": "Contract not verified on explorer",
-      "evidence": "https://vinuexplorer.org/address/0x00c1E515EA9579856304198EFb15f525A0bb50f6",
+      "evidence": "https://mainnet.vinuexplorer.org/address/0x00c1E515EA9579856304198EFb15f525A0bb50f6",
       "reportedDate": "2024-01-15"
     }
   ]

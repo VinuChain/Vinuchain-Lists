@@ -3,7 +3,8 @@
 /**
  * Validates what the @vinu/registry package exports.
  *
- *   node scripts/validate-package.js          off-chain: schemas, checksums, duplicates, ABIs
+ *   node scripts/validate-package.js          off-chain: schemas, checksums, duplicates, ABIs,
+ *                                             VinuSwap roles, explorer API bases, native logo
  *   node scripts/validate-package.js --live   also checks live, read-only: probes every listed RPC
  *                                             of every chain for that chain's eth_chainId (a
  *                                             mainnet failure, a wrong chain or a malformed answer
@@ -17,7 +18,11 @@
  *                                             rows not yet checked with a warning (an error with
  *                                             ONCHAIN_STRICT_TESTNET=1). RPC methods: eth_chainId,
  *                                             eth_blockNumber, eth_getCode, eth_getStorageAt,
- *                                             eth_call
+ *                                             eth_call. Then fetches each chain's explorer site,
+ *                                             `<apiUrl>?module=stats&action=coinsupply` and
+ *                                             `<restApiUrl>/stats`: each must answer 200 with no
+ *                                             redirect, after retrying a 429, a 5xx or a dropped
+ *                                             connection (a testnet outage, 5xx or 429 is a warning).
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
@@ -29,7 +34,7 @@
 
 const { EXIT_CODES } = require('./utils/constants');
 const { loadRegistry, ROOT } = require('./package/load-registry');
-const { checkRegistry, checkRegistryLive, checkSchemas } = require('./validators/package-validator');
+const { checkRegistry, checkRegistryLive, checkExplorersLive, checkSchemas } = require('./validators/package-validator');
 const { bindingProblems } = require('./package/build-package');
 
 async function main() {
@@ -44,14 +49,20 @@ async function main() {
     console.error(`\n${errors.length} off-chain package check(s) failed.`);
     process.exit(EXIT_CODES.VALIDATION_ERROR);
   }
-  console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles).');
+  console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles, explorer API bases, native logo).');
 
   if (!live) return;
   console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207) and testnet (206):');
-  const liveErrors = await checkRegistryLive(loadRegistry(ROOT), {
+  const liveModel = loadRegistry(ROOT);
+  const liveErrors = await checkRegistryLive(liveModel, {
     log: line => console.log(line),
     warn: line => console.warn(`WARN ${line}`),
   });
+  console.log('\nExplorers (read-only): each site, its coinsupply and its REST API stats:');
+  liveErrors.push(...await checkExplorersLive(liveModel, {
+    log: line => console.log(line),
+    warn: line => console.warn(`WARN ${line}`),
+  }));
   if (liveErrors.length) {
     liveErrors.forEach(e => console.error(`FAIL ${e}`));
     console.error(`\n${liveErrors.length} live package check(s) failed.`);

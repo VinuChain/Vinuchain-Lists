@@ -3,8 +3,8 @@
  *
  * Off-chain (checkRegistry): JSON Schema for the registry/*.json sources, EIP-55
  * checksums on every address the package exports, duplicate symbol and address
- * pairs, and that every ABI parses. The build refuses to emit a package that
- * fails these.
+ * pairs, that every ABI parses, and each chain's explorer API bases and native
+ * logo. The build refuses to emit a package that fails these.
  *
  * Live (checkRegistryLive, read-only): compares what the package exports with
  * VinuChain mainnet (chain 207) and testnet (chain 206). Every contract row on
@@ -23,6 +23,10 @@
  * Only ABIs attached to a contract row are compared. The testnet rows are checked
  * last; when no testnet RPC answers, or it stops partway, the rows left are skipped
  * with a warning (an error with ONCHAIN_STRICT_TESTNET=1).
+ *
+ * Live, explorers (checkExplorersLive, read-only): each chain's explorer site, its
+ * Etherscan-compatible API and its REST API must answer 200 with no redirect and the
+ * right body shape. A testnet outage is a warning, as for its RPCs.
  */
 
 const fs = require('fs');
@@ -284,9 +288,48 @@ function classifyCoverage({ present, missing, total }) {
   return missing.length ? 'incomplete' : 'ok';
 }
 
+// Logos are served from this repository's main branch, so a logoURI names a file in it.
+const RAW_BASE = 'https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/';
+
+// Each explorer's API bases are fixed paths under its site (the schema already makes the site a
+// bare https origin), and the native currency's logo is a small image in this repository.
+function checkChains(model, root) {
+  const { validateMagicBytes, LOGO_SIZE_WARNING } = require('./logo-validator');
+  const errors = [];
+  for (const chain of model.chains) {
+    for (const explorer of chain.blockExplorers) {
+      const label = `chain ${chain.id} explorer ${explorer.name}`;
+      if (explorer.apiUrl !== `${explorer.url}/api`) errors.push(`${label}: apiUrl ${explorer.apiUrl} must be ${explorer.url}/api`);
+      if (explorer.restApiUrl !== `${explorer.url}/api/v2`) errors.push(`${label}: restApiUrl ${explorer.restApiUrl} must be ${explorer.url}/api/v2`);
+    }
+    const logoURI = chain.nativeCurrency.logoURI;
+    if (logoURI === undefined) continue;
+    const label = `chain ${chain.id} nativeCurrency.logoURI ${logoURI}`;
+    const rel = logoURI.startsWith(RAW_BASE) ? logoURI.slice(RAW_BASE.length) : null;
+    if (!rel || !/^[A-Za-z0-9_-]+(\/[A-Za-z0-9_.-]+)*\.(png|jpe?g|webp)$/.test(rel) || rel.split('/').includes('..')) {
+      errors.push(`${label}: must be ${RAW_BASE}<path to a .png, .jpg or .webp in this repository>`);
+      continue;
+    }
+    const file = path.join(root, ...rel.split('/'));
+    if (!fs.existsSync(file)) {
+      errors.push(`${label}: ${rel} is not in this repository`);
+      continue;
+    }
+    const size = fs.statSync(file).size;
+    if (size > LOGO_SIZE_WARNING) errors.push(`${label}: ${rel} is ${size} bytes, over ${LOGO_SIZE_WARNING}`);
+    const header = Buffer.alloc(12);
+    const fd = fs.openSync(file, 'r');
+    try { fs.readSync(fd, header, 0, 12, 0); } finally { fs.closeSync(fd); }
+    const magic = validateMagicBytes(header, path.extname(rel).toLowerCase());
+    if (!magic.valid) errors.push(`${label}: ${magic.error}`);
+  }
+  return errors;
+}
+
 function checkRegistry(model, root) {
   return [
     ...checkSchemas(root),
+    ...checkChains(model, root),
     ...checkChecksums(model),
     ...checkDuplicates(model),
     ...checkAbis(model),
@@ -472,9 +515,98 @@ async function checkRegistryLive(model, options = {}) {
   }
 }
 
+// Each explorer, read-only: the site and both API bases must answer 200 with no redirect, the
+// Etherscan-compatible API's coinsupply a bare JSON number and the REST API's /stats a JSON
+// object. The bare bases (/api answers 400, /api/v2 404) are not fetched: checkChains checks
+// their strings. A 429, any 5xx (the CDN in front reports origin faults as 520 to 524) or a
+// dropped connection is retried with backoff first.
+// On mainnet every failure is an error; on another chain an unreachable explorer, a 5xx or a 429
+// is a warning (an error with strictTestnet), and any other failure an error.
+async function checkExplorersLive(model, options = {}) {
+  const onchain = require('./onchain-validator');
+  const { fetchImpl = globalThis.fetch, timeoutMs = 10_000 } = options;
+  const strictTestnet = options.strictTestnet === undefined
+    ? process.env.ONCHAIN_STRICT_TESTNET === '1'
+    : options.strictTestnet;
+  // Uses the RPC client's delays (Retry-After, or exponential backoff with the same cap) but
+  // retries more: any 5xx, where the RPC client retries only 502, 503 and 504 besides a 429, and a
+  // connection dropped while connecting or while reading the body.
+  const maxRetries = Math.max(0, options.maxRetries === undefined ? onchain.DEFAULT_MAX_RETRIES : options.maxRetries);
+  const retryBaseMs = options.retryBaseMs === undefined ? onchain.DEFAULT_RETRY_BASE_MS : options.retryBaseMs;
+  const sleep = options.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms)));
+  const log = options.log || (() => {});
+  const warn = options.warn || (line => log(`WARN ${line}`));
+  const errors = [];
+  const get = async (url) => {
+    for (let attempt = 0; ; attempt++) {
+      let res;
+      let text;
+      try {
+        res = await fetchImpl(url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(timeoutMs), headers: { accept: 'application/json, text/html' } });
+        text = await res.text();
+      } catch (e) {
+        if (attempt < maxRetries) { await sleep(Math.min(retryBaseMs * (2 ** attempt), onchain.MAX_RETRY_DELAY_MS)); continue; }
+        throw e;
+      }
+      if ((res.status === 429 || res.status >= 500) && attempt < maxRetries) {
+        await sleep(onchain.retryDelayMs(res, attempt, retryBaseMs));
+        continue;
+      }
+      return { status: res.status, location: res.headers && res.headers.get ? res.headers.get('location') : null, text };
+    }
+  };
+  for (const chain of model.chains) {
+    for (const explorer of chain.blockExplorers) {
+      const checks = [
+        [`${explorer.url}/`, () => true, 'the site'],
+        [`${explorer.apiUrl}?module=stats&action=coinsupply`, (body) => {
+          const value = JSON.parse(body);
+          return typeof value === 'number' && Number.isFinite(value);
+        }, 'a bare JSON number'],
+        [`${explorer.restApiUrl}/stats`, (body) => {
+          const value = JSON.parse(body);
+          return value !== null && typeof value === 'object' && !Array.isArray(value);
+        }, 'a JSON object'],
+      ];
+      // A testnet outage is not a registry error (as for its RPCs): unreachable, a 5xx or a rate
+      // limit that outlasts the retries is a warning there, an error under strictTestnet.
+      const lenient = chain.id !== MAINNET && !strictTestnet;
+      for (const [url, shapeOk, shape] of checks) {
+        const label = `chain ${chain.id} explorer ${url}`;
+        let res;
+        try {
+          res = await get(url);
+        } catch (e) {
+          const line = `${label}: unreachable: ${e.message}`;
+          if (lenient) warn(line); else errors.push(line);
+          continue;
+        }
+        if (lenient && (res.status >= 500 || res.status === 429)) {
+          warn(`${label}: answered ${res.status}`);
+          continue;
+        }
+        if (res.status !== 200) {
+          errors.push(`${label}: answered ${res.status}${res.location ? ` (redirect to ${res.location})` : ''}, expected 200 with no redirect`);
+          continue;
+        }
+        let ok = false;
+        try { ok = shapeOk(res.text); } catch { ok = false; }
+        if (!ok) {
+          errors.push(`${label}: answered 200 but not ${shape}: ${JSON.stringify(res.text.slice(0, 80))}`);
+          continue;
+        }
+        log(`ok   ${label} (200, ${shape})`);
+      }
+    }
+  }
+  return errors;
+}
+
 module.exports = {
   checkRegistry,
   checkRegistryLive,
+  checkExplorersLive,
+  checkChains,
   checkSchemas,
   checkChecksums,
   checkDuplicates,

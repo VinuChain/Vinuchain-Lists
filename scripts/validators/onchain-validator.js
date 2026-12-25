@@ -740,4 +740,8 @@ module.exports = {
   EIP1967_IMPL_SLOT,
   readEip1967Impl,
   parseEip1967Slot,
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_RETRY_BASE_MS,
+  retryDelayMs,
+  MAX_RETRY_DELAY_MS,
 };
