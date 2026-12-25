@@ -63,6 +63,11 @@ const deployBlockAsString: string | undefined = requireContract('vinuchain', 'Qu
 const chainId: 207 = vinuchain.id;
 const rpc: 'https://rpc.vinuchain.org' = vinuchain.rpcUrls.default.http[0];
 const multicall: Address = vinuchain.contracts.multicall3.address;
+const explorerApi: 'https://mainnet.vinuexplorer.org/api' = vinuchain.blockExplorers.default.apiUrl;
+const explorerRest: 'https://mainnet.vinuexplorer.org/api/v2' = vinuchain.blockExplorers.default.restApiUrl;
+const nativeLogo: string = vinuchain.custom.nativeCurrencyLogoURI;
+// @ts-expect-error the logo is not part of viem's nativeCurrency
+vinuchain.nativeCurrency.logoURI;
 
 // Tokens, status and fee tiers.
 const wvcDecimals: 18 = tokensBySymbol[207].WVC.decimals;
@@ -82,6 +87,6 @@ const legacySpacing: number | undefined = firstTier.tickSpacing['legacy-2024-06'
 const noCurrent: FeeTier = { fee: 1, label: 'x', tickSpacing: {} };
 
 export {
-  factory, asAddress, legacyController, legacyCreate, legacyNoDefault, legacyCreateArity, legacyCreateArity7, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, paybackDeployBlock, deployBlockAsString, chainId, rpc, multicall,
+  factory, asAddress, legacyController, legacyCreate, legacyNoDefault, legacyCreateArity, legacyCreateArity7, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, paybackDeployBlock, deployBlockAsString, chainId, rpc, multicall, explorerApi, explorerRest, nativeLogo,
   wvcDecimals, status, firstFee, spacing, tokenCount, currentSpacing, legacySpacing, noCurrent,
 };

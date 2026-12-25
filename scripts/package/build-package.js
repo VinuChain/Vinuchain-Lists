@@ -122,16 +122,20 @@ export interface BlacklistedPool {
 `;
 }
 
+// viem passes nativeCurrency whole to wallet_addEthereumChain, so it keeps only the three fields
+// EIP-3085 defines; the logo goes in viem's `custom` instead. blockExplorers.default.apiUrl is viem's
+// field for the Etherscan-compatible API; restApiUrl is extra (viem sends only `url` to wallets).
 function viemChain(chain) {
+  const { name, symbol, decimals, logoURI } = chain.nativeCurrency;
   const out = {
     id: chain.id,
     name: chain.name,
-    nativeCurrency: chain.nativeCurrency,
+    nativeCurrency: { name, symbol, decimals },
     rpcUrls: { default: { http: chain.rpcUrls } },
   };
   if (chain.blockExplorers.length) {
     const [first] = chain.blockExplorers;
-    out.blockExplorers = { default: { name: first.name, url: first.url } };
+    out.blockExplorers = { default: { name: first.name, url: first.url, apiUrl: first.apiUrl, restApiUrl: first.restApiUrl } };
   }
   const contracts = {};
   for (const [key, c] of Object.entries(chain.contracts)) {
@@ -139,6 +143,7 @@ function viemChain(chain) {
   }
   if (Object.keys(contracts).length) out.contracts = contracts;
   out.testnet = chain.testnet;
+  if (logoURI) out.custom = { nativeCurrencyLogoURI: logoURI };
   return out;
 }
 

@@ -11,6 +11,8 @@ VinuNFT) should import these facts instead of keeping its own copy.
 | Fact | JSON source | Import |
 |---|---|---|
 | Chain metadata (207, 206), viem-shaped, incl. multicall3 on mainnet (207) | `registry/chains.json` | `vinuchain`, `vinuchainTestnet`, `chains`, `getChain` from `@vinu/registry/chains` |
+| Explorer site and API bases per chain | `registry/chains.json` `blockExplorers` | `blockExplorers.default.url`, `.apiUrl`, `.restApiUrl` on each chain (see "Explorer bases" below) |
+| Native VC logo | `registry/chains.json` `nativeCurrency.logoURI` (`assets/vc.png`) | `custom.nativeCurrencyLogoURI` on each chain. It is not in `nativeCurrency`, because viem sends that object unchanged to `wallet_addEthereumChain` |
 | Verified tokens (address, symbol, name, decimals, coingeckoId, logo) | `tokens/*/*.json` | `tokens`, `tokensBySymbol`, `getToken` from `@vinu/registry/tokens` |
 | Token blacklist and token status | `registry/token-blacklist.json` | `blacklistedTokens`, `isBlacklistedToken`, `getTokenStatus` |
 | Contract addresses per product and generation | `contracts/*/info.json` (`generation`, default `current`) | `vinuswapContracts`, `vinufinanceContracts`, …, `getContracts`, `getContract` (returns `undefined` for a missing row), `requireContract` (throws instead) from `@vinu/registry/contracts`. A row's optional `deployBlock` is its creation block, where a log scan can start; it is `undefined` when not recorded, so fall back to your own start block |
@@ -48,6 +50,18 @@ artifact: `controllerLegacy202406Abi` from `@vinu/registry/abis/vinuswap`, addre
   ownership transfer.
 
 Its other 11 functions have the same signatures in both ABIs.
+
+## Explorer bases
+
+Each chain has one explorer site, `https://mainnet.vinuexplorer.org` (207) and
+`https://testnet.vinuexplorer.org` (206). The apex `vinuexplorer.org` only redirects to
+the mainnet site, so links use the site directly. No URL has a trailing slash.
+
+| Field | Value (207) | Who uses it |
+|---|---|---|
+| `blockExplorers.default.url` | `https://mainnet.vinuexplorer.org` | Links to transaction (`/tx/<hash>`), address (`/address/<address>`), token (`/token/<address>`) and block pages in apps. viem also sends it to wallets as `blockExplorerUrls` when it adds the chain. |
+| `blockExplorers.default.apiUrl` | `https://mainnet.vinuexplorer.org/api` | Clients of the Etherscan-compatible API (`?module=...&action=...`), such as contract verification tools that take an Etherscan-style API URL. It is viem's own `apiUrl` field. `npm run validate:package:live` reads `?module=stats&action=coinsupply` from it. |
+| `blockExplorers.default.restApiUrl` | `https://mainnet.vinuexplorer.org/api/v2` | Clients of the explorer's REST API: the VinuSwap interface's token statistics and swap tabs, and `scripts/audit-vinuchain-quota.js`, which reads verified contract data on testnet. `npm run validate:package:live` reads `/stats` from it. |
 
 ## Installing
 
@@ -95,9 +109,9 @@ by kind of data:
   pool (the 2024-06 0.25% pools use 200, except
   `0x3AefC7Ff49ad0CB62A71BFF3DA8444BA1eA7b9EA` at 60), so there is no legacy default.
 - **Chain metadata and explorer links.** `vinuchain` has the id, name, native
-  currency, RPC URL, explorer URL (no trailing slash) and multicall3 address. An
-  explorer API host such as `mainnet.vinuexplorer.org/api/v2` is not the chain's
-  `blockExplorers` entry and stays in the app.
+  currency, RPC URL, explorer site and API bases (see "Explorer bases" above) and
+  multicall3 address. They replace a hard-coded explorer host, including its
+  `/api/v2`.
 - **VinuFinance.** `requireContract('vinufinance', 'Controller')` (likewise
   `'MultiClaim'` and `'EmergencyWithdrawal'`) throws at import time if a row is ever
   missing, so it needs no non-null assertion under `strict`. `getContracts('vinufinance').filter(c => c.name

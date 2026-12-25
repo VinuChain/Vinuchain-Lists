@@ -9,7 +9,13 @@
   "definitions": {
     "address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
     "hash": { "type": "string", "pattern": "^0x[a-fA-F0-9]{64}$" },
-    "httpsUrl": { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 500 }
+    "httpsUrl": { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 500 },
+    "origin": {
+      "description": "An https origin with no path, query or trailing slash, e.g. https://mainnet.vinuexplorer.org.",
+      "type": "string",
+      "pattern": "^https://[a-z0-9.-]+(:[0-9]+)?$",
+      "maxLength": 200
+    }
   },
   "properties": {
     "$schema": { "type": "string" },
@@ -32,7 +38,11 @@
             "properties": {
               "name": { "type": "string", "minLength": 1 },
               "symbol": { "type": "string", "pattern": "^[A-Z0-9]+$" },
-              "decimals": { "type": "integer", "minimum": 0, "maximum": 77 }
+              "decimals": { "type": "integer", "minimum": 0, "maximum": 77 },
+              "logoURI": {
+                "description": "Logo of the native currency. Not part of viem's nativeCurrency: the package exports it as custom.nativeCurrencyLogoURI.",
+                "$ref": "#/definitions/httpsUrl"
+              }
             }
           },
           "rpcUrls": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/httpsUrl" } },
@@ -40,11 +50,13 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["name", "url"],
+              "required": ["name", "url", "apiUrl", "restApiUrl"],
               "additionalProperties": false,
               "properties": {
                 "name": { "type": "string", "minLength": 1 },
-                "url": { "$ref": "#/definitions/httpsUrl" }
+                "url": { "description": "The explorer site, for transaction, address and token links.", "$ref": "#/definitions/origin" },
+                "apiUrl": { "description": "Etherscan-compatible API base: <url>/api (viem's blockExplorers.default.apiUrl).", "$ref": "#/definitions/httpsUrl" },
+                "restApiUrl": { "description": "REST API base: <url>/api/v2.", "$ref": "#/definitions/httpsUrl" }
               }
             }
           },

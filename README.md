@@ -43,8 +43,9 @@ programmatically — an address without a chainId is half an address.
 | **Chain Name** | VinuChain | VinuChain Testnet |
 | **Chain ID** (`chainId`) | `207` | `206` |
 | **RPC Endpoint** | https://rpc.vinuchain.org | https://testnet-rpc.vinuchain.org |
-| **Block Explorer** | [VinuExplorer](https://vinuexplorer.org/) | [VinuExplorer Testnet](https://testnet.vinuexplorer.org/) |
-| **Native Token** | VC | VC |
+| **Block Explorer** | [VinuExplorer](https://mainnet.vinuexplorer.org) | [VinuExplorer Testnet](https://testnet.vinuexplorer.org) |
+| **Explorer APIs** | `https://mainnet.vinuexplorer.org/api` (Etherscan-compatible), `/api/v2` (REST) | `https://testnet.vinuexplorer.org/api`, `/api/v2` |
+| **Native Token** | VC (currency name `VinuChain`, as in ethereum-lists) | VC (currency name `VinuChain`) |
 
 Most listed content is mainnet-207 (the bridged tokens, VinuSwap, VinuFinance,
 VinuEarn, Vita Inu, and the core SFC, NodeDriver, StakerInfo and Quota/Payback
@@ -126,8 +127,8 @@ npm run validate           # Validate tokens and contracts (off-chain)
 npm run validate:onchain   # Cross-check every entry against the live chain it declares
 npm run capture:codehashes # Pin each entry's deployed-bytecode keccak256 as codeHash
 npm run build              # Generate the @vinu/registry package into lib/
-npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs)
-npm run validate:package:live  # ...and probe every chain's RPCs, then compare with VinuChain mainnet and testnet (read-only)
+npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs, explorer API bases, native logo)
+npm run validate:package:live  # ...and probe every chain's RPCs, compare with VinuChain mainnet and testnet, then fetch each explorer site and API (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
 npm test                   # Run all tests (mocha + hardhat)
 npm run test:unit          # Run unit tests only
@@ -152,6 +153,8 @@ vinuchain-lists/
 │       ├── info.json           # Project metadata
 │       ├── {Contract}.sol      # Solidity source code
 │       └── {Contract}_abi.json # Contract ABI
+│
+├── assets/                     # Registry images (vc.png: the native VC logo)
 │
 ├── schemas/                    # JSON Schema definitions
 │   ├── token.schema.json       # Token validation schema
@@ -942,7 +945,7 @@ We are committed to providing a welcoming and inclusive environment. Please read
 ### Links
 
 - **VinuChain Website:** [vinuchain.org](https://www.vinuchain.org)
-- **Block Explorer:** [VinuExplorer](https://vinuexplorer.org/)
+- **Block Explorer:** [VinuExplorer](https://mainnet.vinuexplorer.org)
 - **RPC Endpoint:** https://rpc.vinuchain.org/
 - **GitHub:** [VinuChain/vinuchain-lists](https://github.com/VinuChain/vinuchain-lists)
 
