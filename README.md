@@ -773,9 +773,26 @@ npm run validate
 # Run tests
 npm test
 
-# Check for security issues
-npm audit
+# Check for security issues: every dependency, dev ones included (the oracle
+# update workflows run dev dependencies with a signing key). Fails on any advisory not
+# accepted in scripts/accepted-advisories.json, and on an accepted one the audit no longer reports;
+# `npm audit` lists them all. CI runs it on every pull request and push to main; see
+# "Security audit failures" below.
+npm run audit:check
 ```
+
+**Security audit failures.** The "Audit dependencies" step fails `validate.yml`'s validate
+job when there is a new advisory against any dependency, dev ones included, on every pull
+request and push to `main` until it is handled, even a data-only change. It is not a required
+check (`release.yml` does not run it), so maintainers must not merge while it is red. It runs last, so the data checks
+still report. There is no scheduled run, so a new advisory first shows up on whichever pull
+request runs next. If it fails on your pull request:
+
+- **Exit 2** (`npm audit` gave no usable report, such as a registry outage): re-run the job.
+- **Exit 1** (an advisory not accepted, or an accepted one no longer reported): don't fix it
+  in an unrelated pull request. A maintainer fixes the dependency, or reviews the advisory and
+  records it in `scripts/accepted-advisories.json`, in a separate pull request; rebase onto it
+  once it merges.
 
 ### Test-Driven Development
 
@@ -846,7 +863,7 @@ console.log(`Validated ${projectCount} projects with ${contractCount} contracts`
     npm run test:all  # Validation + all tests
 
 - name: Security Audit
-  run: npm audit --audit-level=moderate
+  run: npm run audit:check  # any advisory not in scripts/accepted-advisories.json fails
 ```
 
 ---
@@ -981,15 +998,30 @@ deliberately not repeated here: the previous list duplicated package.json,
 fell silently behind it, and ended up naming a `chai` major the repo no longer
 used.
 
-**Dependency Status:** run `npm audit`. As of 2026-12-24 it reports 7 high-severity
-findings from one advisory, all dev-only (`npm audit --omit=dev` reports none): zod below 4.6.6,
-reached through hardhat (GHSA-mrhx-c7xc-m3w5), tracked in
-[#123](https://github.com/VinuChain/Vinuchain-Lists/issues/123). None is reachable
-from the published `@vinu/registry` package, which ships the registry data
-(`registry/`, `tokens/`, `contracts/`, `schemas/`), the generated ES modules
-and type declarations in `lib/`, `docs/consumers.md`, `THIRD_PARTY_NOTICES.md`
-and the licence texts (`LICENSE`, `LICENSES/`), with no runtime
-dependencies and no `scripts/`.
+**Dependency Status:** `npm audit` reports 7 high-severity findings from one advisory,
+accepted for dev-only tooling ([#123](https://github.com/VinuChain/Vinuchain-Lists/issues/123),
+`scripts/accepted-advisories.json`): zod below 4.6.6 (GHSA-mrhx-c7xc-m3w5), reached only
+through the hardhat 3 stack that runs the behavioural oracle tests. `npm run audit:check`
+fails on any other advisory, dev dependencies included. In CI the risk is a crafted input
+exhausting memory while zod validates it; here zod only validates hardhat's own config,
+which is the committed `tests/hardhat/hardhat.config.js`, and the oracle scripts load
+`ethers`, not hardhat or zod. None of it reaches the published `@vinu/registry` package,
+which ships the registry data (`registry/`, `tokens/`, `contracts/`, `schemas/`), the
+generated ES modules and type declarations in `lib/`, `docs/consumers.md`,
+`THIRD_PARTY_NOTICES.md` and the licence texts (`LICENSE`, `LICENSES/`), with no runtime
+dependencies and no `scripts/` (`npm audit --omit=dev` reports none).
+
+There is no fix to take yet: hardhat 3.25.0, its latest release, needs zod 3, and the
+newest zod 3 (3.25.76) is in the affected range. Forcing zod 4 with an npm `overrides`
+entry keeps the tests passing but breaks hardhat's config validation: a bad
+`hardhat.config` crashes with a `TypeError` instead of naming the bad fields.
+`tests/unit/dev-advisories.test.js` fails when `package-lock.json` no longer has the
+toolchain the advisory was accepted for (hardhat 3.25.0, zod 3.25.76, every copy
+dev-only), as a Dependabot bump would, or when a package outside the record's
+`reachedOnlyThrough` list depends on zod, so the advisory is checked again each time. The
+hardhat 2 line (`hardhat@2.30.0`) has no zod, but a clean install of it with its matching
+plugins reports 23 other vulnerable packages (18 low, 3 moderate, 2 high), and dropping hardhat
+would lose the 35 oracle behaviour tests.
 
 ---
 

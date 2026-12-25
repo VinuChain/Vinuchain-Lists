@@ -69,6 +69,15 @@ jobs:
             done
           ' sh {} +
 
+      # Last, and run even when a data check above failed, so a data PR always shows every
+      # data result. Every dependency, dev ones included (the oracle update workflows run them with a
+      # signing key): any advisory not accepted in scripts/accepted-advisories.json fails, and
+      # so does an accepted one the audit no longer reports. See "Security audit failures" in
+      # the README.
+      - name: Audit dependencies
+        if: ${{ !cancelled() }}
+        run: npm run audit:check
+
   test:
     name: Run Test Suite
     runs-on: ubuntu-latest
@@ -206,5 +215,5 @@ jobs:
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `❌ Validation or tests failed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha}). Please check the errors above and update your submission.`
+              body: `❌ Validation or tests failed at ${context.payload.pull_request.head.sha} (tested merge commit ${context.sha}). Please check the errors above and update your submission. If only "Audit dependencies" failed and this pull request doesn't change dependencies, your data is not the cause: see "Security audit failures" in the README.`
             })
