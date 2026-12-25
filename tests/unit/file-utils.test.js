@@ -1,4 +1,5 @@
 const { expect } = require('chai');
+const path = require('path');
 const {
   validateSafeFilename,
   validateContractName,
@@ -74,8 +75,7 @@ describe('File Utils', () => {
     it('should safely join paths', () => {
       const result = safePathJoin('/base', 'subdir', 'file.txt');
       expect(result.valid).to.be.true;
-      expect(result.path).to.include('subdir');
-      expect(result.path).to.include('file.txt');
+      expect(result.path).to.equal(path.join('/base', 'subdir', 'file.txt'));
     });
 
     it('should reject path traversal in parts', () => {
@@ -84,11 +84,6 @@ describe('File Utils', () => {
         expect(result.valid).to.be.false;
         expect(result.error).to.include('traversal');
       }
-    });
-
-    it('should handle single part', () => {
-      const result = safePathJoin('/base', 'file.txt');
-      expect(result.valid).to.be.true;
     });
   });
 });

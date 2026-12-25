@@ -32,16 +32,10 @@ describe('release workflow safety', () => {
     );
   });
 
-  it('ships the licence files in the release archive, and releases when they or a logo change', () => {
-    // Built twice: for the release, and again when the tag had to be replaced.
-    const archived = [...workflow.matchAll(/-cf - (.+) \\\r?\n/g)].map(m => m[1].split(' '));
-    expect(archived).to.have.length(2);
-    for (const paths of archived) {
-      expect(paths).to.deep.equal(['tokens', 'contracts', 'schemas', 'registry', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'LICENSES']);
-      for (const p of paths) expect(fs.existsSync(path.join(__dirname, '../..', p)), p).to.equal(true);
-    }
+  // What the archive holds is tested in release-archive.test.js.
+  it('releases when registry data, logos, licence files or the archive scripts change', () => {
     const gate = new RegExp(workflow.match(/grep -qE '(\^\(tokens[^']+)'/)[1]);
-    for (const p of ['tokens/a', 'registry/chains.json', 'assets/vc.png', 'assets/apps/vinuswap.png', 'assets/apps/x.jpg', 'assets/apps/x.jpeg', 'assets/apps/x.webp', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'LICENSES/GPL-3.0.txt']) {
+    for (const p of ['tokens/a', 'registry/chains.json', 'assets/vc.png', 'assets/apps/vinuswap.png', 'assets/apps/x.jpg', 'assets/apps/x.jpeg', 'assets/apps/x.webp', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'LICENSES/GPL-3.0.txt', 'scripts/release/archive-files.js']) {
       expect(gate.test(p), p).to.equal(true);
     }
     for (const p of ['README.md', 'assets/README.md', 'docs/LICENSE', 'LICENSE.md']) expect(gate.test(p), p).to.equal(false);

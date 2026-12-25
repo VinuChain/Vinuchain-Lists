@@ -19,6 +19,7 @@ const {
   toOracleAnswer,
   toOracleSourceTag,
 } = require('./update-vns-oracle');
+const { hideRpcUrl } = require('./utils/rpc-origin');
 const { walletFromKey } = require('./utils/wallet-from-key');
 const { legacyGeneration } = require('./package/load-registry');
 
@@ -339,7 +340,7 @@ async function deployedCodeHash(provider, address, label) {
       return await codeHashAt(provider, address, label);
     } catch (error) {
       if (attempt === 3) {
-        console.warn(`${label}: could not read the deployed code hash (${error.message}); recording no codeHash; run \`npm run capture:codehashes\` before \`npm run validate\``);
+        console.warn(`${label}: could not read the deployed code hash (${hideRpcUrl(error.message, RPC_URL)}); recording no codeHash; run \`npm run capture:codehashes\` before \`npm run validate\``);
         return undefined;
       }
       await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
@@ -1080,7 +1081,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch((error) => {
-    console.error(error instanceof Error ? error.message : error);
+    console.error(error instanceof Error ? hideRpcUrl(error.message, RPC_URL) : error);
     process.exitCode = 1;
   });
 }

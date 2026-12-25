@@ -279,6 +279,8 @@ describe('VinuUsdOracle (behavioural)', () => {
         initialAnswer: 50_000_000n,
         initialMaxChangeBps: 2000n,
       });
+      await expect(oracle.setLatestAnswer(60_000_001n, 'coingecko'))
+        .to.be.revertedWithCustomError(oracle, 'AnswerChangeTooLarge');
       await expect(oracle.setLatestAnswer(60_000_000n, 'coingecko')).to.not.revert(ethers);
       // Step further; now previous is 60M and 20% is 12M, so 72M is still allowed.
       await expect(oracle.setLatestAnswer(72_000_000n, 'coingecko')).to.not.revert(ethers);

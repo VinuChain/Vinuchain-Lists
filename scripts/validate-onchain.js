@@ -22,7 +22,6 @@ const { safeReadJSON } = require('./utils/safe-json');
 const { runOnchainChecks } = require('./validators/onchain-validator');
 
 function loadTokens(tokensDir) {
-  if (!fs.existsSync(tokensDir)) return [];
   return fs
     .readdirSync(tokensDir)
     .filter(d => d.startsWith('0x'))
@@ -33,13 +32,12 @@ function loadTokens(tokensDir) {
 }
 
 function loadContracts(contractsDir) {
-  if (!fs.existsSync(contractsDir)) return [];
   const out = [];
   for (const projectSlug of fs.readdirSync(contractsDir)) {
+    if (!fs.statSync(path.join(contractsDir, projectSlug)).isDirectory()) continue;
     const infoPath = path.join(contractsDir, projectSlug, 'info.json');
-    if (!fs.existsSync(infoPath)) continue;
     const info = safeReadJSON(infoPath);
-    if (!Array.isArray(info.contracts)) continue;
+    if (!Array.isArray(info.contracts)) throw new Error(`${projectSlug}: contracts must be an array`);
     for (const contract of info.contracts) {
       out.push({ projectSlug, contract });
     }
@@ -92,3 +90,5 @@ if (require.main === module) {
     process.exit(EXIT_CODES.FATAL_ERROR);
   });
 }
+
+module.exports = { loadTokens, loadContracts };

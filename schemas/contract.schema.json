@@ -99,7 +99,7 @@
           },
           "implCodeHash": {
             "type": "string",
-            "description": "Optional EIP-1967 implementation pin for proxy contracts: keccak256 of the implementation contract's runtime bytecode (eth_getCode on the address found at EIP-1967 slot 0x360894...). When present, the on-chain validator reads the implementation slot via eth_getStorageAt and hard-errors if the implementation's bytecode hash differs \u2014 catches an implementation upgrade or replacement without touching the proxy shell. Capture/refresh with `npm run capture:codehashes`.",
+            "description": "Implementation pin: required for an EIP-1967 proxy, absent otherwise. keccak256 of the implementation contract's runtime bytecode (eth_getCode on the address found at EIP-1967 slot 0x360894...). The on-chain validator reads the implementation slot via eth_getStorageAt and hard-errors if the implementation's bytecode hash differs \u2014 catches an implementation upgrade or replacement without touching the proxy shell. Capture/refresh with `npm run capture:codehashes`.",
             "pattern": "^0x[a-fA-F0-9]{64}$"
           },
           "type": {

@@ -3,8 +3,8 @@ name: Release
 # Builds an immutable, versioned distribution artifact so consumers can PIN a
 # release instead of reading a moving `main` (AUD-07). Produces:
 #   - vinuchain.tokenlist.json  (Uniswap-tokenlist format, logoURIs pinned to the tag)
-#   - vinuchain-lists-registry-<tag>.tar.gz  (tokens/ + contracts/ + schemas/ + registry/,
-#     with LICENSE, THIRD_PARTY_NOTICES.md and LICENSES/)
+#   - vinuchain-lists-registry-<tag>.tar.gz  (tokens/ + contracts/ + schemas/ + registry/ and
+#     the licence files, as listed by scripts/release/archive-files.js)
 #   - SHA256SUMS  (checksums of both artifacts)
 # all attached to a GitHub Release.
 #
@@ -167,10 +167,11 @@ jobs:
           # the JSON reader it depends on also determine the published artifact's
           # contents — a builder-only fix must not sit unreleased until some
           # unrelated data change happens along. The licence files are in the
-          # archive too, and the images in assets/ are the token list's own logo
-          # and the app logos, which are read at the release tag. Extend this list
-          # if the builder gains another local dependency.
-          if grep -qE '^(tokens|contracts|schemas|registry|LICENSES)/|^assets/.*\.(png|jpe?g|webp)$|^(LICENSE|THIRD_PARTY_NOTICES\.md)$|^scripts/build-tokenlist\.js$|^scripts/utils/safe-json\.js$' <<< "${CHANGED}"; then
+          # archive too, scripts/release/ builds it, and the images in assets/ are
+          # the token list's own logo and the app logos, which are read at the
+          # release tag. Extend this list if the builder gains another local
+          # dependency.
+          if grep -qE '^(tokens|contracts|schemas|registry|LICENSES|scripts/release)/|^assets/.*\.(png|jpe?g|webp)$|^(LICENSE|THIRD_PARTY_NOTICES\.md)$|^scripts/build-tokenlist\.js$|^scripts/utils/safe-json\.js$' <<< "${CHANGED}"; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
             echo "Release-relevant files changed; cutting a release."
           else
@@ -346,15 +347,11 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           # Pin the archive timestamp to the released commit's time so the same
-          # tag always rebuilds byte-identically. --sort=name gives a stable
-          # traversal order; --owner/--group/--numeric-owner strip UID/GID
-          # metadata; gzip -n suppresses the embedded filename+mtime header.
+          # tag always rebuilds byte-identically. bundle-registry.sh sorts the
+          # file list and fixes each entry's mode, owner and group; gzip -n
+          # leaves out the embedded file name and time.
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"
-          tar --sort=name \
-              --mtime="@${SOURCE_DATE_EPOCH}" \
-              --owner=0 --group=0 --numeric-owner \
-              -cf - tokens contracts schemas registry LICENSE THIRD_PARTY_NOTICES.md LICENSES \
-            | gzip -n > "dist/vinuchain-lists-registry-${TAG}.tar.gz"
+          bash scripts/release/bundle-registry.sh "dist/vinuchain-lists-registry-${TAG}.tar.gz"
 
       - name: Generate checksums
         if: steps.gate.outputs.proceed == 'true'
@@ -461,11 +458,7 @@ jobs:
             node scripts/build-tokenlist.js \
               --out dist/vinuchain.tokenlist.json \
               --ref "${CANDIDATE}"
-            tar --sort=name \
-                --mtime="@${SOURCE_DATE_EPOCH}" \
-                --owner=0 --group=0 --numeric-owner \
-                -cf - tokens contracts schemas registry LICENSE THIRD_PARTY_NOTICES.md LICENSES \
-              | gzip -n > "dist/vinuchain-lists-registry-${CANDIDATE}.tar.gz"
+            bash scripts/release/bundle-registry.sh "dist/vinuchain-lists-registry-${CANDIDATE}.tar.gz"
             (
               cd dist
               sha256sum vinuchain.tokenlist.json \

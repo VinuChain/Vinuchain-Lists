@@ -35,6 +35,7 @@ const { keccak256 } = require('ethers');
 
 const { EXIT_CODES, TESTNET_CHAIN_ID } = require('./utils/constants');
 const { safeReadJSON } = require('./utils/safe-json');
+const { hideRpcUrlInError } = require('./utils/rpc-origin');
 const {
   resolveCheckedRpc,
   EIP1967_IMPL_SLOT,
@@ -75,6 +76,7 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
     if (e && e.name === 'AbortError') {
       throw new Error(`${method} timed out after ${timeoutMs}ms`);
     }
+    hideRpcUrlInError(e, url);
     throw e;
   } finally {
     clearTimeout(timer);

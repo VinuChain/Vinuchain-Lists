@@ -19,6 +19,7 @@ const { loadRegistry, coingeckoIdFromUrl, ROOT } = require('../../scripts/packag
 const { bindingProblems, buildPackage, generateSources, lowerCamel } = require('../../scripts/package/build-package');
 const pv = require('../../scripts/validators/package-validator');
 const pkg = require('../../package.json');
+const lic = require('../helpers/licences');
 
 const clone = value => JSON.parse(JSON.stringify(value));
 
@@ -1760,6 +1761,42 @@ module.exports = fakeFetch;
       const linked = [...new Set(notices.match(/LICENSES\/[A-Za-z0-9.-]+\.txt/g))];
       expect(linked).to.have.length.of.at.least(3);
       for (const file of linked) expect(shipped.has(file), file).to.equal(true);
+
+      // Sources with no licence statement, or UNLICENSED, stay in the repo only; their ABIs ship.
+      for (const file of lic.EXCLUDED_SOURCES) {
+        expect(shipped.has(file), file).to.equal(false);
+        expect(shipped.has(file.replace(/\.sol$/, '_abi.json')), file).to.equal(true);
+      }
+      // The SFC build input embeds SFC.sol.
+      expect([...shipped].filter(f => f.startsWith('contracts/vinuchain/verification/'))).to.deep.equal([]);
+      // Nor does any shipped file embed an excluded source.
+      for (const file of shipped) {
+        const text = fs.readFileSync(path.join(ROOT, file), 'latin1');
+        for (const { marker, sources } of lic.CONTENT_MARKERS) {
+          expect(text.includes(marker), `${file} contains text of ${sources.join(', ')}`).to.equal(false);
+        }
+      }
+
+      // Every shipped source is either VinuChain's own (MIT, no row) or has a row in the package
+      // section, so a third-party file that nobody listed fails here.
+      const { packageRows, repoRows } = lic.noticeRows(ROOT);
+      const sources = [...shipped].filter(f => f.endsWith('.sol'));
+      for (const file of lic.OWN_SOURCES) expect(sources, `own source ${file}`).to.include(file);
+      for (const file of sources) {
+        if (lic.OWN_SOURCES.includes(file)) {
+          expect(lic.spdxOf(fs.readFileSync(path.join(ROOT, file), 'utf8')), file).to.equal('MIT');
+          expect(packageRows.has(file), `${file} is listed as own and has a row`).to.equal(false);
+        } else {
+          expect(packageRows.has(file), `${file} has no row in THIRD_PARTY_NOTICES.md`).to.equal(true);
+        }
+      }
+      expect(packageRows.has('contracts/vns/vns-port.patch'), 'vns-port.patch').to.equal(true);
+      // Package rows name shipped files; rows below the package section name files that exist and do not ship.
+      for (const row of packageRows) expect(shipped.has(row), `package row ${row}`).to.equal(true);
+      for (const row of repoRows) {
+        expect(fs.existsSync(path.join(ROOT, row)), `repository row ${row}`).to.equal(true);
+        expect([...shipped].some(f => f === row || f.startsWith(row.endsWith('/') ? row : `${row}/`)), `repository row ${row} ships`).to.equal(false);
+      }
     });
 
     it('type-checks a consumer: const ABIs and literal addresses', () => {

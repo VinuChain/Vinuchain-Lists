@@ -157,9 +157,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `THIRD_PARTY_NOTICES.md` and `LICENSES/` (shipped in the package): the origin and licence of
   third-party sources, starting with `StakerInfo.sol` (MIT, block42),
   `OptimizedTransparentUpgradeableProxy.sol` (MIT, hardhat-deploy) and `EntryPoint.sol`
-  (GPL-3.0), with the OpenZeppelin code in the first two credited. The repo's MIT licence does
-  not cover a file whose SPDX header names another licence; the remaining such files are tracked
-  in #146. The release archive carries both and `LICENSE`, and a change to them cuts a release.
+  (GPL-3.0), with the OpenZeppelin code in the first two credited. The repo's MIT licence is not
+  offered for the files listed there, nor for a file whose SPDX header names another licence.
+  The release archive carries both and `LICENSE`, and a change to them cuts a release.
 
 ### Changed
 
@@ -168,6 +168,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `https://www.vinunft.org`, `https://www.vitainu.org`, `https://vinuchain.vinuswap.org`), and
   the VinuHub token website is lower-case (`https://vinuhub.org`). A test keeps the earlier
   addresses, `www.vinuswap.org` and upper-case host names out.
+- `THIRD_PARTY_NOTICES.md` lists every source in the npm package whose SPDX line is not MIT or
+  that has none, and every third-party source: the VinuSwap files from Uniswap v3 (BUSL-1.1
+  parameters quoted unchanged, and GPL-2.0-or-later), WETH9 (from dapphub/ds-weth), BasePool
+  (from MYSO v1) and the other VinuFinance GPL-3.0 files, the VinuEarn pool (from PancakeSwap's
+  SmartChef), the VinuNFT files from Zang, the Base64 library, the OpenZeppelin code inlined in
+  VitaInu, and the ENS-derived VNS files, each compared with `@ensdomains/ens-contracts` 1.6.2
+  and 1.7.0. It also names the npm packages compiled into the VNS artifacts, which only the
+  release archive carries. `LICENSES/` adds the GPL-2.0, Uniswap v3-core BUSL-1.1, ENS, Zang,
+  OpenZeppelin (4.9 and 5.1), Base64, unruggable-gateways and two BSD-2-Clause (`@ensdomains/buffer`
+  and `@ensdomains/solsha1`) texts. Tests fail when a source in the package or the archive has no
+  row, is not on the list of VinuChain's own sources, and is not covered by the VNS build tree's
+  rule (MIT, or a listed file with no SPDX line).
+- `SFC.sol`, `NodeDriver.sol`, `NodeDriverAuth.sol`, `contracts/vinuchain/verification/` and
+  `EmergencyWithdrawal.sol` are not in the npm package; their ABIs are, and the files stay in
+  the repository.
+- The release archive (`vinuchain-lists-registry-<tag>.tar.gz`) leaves out sources whose
+  upstream licence isn't stated clearly: `contracts/vinuchain/SFC.sol`, `NodeDriver.sol`,
+  `NodeDriverAuth.sol`, `contracts/vinuchain/verification/`,
+  `contracts/vinufinance/EmergencyWithdrawal.sol`, and
+  `contracts/vns/source/contracts/utils/UniversalSigValidator.sol` with its artifacts and the
+  solc 0.8.26 build-info file that embeds it. It takes the files that
+  `scripts/release/archive-files.js` lists from git's index (what is committed, unless changes
+  are staged), has no folder entries, and gives every entry mode 0644, so the checksum no longer depends on the checkout's file modes or line endings.
+  A change to `scripts/release/` now cuts a release.
 - VinuSwap roles (`contractRoles`) resolve by contract name in each generation rather than by
   artifact, so a row with its own artifact still fills its role.
 - The on-chain checks accept only a whole, exact hex number as a chain ID, block number or
@@ -296,6 +320,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not on the issue, and no longer links to Discussions, which are off (#184).
 - URL checks reject every IP address, and local names written with a trailing dot or as a subdomain.
   Marketplace `url`, `logo` and `site` get the same URL checks.
+- Pull request CI runs `npm run validate:marketplace` as its own step.
+- `npm run validate` no longer warns about a missing SPDX line when the file has `//SPDX`, or about
+  `transfer()` when a file only declares a function of that name.
+- `npm run validate:onchain` fails on a missing `info.json` or a `contracts` field that isn't a list,
+  instead of skipping the project. The token list build refuses a version it can't parse, instead of
+  using 0.0.0.
+- Scripts keep RPC URLs out of their output.
 - The Solidity check needs a pragma and a declaration of exactly the contract's name, both outside
   comments: `PoolFactory` no longer counts as `Pool`.
 - `build:marketplace` fails on an unreadable `info.json` or missing, empty or unknown `networks`,

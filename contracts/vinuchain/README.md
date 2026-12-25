@@ -2,8 +2,13 @@
 
 `info.json` lists the core protocol contracts on mainnet (207) and testnet (206). This note
 says where each source file comes from and how each row was checked. For the SFC compiler
-settings and build files, see [`verification/README.md`](verification/README.md). Licences
+settings and build files, see
+[`verification/README.md`](https://github.com/VinuChain/Vinuchain-Lists/blob/main/contracts/vinuchain/verification/README.md). Licences
 of third-party sources are in [`THIRD_PARTY_NOTICES.md`](../../THIRD_PARTY_NOTICES.md).
+
+`SFC.sol`, `NodeDriver.sol`, `NodeDriverAuth.sol` and `verification/` are in the
+[repository](https://github.com/VinuChain/Vinuchain-Lists/tree/main/contracts/vinuchain) but not
+in the `@vinu/registry` npm package or the release archive; their ABIs are in all three.
 
 Every row's `codeHash` is the keccak256 of `eth_getCode` at its address, and
 `npm run validate:package:live` checks it against both chains. That command also checks that
@@ -13,8 +18,8 @@ every function selector in each row's ABI is in the deployed code.
 
 | File | Rows | Where it comes from | Match |
 |---|---|---|---|
-| `SFC.sol` | SFC 207 and 206 | This repo (cycle 165, see `verification/`) | `verification/` has the build settings, the runtime digest and how to rebuild it; same code hash on both chains |
-| `NodeDriver.sol`, `NodeDriverAuth.sol` | NodeDriver and NodeDriverAuth 207 | This repo | Pinned by `codeHash` and checked live; no rebuild is recorded here |
+| `SFC.sol` | SFC 207 and 206 | VinuChain's changes (cycle 165, see `verification/`) to the Solidity 0.5 SFC of [Fantom-foundation/opera-sfc](https://github.com/Fantom-foundation/opera-sfc) | `verification/` has the build settings, the runtime digest and how to rebuild it; same code hash on both chains |
+| `NodeDriver.sol`, `NodeDriverAuth.sol` | NodeDriver and NodeDriverAuth 207 | The flattened SFC source they were compiled from, based on the same Fantom SFC | Each file's header records its rebuild (solc 0.5.17, 200 runs, istanbul): the deployed code apart from the trailing metadata hash. Pinned by `codeHash` and checked live |
 | `StakerInfo.sol` | StakerInfo 207 `0xb914…877C`, 206 `0x6b39…112A` | [block42-blockchain-company/fantom-staker-info](https://github.com/block42-blockchain-company/fantom-staker-info) at commit `1b1484130ed3a54752cefeccf1b26623047787eb`, `smart-contract/contracts/StakerInfo.sol` and `Ownable.sol`. MIT License, Copyright (c) 2020 block42 Blockchain Company GmbH; the full notice is in the file. Ownable is inlined here; it comes from OpenZeppelin 2.5.1, MIT License, Copyright (c) 2016-2019 zOS Global Limited. | solc 0.5.17, optimizer off: the deployed code apart from the trailing metadata hash. The original build's file paths are not known, so no byte-for-byte match is claimed. |
 | `EntryPoint.sol` | EntryPoint 206 | `contracts/core/EntryPoint.sol` from eth-infinitism/account-abstraction v0.7.0 (also npm `@account-abstraction/contracts` 0.7.0), with OpenZeppelin 5.0.0. GPL-3.0, per the file's SPDX line and the upstream repository's `LICENSE`. | solc 0.8.23, 1,000,000 runs, viaIR, paris: byte for byte, metadata hash included, once the SenderCreator immutable is masked. The code hash is the same as the canonical EntryPoint v0.7 on Ethereum mainnet. There is no code at this address on VinuChain mainnet (207). |
 | `OptimizedTransparentUpgradeableProxy.sol` | Quota/Payback V1 proxies 206 `0x824B…9C5D` and 207 `0x1c42…cda6` | [wighawag/hardhat-deploy](https://github.com/wighawag/hardhat-deploy) `solc_0.7/proxy/OptimizedTransparentUpgradeableProxy.sol` at commit `ef1abc1e8bd909f7bc2381365bbe060de0b80e06`, byte for byte. MIT, Copyright (c) 2020 Ronan Sandford. Modified there from OpenZeppelin 3.2.1's `TransparentUpgradeableProxy.sol`, MIT, Copyright (c) 2016-2020 zOS Global Limited. | The two proxies have the same code hash; pinned and checked live |
