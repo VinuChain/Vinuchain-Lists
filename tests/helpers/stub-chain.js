@@ -1,0 +1,65 @@
+// Preloaded with `node -r` (after no-network.js) to run scripts/bootstrap-vns.js
+// against a fake chain with no connection: JSON-RPC answers come from the table
+// below, and `.env` reads return throwaway keys (never real ones), two per
+// network. The chain is STUB_CHAIN_ID (default 206, testnet; 207 is mainnet).
+// STUB_HIDE_STATE names a state file (e.g. deployment-mainnet.json) to treat as
+// absent, for a fresh run whether or not the real one exists; writing it throws.
+// gateways() answers STUB_GATEWAYS (JSON), default: the dead URL both testnet
+// providers hold, but only at the GatewayProvider recorded in the testnet state
+// file; asking any other address throws. STUB_NO_CODE=<address> answers
+// eth_getCode for that address with 0x, as if nothing were deployed there.
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { AbiCoder, JsonRpcProvider } = require('ethers');
+
+const throwaway = n => n.repeat(64);
+const readFileSync = fs.readFileSync;
+fs.readFileSync = function (file, ...rest) {
+  if (String(file).endsWith('.env')) {
+    return [
+      `VNS_NAMESPACE_ADMIN_KEY=0x${throwaway('1')}`,
+      `VNS_ORACLE_UPDATER_KEY=0x${throwaway('2')}`,
+      `VNS_MAINNET_NAMESPACE_ADMIN_KEY=0x${throwaway('3')}`,
+      `VNS_MAINNET_ORACLE_UPDATER_KEY=0x${throwaway('4')}`,
+    ].join('\n') + '\n';
+  }
+  return readFileSync.call(this, file, ...rest);
+};
+
+const hidden = process.env.STUB_HIDE_STATE;
+const isHidden = file => Boolean(hidden) && String(file).replace(/\\/g, '/').endsWith(`/contracts/vns/${hidden}`);
+const existsSync = fs.existsSync;
+fs.existsSync = function (file) {
+  return isHidden(file) ? false : existsSync.call(this, file);
+};
+const writeFileSync = fs.writeFileSync;
+fs.writeFileSync = function (file, ...rest) {
+  if (isHidden(file)) throw new Error(`STUB: write to hidden state file ${hidden}`);
+  return writeFileSync.call(this, file, ...rest);
+};
+
+const chainId = '0x' + Number(process.env.STUB_CHAIN_ID || 206).toString(16);
+const gateways = JSON.parse(process.env.STUB_GATEWAYS || '["https://offchain-resolver.vinuchain.org/"]');
+const GATEWAYS_SELECTOR = '0x093a86d3'; // gateways()
+const TESTNET_STATE = path.join(__dirname, '..', '..', 'contracts', 'vns', 'deployment-testnet-bootstrap.json');
+const provider = JSON.parse(readFileSync(TESTNET_STATE, 'utf8')).contracts.GatewayProvider.address;
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+function answer(method, params) {
+  switch (method) {
+    case 'eth_chainId': return chainId;
+    case 'eth_getBalance': return '0x0';
+    case 'eth_blockNumber': return '0x1';
+    case 'eth_getCode': return same(params[0], process.env.STUB_NO_CODE) ? '0x' : '0x6000';
+    case 'eth_call':
+      if (params[0].data.startsWith(GATEWAYS_SELECTOR) && same(params[0].to, provider)) return AbiCoder.defaultAbiCoder().encode(['string[]'], [gateways]);
+      throw new Error(`STUB: unexpected eth_call ${params[0].data.slice(0, 10)} to ${params[0].to}`);
+    default:
+      throw new Error(`STUB: unexpected ${method}`);
+  }
+}
+// ethers v6 sends every request through _send (single or batched payloads).
+JsonRpcProvider.prototype._send = async function (payload) {
+  const list = Array.isArray(payload) ? payload : [payload];
+  return list.map(p => ({ id: p.id, result: answer(p.method, p.params) }));
+};

@@ -72,7 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `contracts/vinuearn`: the four VinuEarn staking pools, with the `VinuEarnInitializable`
   source and ABI from VinuChain/VinuEarn.
 - `contracts/vns/ETHRegistrarControllerPrePause`: the registrar controller source and ABI
-  from before the F3 pause change, now the artifact of the three superseded testnet
+  from before the pause change, now the artifact of the three superseded testnet
   controllers (Legacy, Previous, Retired), whose deployed dispatchers match it exactly.
 - `contracts/vns/VinuUsdOraclePreCeiling` and `contracts/vns/ExponentialPremiumPriceOraclePreOwnable`:
   the sources and ABIs the testnet oracles were deployed with, now the artifacts of their rows.
@@ -137,6 +137,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The package's `license` field is now `SEE LICENSE IN THIRD_PARTY_NOTICES.md` (was `MIT`),
   because the package ships GPL-3.0 and third-party MIT sources next to the repo's own MIT
   content.
+- `scripts/bootstrap-vns.js` requires `--gateway-url` on both networks, repeated for more than one
+  entry: each the https URL of an ENSIP-21 batch gateway, checked as written (printable ASCII, no
+  spaces, backslashes, double quotes, commas, `#` or credentials, with the host written the way a
+  client reads it; two values a client reads as the same URL count as one, and a repeat is
+  refused), or `x-batch-gateway:true`. Without a usable list it stops before any RPC call, key
+  read or transaction. The old default, `https://offchain-resolver.vinuchain.org/`, has no DNS
+  record; both testnet `GatewayProvider` contracts still hold it (`contracts/vns/README.md`). A
+  resumed run whose `GatewayProvider` is already deployed stops unless that provider holds exactly
+  the given list. A flag given without a value, or in `--flag=value` form, is an error rather than
+  being misread or ignored, and so is an unknown flag, a stray argument, a single-value flag given
+  twice or a value starting with `-`. `--initial-answer` must be a whole number within the
+  oracle's bounds, and `--metadata-uri` an https URL checked the same way as a gateway URL, both
+  before any connection. Each URL must write its scheme once, with no empty host label, no host
+  name too long for DNS or with a character no host name can have, and no port 0. A resumed run
+  checks there is code at the recorded `GatewayProvider` before reading it, and refuses
+  `--initial-answer` once step 14 is done and `--metadata-uri` once step 16 is done, because it
+  would ignore them. Dry-run lines print list arguments as JSON.
 - The EIP-1967 implementation slot is read strictly by `validate:onchain`,
   `validate:package:live` and `npm run capture:codehashes` (`parseEip1967Slot`): only an all-zero
   slot means "not a proxy", and any other answer must be 32 bytes with the upper 12 zero. A short,
@@ -176,7 +193,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   running older code keeps the source it was deployed with. Before deploying a new controller it
   warns that the testnet `PublicResolver` trusts only the controller set in its constructor
   (#132).
-- Testnet `VNSRegistrarController` is the pause-enabled `0x67f98d…1695` (the F3 swap);
+- Testnet `VNSRegistrarController` is the pause-enabled `0x67f98d…1695` (the pause swap);
   `0x313b4C…Db14` is archived as `RetiredVNSRegistrarController`. The superseded testnet
   Quota proxy and `QuotaContract` are tagged `legacy-2024-04`.
 - Package renamed from `vinuchain-lists` to `@vinu/registry`; the published files no

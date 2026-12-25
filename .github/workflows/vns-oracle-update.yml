@@ -79,8 +79,7 @@ jobs:
       # therefore reports spot, not a TWAP. Forcing strict against that
       # guaranteed an outage while defending nothing. The gate now keys on
       # whether a real TWAP exists, so growing a pool's observation buffer
-      # re-arms it automatically. See vns-followups.md F1 and
-      # vns-oracle-update-mainnet.yml.
+      # re-arms it automatically. See vns-oracle-update-mainnet.yml.
       VNS_ORACLE_ALLOW_SINGLE_SOURCE: ${{ (github.event_name == 'schedule' || inputs.allow_single_source == true) && '1' || '0' }}
       # Source-disagreement cap. Default 500 bps (5%) is the steady-state
       # operating ceiling; expose as a `vars.VNS_ORACLE_MAX_DEVIATION_BPS`
