@@ -1,5 +1,7 @@
 const { expect } = require('chai');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const root = path.join(__dirname, '../..');
@@ -371,6 +373,198 @@ describe('computeSteppedAnswers recovery helper', () => {
       "VNS_ORACLE_STEP_RECOVERY: ${{ github.event_name == 'workflow_dispatch' && inputs.step_recovery == true && '1' || '0' }}",
     );
   });
+});
+
+describe('scheduled updates after a large price move (#161)', () => {
+  const {
+    isManualUpdate,
+    resolveExpectedOracleMaxAge,
+    toOracleSourceTag,
+    verifyOracleForUpdate,
+  } = require('../../scripts/update-vns-oracle');
+  const HOUR = 3600n;
+  const T = 1_798_000_000n;
+  const OWNER = '0xD77b037c1F6F8Eb0D21629C97F6E330a7816557e';
+
+  // updates: [hours before T, answer, source], oldest first. One update per
+  // 20,000 blocks, so reading a day of them takes more than one query.
+  function plan(updates, answer, options = {}) {
+    const events = updates.map(([hoursAgo, current, source = 'coingecko'], i) => ({
+      blockNumber: 1_000_000 + i * 20_000,
+      args: { current, source, updatedAt: T - BigInt(hoursAgo) * HOUR },
+    }));
+    const last = events.at(-1).args;
+    let eventReads = 0;
+    const oracle = {
+      getAddress: async () => OWNER,
+      owner: async () => OWNER,
+      decimals: async () => 8n,
+      description: async () => 'VC / USD',
+      version: async () => 1n,
+      maxAge: async () => resolveExpectedOracleMaxAge(),
+      minAnswer: async () => 1000n,
+      maxAnswer: async () => 1_000_000n,
+      maxChangeBps: async () => 2000n,
+      latestStoredAnswer: async () => options.stored ?? last.current,
+      updatedAt: async () => last.updatedAt,
+      queryFilter: async (name, from, to) => {
+        eventReads += 1;
+        return events.filter((e) => e.blockNumber >= from && e.blockNumber <= to);
+      },
+    };
+    const provider = {
+      getCode: async () => '0x01',
+      getBlockNumber: async () => events.at(-1).blockNumber + 10,
+    };
+    return verifyOracleForUpdate(provider, { getAddress: async () => OWNER }, oracle, answer, {
+      scheduled: true,
+      chainId: 206,
+      source: 'coingecko',
+      ...options,
+    }).then(
+      ({ steps }) => ({ steps, eventReads }),
+      (error) => ({ error: error.message, advice: error.advice, eventReads }),
+    );
+  }
+
+  it('takes one step of at most 20% towards the market, and never past it', async () => {
+    const day = [[30, 20_000n], [1, 20_000n]];
+    expect((await plan(day, 39_000n)).steps).to.deep.equal([24_000n]);
+    expect((await plan(day, 11_000n)).steps).to.deep.equal([16_000n]);
+    expect((await plan(day, 23_000n)).steps).to.deep.equal([23_000n]);
+    // 24,001 is 2000 bps away once rounded down, but the contract rejects it.
+    expect((await plan(day, 24_001n)).steps).to.deep.equal([24_000n]);
+  });
+
+  it('never steps towards a price that is not from CoinGecko, by hand either', async () => {
+    const day = [[30, 20_000n], [1, 20_000n]];
+    for (const options of [{}, { scheduled: false, stepRecovery: true }]) {
+      const result = await plan(day, 39_000n, { source: 'v3-spot', ...options });
+      expect(result.error).to.match(/v3-spot, not CoinGecko/);
+      expect(result.advice).to.match(/continue when it is back/).and.not.match(/step_recovery/);
+    }
+  });
+
+  it('stops for a person past 2x in 24 hours, however small the last move is', async () => {
+    const up = [[30, 20_000n], [3, 24_000n], [2, 28_800n], [1, 34_560n]];
+    expect((await plan(up, 40_000n)).steps).to.deep.equal([40_000n]);
+    const doubled = await plan(up, 40_001n);
+    expect(doubled.error).to.match(/more than 2x away .* \(20000-34560\)/);
+    expect(doubled.advice).to.match(/person has to check the VC price/);
+
+    const down = [[30, 20_000n], [3, 16_000n], [2, 12_800n]];
+    expect((await plan(down, 10_300n)).steps).to.deep.equal([10_300n]);
+    expect((await plan([...down, [1, 10_300n]], 9_999n)).error).to.match(/more than 2x away/);
+  });
+
+  it('counts 24 hours back from the last update, so waiting does not lift the limit', async () => {
+    const stopped = [[100, 20_000n], [73, 24_000n], [72, 28_800n], [71, 34_560n]];
+    expect((await plan(stopped, 60_000n)).error).to.match(/more than 2x away/);
+    // Moves older than that no longer count.
+    const old = [[60, 20_000n], [50, 24_000n], [40, 28_800n], [1, 34_560n]];
+    expect((await plan(old, 60_000n)).steps).to.deep.equal([41_472n]);
+  });
+
+  it('starts the limit again from an update a person sent', async () => {
+    const tag = toOracleSourceTag('coingecko', true);
+    const recovered = [[30, 20_000n], [3, 20_000n], [2, 41_472n, tag], [1, 49_766n, tag]];
+    expect((await plan(recovered, 59_000n)).steps).to.deep.equal([59_000n]);
+    expect(
+      Buffer.byteLength(
+        toOracleSourceTag('coingecko (pool advisory: deviation exceeded cap)', true),
+        'utf8',
+      ),
+    ).to.be.at.most(32);
+  });
+
+  it('refuses when the events do not account for the stored answer', async () => {
+    const result = await plan([[30, 20_000n], [1, 20_000n]], 20_100n, { stored: 20_050n });
+    expect(result.error).to.match(/don't match its stored answer/);
+  });
+
+  it('never applies outside testnet, whatever the workflow sets', async () => {
+    for (const chainId of [205, 207]) {
+      const day = [[30, 20_000n], [1, 20_000n]];
+      const large = await plan(day, 39_000n, { chainId });
+      expect(large.error).to.equal('Answer update deviation 9500 bps exceeds 2000');
+      expect(large.eventReads).to.equal(0);
+      expect((await plan(day, 23_000n, { chainId })).steps).to.deep.equal([23_000n]);
+    }
+  });
+
+  it('tags only updates a person sends on testnet, going by the run that started them', () => {
+    expect(isManualUpdate(206, false)).to.equal(true);
+    expect(isManualUpdate(206, true)).to.equal(false);
+    expect(isManualUpdate(207, false)).to.equal(false);
+    expect(read('.github/workflows/vns-oracle-update.yml')).to.include(
+      "VNS_ORACLE_SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '0' }}",
+    );
+  });
+});
+
+describe('a malformed private key', () => {
+  const key = '1234567890abcdef'.repeat(4);
+  const malformed = [`${key} `, `${key.slice(0, -1)}g`, key.slice(1), `0x${key}\n`, 'not a key'];
+
+  // Any 8 characters in a row count as showing the key.
+  function expectHidden(output, value) {
+    for (let i = 0; i + 8 <= value.length; i++) {
+      expect(output).to.not.include(value.slice(i, i + 8));
+    }
+  }
+
+  it('is never part of the error, its stack or its cause', () => {
+    const { walletFromKey } = require('../../scripts/utils/wallet-from-key');
+    expect(walletFromKey('KEY', key).address).to.match(/^0x[0-9a-fA-F]{40}$/);
+    for (const value of malformed) {
+      let error;
+      try {
+        walletFromKey('KEY', value);
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error.message).to.match(/^KEY is not a valid private key/);
+      expect(error.cause).to.equal(undefined);
+      expectHidden(error.stack, value);
+    }
+  });
+
+  // The RPC is a closed port, so a script that called it first would fail in another way.
+  for (const [script, ...args] of [
+    ['update-vns-oracle.js', '--send'],
+    ['transfer-vns-ownership.js', '--send', `--new-owner=0x${'11'.repeat(20)}`],
+    ['lock-vinu-root.js'],
+    ['deploy-vns-oracle-stack.js'],
+  ]) {
+    it(`stops ${script} before any RPC call and is never printed`, function () {
+      this.timeout(20_000);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vns-key-'));
+      try {
+        const summary = path.join(dir, 'summary.md');
+        fs.writeFileSync(summary, '');
+        const run = spawnSync(process.execPath, [`scripts/${script}`, ...args], {
+          cwd: root,
+          encoding: 'utf8',
+          timeout: 15_000,
+          env: {
+            ...process.env,
+            GITHUB_STEP_SUMMARY: summary,
+            VNS_DEPLOYER_PRIVATE_KEY: malformed[1],
+            VNS_ORACLE_PRIVATE_KEY: malformed[1],
+            VNS_ORACLE_RPC_URL: 'http://127.0.0.1:1',
+            VNS_ORACLE_RPC_URLS: 'http://127.0.0.1:1',
+            VNS_PRICE_RPC_URLS: 'http://127.0.0.1:1',
+          },
+        });
+        const output = `${run.stdout}${run.stderr}${fs.readFileSync(summary, 'utf8')}`;
+        expect(run.status).to.equal(1);
+        expect(output).to.include('is not a valid private key');
+        expectHidden(output, malformed[1]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 });
 
 describe('VNS oracle health check script', () => {

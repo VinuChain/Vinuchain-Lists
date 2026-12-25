@@ -19,6 +19,7 @@ const {
   toOracleAnswer,
   toOracleSourceTag,
 } = require('./update-vns-oracle');
+const { walletFromKey } = require('./utils/wallet-from-key');
 const { legacyGeneration } = require('./package/load-registry');
 
 const DEPLOYMENT_PATH = path.join(__dirname, '../contracts/vns/deployment-testnet.json');
@@ -550,6 +551,10 @@ async function main() {
   const deployment = readJson(DEPLOYMENT_PATH);
   const info = readJson(INFO_PATH);
   const provider = new JsonRpcProvider(RPC_URL);
+  // Before the first RPC call, so that a malformed key stops the run at once.
+  const signer = PRIVATE_KEY
+    ? walletFromKey('The deployer key', PRIVATE_KEY, provider)
+    : Wallet.createRandom();
   const targetChainId = await assertChain(provider, EXPECTED_CHAIN_ID, 'target oracle');
   const price = await resolveVnsOraclePrice();
   const answer = toOracleAnswer(price.usd);
@@ -622,7 +627,6 @@ async function main() {
     throw new Error('Set VNS_DEPLOYER_PRIVATE_KEY, VNS_ORACLE_PRIVATE_KEY, or PRIVATE_TEST');
   }
 
-  const signer = PRIVATE_KEY ? new Wallet(PRIVATE_KEY, provider) : Wallet.createRandom();
   const deployer = await signer.getAddress();
   const balance = PRIVATE_KEY ? await provider.getBalance(deployer) : 0n;
 

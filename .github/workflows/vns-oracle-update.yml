@@ -26,6 +26,11 @@ on:
         required: false
         default: false
         type: boolean
+      test_alert:
+        description: 'Fail on purpose before anything is sent, to test the failure alert'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: vns-oracle-update
@@ -35,7 +40,7 @@ jobs:
   update:
     name: Update oracle
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     # Required reviewers + secret scoping live on the `vns-oracle-prod`
     # GitHub Environment. The repo admin must create this environment
     # manually under Settings -> Environments and attach the
@@ -63,7 +68,8 @@ jobs:
       # Ordered comma/newline/space-separated RPC fallbacks. The updater
       # health-checks each endpoint with chainId + blockNumber before using it,
       # so operators can add a temporary chain-206 fallback without a code
-      # deploy when the official testnet ELB is unavailable.
+      # deploy when the official testnet ELB is unavailable. Actions prints these
+      # variables in the public log, so never use a URL that contains a key.
       VNS_ORACLE_RPC_URLS: ${{ vars.VNS_ORACLE_RPC_URLS || vars.VNS_ORACLE_RPC_URL || 'https://testnet-rpc.vinuchain.org' }}
       VNS_PRICE_RPC_URLS: ${{ vars.VNS_PRICE_RPC_URLS || vars.VNS_PRICE_RPC_URL || 'https://rpc.vinuchain.org' }}
       # Testnet posture: the VinuSwap V3 TWAP cross-check is ADVISORY here (thin
@@ -81,6 +87,9 @@ jobs:
       # whether a real TWAP exists, so growing a pool's observation buffer
       # re-arms it automatically. See vns-oracle-update-mainnet.yml.
       VNS_ORACLE_ALLOW_SINGLE_SOURCE: ${{ (github.event_name == 'schedule' || inputs.allow_single_source == true) && '1' || '0' }}
+      # Scheduled runs move at most one step of 20% per run, and at most 2x in
+      # 24 hours; past that the run fails and waits for a person (#161).
+      VNS_ORACLE_SCHEDULED: ${{ github.event_name == 'schedule' && '1' || '0' }}
       # Source-disagreement cap. Default 500 bps (5%) is the steady-state
       # operating ceiling; expose as a `vars.VNS_ORACLE_MAX_DEVIATION_BPS`
       # repo variable so operators can widen it during thin-pool TWAP
@@ -97,42 +106,56 @@ jobs:
       - name: Setup Node.js
         # actions/setup-node@v7.2.0 — pinned by commit SHA (see above).
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        timeout-minutes: 2
         with:
           node-version: '24'
           cache: 'npm'
 
+      # From setup-node on, every step has its own timeout, and together they stay
+      # below the job's, because a job timeout would skip the alert.
       - name: Install dependencies
+        timeout-minutes: 5
         run: npm ci
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
 
+      - name: Fail on purpose (alert test)
+        if: inputs.test_alert == true
+        run: |
+          echo 'This run failed on purpose, to test the failure alert. Nothing was sent.' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      # 6 minutes: ethers waits up to 5 for an RPC that hangs, and the script can
+      # then go on with CoinGecko alone.
       - name: Dry-run price resolution
+        timeout-minutes: 6
         run: npm run vns:oracle:dry-run
 
       - name: Submit oracle update
         if: github.event_name == 'schedule' || inputs.mode == 'send'
+        timeout-minutes: 9
         env:
           VNS_ORACLE_PRIVATE_KEY: ${{ secrets.VNS_ORACLE_PRIVATE_KEY }}
           VNS_ORACLE_STEP_RECOVERY: ${{ github.event_name == 'workflow_dispatch' && inputs.step_recovery == true && '1' || '0' }}
         run: npm run vns:oracle:update
 
-      - name: Report failure (deduped GH issue)
-        if: failure()
+      # continue-on-error: a problem with the alert must not change the result of
+      # the run. The script reports it in the run summary, except when the checkout
+      # failed, because the script is then missing too. A failed manual dry run
+      # alerts nobody: no update was due, and the person who started it sees it.
+      - name: Alert a person after a failure
+        if: failure() && (github.event_name == 'schedule' || inputs.mode == 'send' || inputs.test_alert == true)
+        continue-on-error: true
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          # Dedup: if there's already an open issue with the same label, just
-          # comment on it instead of creating a new one. Three consecutive
-          # failures will accumulate three comments on the same issue, which
-          # gives operators a single page to track the incident.
-          LABEL='oracle-cron-failure'
-          gh label create "$LABEL" --color B60205 --description 'VNS oracle update workflow failed' --force >/dev/null 2>&1 || true
-          OPEN_ISSUE=$(gh issue list --state open --label "$LABEL" --limit 1 --json number --jq '.[0].number' || echo '')
-          RUN_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          BODY=$(printf 'Workflow run failed at %s.\n\n- Run: %s\n- Trigger: %s\n- Attempt: %s\n\nThe runbook is in VinuChain-Docs/technical-docs/smart-contracts/vinuchain-name-service.md "Oracle refresh runbook".' \
-                       "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$RUN_URL" "${{ github.event_name }}" "${{ github.run_attempt }}")
-          if [ -n "$OPEN_ISSUE" ]; then
-            gh issue comment "$OPEN_ISSUE" --body "$BODY"
-          else
-            gh issue create --title 'VNS oracle update workflow failed' --label "$LABEL" --body "$BODY"
-          fi
+          VNS_ORACLE_ALERT_ASSIGNEE: ${{ vars.VNS_ORACLE_ALERT_ASSIGNEE }}
+        run: node scripts/vns-oracle-alert.js failure
+
+      - name: Close the alert after a successful update
+        if: success() && (github.event_name == 'schedule' || inputs.mode == 'send')
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/vns-oracle-alert.js success

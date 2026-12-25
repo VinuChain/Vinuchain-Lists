@@ -160,9 +160,49 @@ vinuchain.org until the full stack is reviewed and approved for public launch.
 every hour at 17 minutes past the hour. The scheduled run performs the
 same guarded price resolution and then submits
 `VinuUsdOracle.setLatestAnswer(...)` using the `VNS_ORACLE_PRIVATE_KEY`
-repository secret. Manual workflow dispatch defaults to dry-run mode, with an
-explicit send mode and a separate emergency-only single-source flag if
-CoinGecko or the guarded pool fallback is unavailable.
+secret of the `vns-oracle-prod` environment. Manual workflow dispatch defaults
+to dry-run mode, with an explicit send mode and a separate emergency-only
+single-source flag if CoinGecko or the guarded pool fallback is unavailable.
+
+If the market is more than 20% away from the stored price, a scheduled testnet
+run takes one step of at most 20% towards CoinGecko's price, and the next run
+continues. Scheduled updates can at most double or halve the price in 24 hours,
+counted from the oracle's `AnswerUpdated` events. Past that, the run fails and
+its summary says what a person has to check. A move over 20% that isn't priced
+by CoinGecko also fails, by hand too, until CoinGecko is back.
+An update sent by hand is stored with `+manual` in `source`, and the limit
+starts again from it. On mainnet, any move over 20% stops the update.
+
+#### When an update fails
+
+**Who is told.** The first failed testnet run opens a GitHub issue in this
+repository and assigns it to the account in the repository variable
+`VNS_ORACLE_ALERT_ASSIGNEE`, which GitHub then notifies. If the variable is
+empty or the account can't be assigned, the issue is still opened and the run's
+summary says that nobody was assigned. While updates keep failing, the issue
+gets a reminder after 12 quiet hours, and each failed run tries again to assign
+someone if nobody is. The next successful update closes it. The assignee's name
+is public. Choose an account with write access or a member of the organization;
+GitHub may not be able to assign others. A failed manual dry run opens no issue.
+
+To test this, run the workflow by hand with `test_alert`. It fails before
+anything is sent.
+
+**What to check before sending an update by hand:**
+
+1. Read the error in the failed run's summary or log. If CoinGecko or an RPC is down,
+   wait: the next scheduled run tries again.
+2. If the run stopped at the 24-hour limit, compare CoinGecko's VC price with at
+   least one other source, such as an exchange. A large move should have an
+   explanation.
+3. If the price is wrong, send nothing. The oracle's price expires at
+   `updatedAt() + maxAge()`, and registrations and renewals then stop until a
+   good update. That is safer than registering names at a wrong price.
+4. If the price is right, run the workflow with `mode: send` and
+   `step_recovery: true`. The 24-hour limit then starts again from that update,
+   so check the price first. If the pools can't be read, or for a very large
+   move, see the [Oracle refresh runbook](https://github.com/VinuChain/VinuChain-Docs/blob/Main/technical-docs/smart-contracts/vinuchain-name-service.md#oracle-refresh-runbook)
+   for `allow_single_source` and the limit of five steps per run.
 
 The VNS port patch is recorded in `vns-port.patch`. It changes the ENS `.eth`
 constants, DNS wire-name helpers, and price-oracle USD-curve labels in:

@@ -20,7 +20,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { Contract, JsonRpcProvider, Wallet } = require('ethers');
+const { Contract, JsonRpcProvider } = require('ethers');
+const { walletFromKey } = require('./utils/wallet-from-key');
 
 const RPC_URL =
   process.env.VNS_ORACLE_RPC_URL ||
@@ -70,6 +71,10 @@ async function main() {
   }
 
   const provider = new JsonRpcProvider(RPC_URL);
+  // Before the first RPC call, so that a malformed key stops the run at once.
+  const signer = PRIVATE_KEY
+    ? walletFromKey('VNS_ORACLE_PRIVATE_KEY', PRIVATE_KEY, provider)
+    : null;
   const network = await provider.getNetwork();
   if (Number(network.chainId) !== EXPECTED_CHAIN_ID) {
     throw new Error(
@@ -101,8 +106,7 @@ async function main() {
     log('info', 'dry-run: would broadcast Root.lock(labelhashVinu)', {
       hint: 'pass --send AND set LOCK_VINU_CONFIRM=YES to broadcast',
     });
-    if (!PRIVATE_KEY) return;
-    const signer = new Wallet(PRIVATE_KEY, provider);
+    if (!signer) return;
     if (
       signer.address.toLowerCase() !== String(currentOwner).toLowerCase()
     ) {
@@ -123,10 +127,9 @@ async function main() {
       'refusing to broadcast without LOCK_VINU_CONFIRM=YES in env',
     );
   }
-  if (!PRIVATE_KEY) {
+  if (!signer) {
     throw new Error('VNS_ORACLE_PRIVATE_KEY required to broadcast');
   }
-  const signer = new Wallet(PRIVATE_KEY, provider);
   if (signer.address.toLowerCase() !== String(currentOwner).toLowerCase()) {
     throw new Error(
       `signer ${signer.address} != Root.owner() ${currentOwner}`,
