@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/VinuChain/vinuchain-lists/schemas/labels.schema.json",
   "title": "Address labels",
-  "description": "Names for VinuChain addresses that are not tokens or contract rows on the same chain, such as a project's wallet (labels/labels.json). A label is not a verification: it names an address so apps and explorers can show who uses it. Kept out of the npm package for now.",
+  "description": "Names for VinuChain addresses that are not tokens, contract rows or VinuSwap pools on the same chain, such as a project's wallet (labels/labels.json). A label is not a verification: it names an address so apps and explorers can show who uses it. Kept out of the npm package for now.",
   "type": "object",
   "required": ["labels"],
   "additionalProperties": false,

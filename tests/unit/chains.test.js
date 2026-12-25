@@ -26,6 +26,7 @@ const names = entry => ({
 });
 
 describe('registry/chains.json (#134)', function () {
+  this.timeout(20_000); // some tests compile every schema, over 2 seconds on a busy machine
   const model = loadRegistry(ROOT);
   const chain = id => model.chains.find(c => c.id === id);
   // An ethereum-lists entry's explorer is the one in the cached copy or the registry's own site.
@@ -213,16 +214,22 @@ describe('registry/chains.json (#134)', function () {
     this.timeout(60_000);
     const { spawnSync } = require('child_process');
     const preload = path.join(os.tmpdir(), `vinu-fake-net-${process.pid}.js`);
-    fs.writeFileSync(preload, `globalThis.fetch = async (url, init) => {
+    fs.writeFileSync(preload, `const { AbiCoder, id } = require(${JSON.stringify(require.resolve('ethers'))});
+const zero = '0x' + '0'.repeat(64);
+const aggregate3 = id('aggregate3((address,bool,bytes)[])').slice(0, 10);
+globalThis.fetch = async (url, init) => {
   url = String(url);
   if (init.method === 'GET') {
     if (url === 'https://mainnet.vinuexplorer.org/') return { status: 301, headers: new Map([['location', 'https://example.org/']]), text: async () => '' };
     const body = url.endsWith('coinsupply') ? '1' : url.endsWith('/stats') ? '{}' : '<html></html>';
     return { status: 200, headers: new Map(), text: async () => body };
   }
-  const { method } = JSON.parse(init.body);
-  const result = method === 'eth_chainId' ? (url.includes('testnet') ? '0xce' : '0xcf')
-    : method === 'eth_getCode' ? '0x6000' : '0x' + '0'.repeat(64);
+  const { method, params } = JSON.parse(init.body);
+  // Multicall3 (the VinuSwap pool reads): one zero word for each inner call.
+  const multicall = method === 'eth_call' && params[0].data.startsWith(aggregate3) && AbiCoder.defaultAbiCoder().encode(['(bool,bytes)[]'],
+    [AbiCoder.defaultAbiCoder().decode(['(address,bool,bytes)[]'], '0x' + params[0].data.slice(10))[0].map(() => [true, zero])]);
+  const result = multicall || (method === 'eth_chainId' ? (url.includes('testnet') ? '0xce' : '0xcf')
+    : method === 'eth_getCode' ? '0x6000' : zero);
   return { ok: true, status: 200, headers: new Map(), text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) };
 };
 `);
@@ -234,6 +241,7 @@ describe('registry/chains.json (#134)', function () {
       const result = spawnSync(process.execPath, ['-r', preload, path.join(ROOT, 'scripts', 'validate-package.js'), '--live'], { cwd: ROOT, encoding: 'utf8', env });
       expect(result.status, result.stderr).to.equal(1);
       expect(result.stderr).to.include('FAIL chain 207 explorer https://mainnet.vinuexplorer.org/: answered 301 (redirect to https://example.org/), expected 200 with no redirect');
+      expect(result.stderr).to.match(/FAIL vinuswap pool 0x\w+ \(current\): factory\(\) is 0x0{40}, not the current factory/);
       expect(result.stdout).to.include('ok   chain 206 explorer https://testnet.vinuexplorer.org/api/v2/stats (200, a JSON object)');
     } finally {
       fs.rmSync(preload, { force: true });

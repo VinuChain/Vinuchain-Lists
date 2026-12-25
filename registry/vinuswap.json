@@ -10,6 +10,11 @@
     "quoter": "VinuSwapQuoter"
   },
   "poolInitCodeHash": "0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e",
+  "poolInitCodeHashes": {
+    "current": "0xe8b892178c932bab07f2a26456a3a5e2c79d3301113659dc834ca80e3ea3596e",
+    "legacy-2024-09": "0x874bcfe44dae21f829cadfec2e5f9ad62e3b7c1f3a8d32f3c244a297fe608164",
+    "legacy-2024-06": "0x21129fe2f5e0814a1bf0c6f700d9bdb92a673e24e7e0ca8d2ac85eb94362052e"
+  },
   "feeTiers": [
     {
       "fee": 500,

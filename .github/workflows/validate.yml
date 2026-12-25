@@ -47,7 +47,8 @@ jobs:
 
       # What the @vinu/registry package exports: schemas for registry/*.json and labels,
       # EIP-55 checksums, duplicate symbol/address pairs, strict ABI parsing,
-      # each chain's explorer API bases and native logo, the apps list, address labels.
+      # each chain's explorer API bases and native logo, the apps list, address labels,
+      # VinuSwap pools and pool init code hashes.
       - name: Validate package exports
         run: npm run validate:package
 
@@ -134,8 +135,10 @@ jobs:
       # tokens/pools, the Controller's live fee-tier tick spacings, and, for
       # mainnet (207) and testnet (206) contract rows, code hashes and each ABI's
       # function selectors against the constants the deployed code pushes (a
-      # linear scan; any missing selector fails). Then each chain's explorer site
-      # and APIs. A labelled mainnet account must have no code. A testnet outage is a warning.
+      # linear scan; any missing selector fails). The listed VinuSwap pools are read
+      # through Multicall3, and an unlisted pool of two registry tokens is a warning.
+      # A labelled mainnet account must have no code. Then each chain's explorer site
+      # and APIs. A testnet outage is a warning.
       - name: Run package live check
         run: npm run validate:package:live
         env:

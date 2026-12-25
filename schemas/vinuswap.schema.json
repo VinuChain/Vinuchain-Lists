@@ -4,7 +4,7 @@
   "title": "VinuSwap protocol constants",
   "description": "VinuSwap fee tiers, tick spacings per contract generation, the role map from app keys to contracts/vinuswap/info.json names, and the pool blacklist (registry/vinuswap.json).",
   "type": "object",
-  "required": ["chainId", "contractRoles", "poolInitCodeHash", "feeTiers", "poolBlacklist"],
+  "required": ["chainId", "contractRoles", "poolInitCodeHash", "poolInitCodeHashes", "feeTiers", "poolBlacklist"],
   "additionalProperties": false,
   "definitions": {
     "generation": { "type": "string", "pattern": "^(current|legacy-[0-9]{4}-(0[1-9]|1[0-2]))$" }
@@ -22,6 +22,13 @@
       "type": "string",
       "description": "keccak256 of the pool creation code the CURRENT factory deploys; used to derive pool addresses with CREATE2. Legacy factories use different pool bytecode.",
       "pattern": "^0x[a-fA-F0-9]{64}$"
+    },
+    "poolInitCodeHashes": {
+      "type": "object",
+      "description": "keccak256 of the pool creation code each generation's factory deploys, keyed by generation; CREATE2 pool addresses need the hash of the factory that created the pool. 'current' must equal poolInitCodeHash.",
+      "propertyNames": { "$ref": "#/definitions/generation" },
+      "required": ["current"],
+      "additionalProperties": { "type": "string", "pattern": "^0x[a-fA-F0-9]{64}$" }
     },
     "feeTiers": {
       "type": "array",
