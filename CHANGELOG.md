@@ -293,6 +293,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When testnet VNS oracle updates fail, the workflow opens one issue per outage, assigns it to the
   account in the `VNS_ORACLE_ALERT_ASSIGNEE` repository variable, and closes it after the next
   successful update. It used to add a comment to a single unassigned issue on every failure (#161).
+- A new scheduled workflow, `vns-oracle-watch.yml`, raises the same alert when no testnet update has
+  arrived for half of the price's lifetime, or when it can't read the oracle after 4 tries over 3
+  minutes. The issue names the reason, and a new reason is added to it at once (#164).
 - On both networks, a VNS oracle update that has finished now exits even if an RPC has stopped
   answering, RPC URLs are hidden in its errors, and a failed update writes its error to the run
   summary (#161).
@@ -338,9 +341,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was moved while some contract has another owner. It refuses unknown arguments and `--targets`, and
   `--send` without a key, and shows the contracts before it asks for confirmation. The dry-run
   estimate now works.
-- A new scheduled workflow, `vns-oracle-watch.yml`, raises the same alert when no testnet update has
-  arrived for half of the price's lifetime, or when it can't read the oracle after 4 tries over 3
-  minutes. The issue names the reason, and a new reason is added to it at once (#164).
 
 ### Removed
 

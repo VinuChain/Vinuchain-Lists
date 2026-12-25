@@ -224,7 +224,7 @@ a member of the organization; GitHub may not be able to assign others. A failed
 manual dry run opens no issue.
 
 **When no update runs at all.** GitHub can skip scheduled runs, and then nothing
-fails. `.github/workflows/vns-oracle-watch.yml` checks the oracle every hour and
+fails. `.github/workflows/vns-oracle-watch.yml` is scheduled every hour and
 raises the same alert once half of the price's lifetime has passed without an
 update. If the issue says so, check that the updater's workflow is enabled, then
 run it by hand with `mode: send` (the default sends nothing), after the checks
@@ -232,7 +232,10 @@ at the end of this section. If the watch can't read the oracle, it tries 4 times
 over 3 minutes, on each configured RPC in turn. Only then does it raise the
 alert, and the issue says that the price may or may not be up to date.
 
-**Known limits.** Neither workflow can tell anyone about:
+**Known limits.** GitHub skips many of the watch's own runs too
+([#158](https://github.com/VinuChain/Vinuchain-Lists/issues/158)), so the alert
+can come hours late, even after the price has expired. And neither workflow can
+tell anyone about:
 
 * a GitHub outage that holds up both;
 * the 60-day shutdown: GitHub turns off all scheduled workflows of a public
@@ -242,7 +245,7 @@ alert, and the issue says that the price may or may not be up to date.
   `gh workflow enable vns-oracle-watch.yml`. Then run the updater by hand once
   with `mode: send`, after the checks below.
 
-A check from outside GitHub would catch both; see
+A check from outside GitHub would catch all of these; see
 [#166](https://github.com/VinuChain/Vinuchain-Lists/issues/166).
 
 To test the alert, run `vns-oracle-update.yml` by hand with `test_alert`. It
