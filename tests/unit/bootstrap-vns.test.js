@@ -21,19 +21,33 @@ function run(...args) {
   return runWith([], {}, ...args);
 }
 
+// Each child process is stopped after this long. A test may shorten it.
+let childLimitMs = 60000;
+
+// How a child ended, so a failure explains itself.
+function describeChild(r) {
+  return `child process: status ${r.status}, signal ${r.signal}, spawn error ${r.error ? r.error.code || r.error.message : 'none'}\nstderr: ${r.stderr || '(empty)'}`;
+}
+
 function runWith(preloads, env, ...args) {
   const r = spawnSync(process.execPath, ['-r', NO_NETWORK, ...preloads.flatMap(p => ['-r', p]), SCRIPT, ...args], {
     cwd: ROOT,
     env: { ...process.env, ...env },
     encoding: 'utf8',
-    timeout: 60000,
+    timeout: childLimitMs,
   });
-  if (r.error) throw r.error; // a child stopped by the time limit says so (ETIMEDOUT)
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  // The script itself only ever exits 0 or 1: anything else is a child that did not start, was
+  // stopped or crashed.
+  if (r.error || r.signal || ![0, 1].includes(r.status)) throw new Error(`ended unexpectedly: ${describeChild(r)}`);
+  return r;
+}
+
+function expectStatus(r, status) {
+  expect(r.status, describeChild(r)).to.equal(status);
 }
 
 function expectStoppedEarly(r, message) {
-  expect(r.status).to.equal(1);
+  expectStatus(r, 1);
   expect(r.stderr).to.include(message);
   expect(r.stderr).to.not.include('NETWORK_ATTEMPTED');
   expect(r.stderr).to.not.include('KEY_READ_ATTEMPTED');
@@ -42,6 +56,21 @@ function expectStoppedEarly(r, message) {
 
 describe('bootstrap-vns.js --gateway-url', function () {
   this.timeout(0); // each child process has its own limit (runWith)
+
+  describe('the test helper', () => {
+    it('reports how a child ended when it was stopped, crashed or exited with the wrong status', () => {
+      const ok = ['--network', 'testnet'];
+      childLimitMs = 1;
+      try {
+        expect(() => run(...ok)).to.throw(/ended unexpectedly: child process: status null, signal SIGTERM, spawn error ETIMEDOUT/);
+      } finally {
+        childLimitMs = 60000;
+      }
+      // Node refuses this option and exits 9 before the script loads.
+      expect(() => runWith([], { NODE_OPTIONS: '--no-such-option' }, ...ok)).to.throw(/status 9, signal null, spawn error none\nstderr: .*no-such-option/);
+      expect(() => expectStatus(run(...ok), 0)).to.throw(/status 1, signal null, spawn error none\nstderr: FAILED: --gateway-url is required/);
+    });
+  });
 
   describe('run as a script', () => {
     for (const network of ['testnet', 'mainnet']) {
@@ -115,7 +144,7 @@ describe('bootstrap-vns.js --gateway-url', function () {
         // Positive control: the same harness does see a connection attempt once
         // the checks pass, so the tests above prove the checks run first.
         const r = run('--network', 'testnet', ...values.flatMap(v => ['--gateway-url', v]));
-        expect(r.status).to.equal(1);
+        expectStatus(r, 1);
         expect(r.stderr).to.not.include('--gateway-url');
         expect(r.stderr).to.include('NETWORK_ATTEMPTED');
       });
@@ -132,7 +161,7 @@ describe('bootstrap-vns.js --gateway-url', function () {
     for (const [mode, flags] of [['DRY RUN', []], ['SEND', ['--send']]]) it(`stops before any step when the deployed provider holds another gateway (${mode})`, () => {
       const before = fs.readFileSync(TESTNET_STATE, 'utf8');
       const r = runWith([STUB], {}, '--network', 'testnet', '--gateway-url', 'https://g.example/', ...flags);
-      expect(r.status).to.equal(1);
+      expectStatus(r, 1);
       expect(r.stdout).to.include(`mode           : ${mode}\n`);
       expect(r.stderr).to.include(
         'ABORT: the GatewayProvider at 0x60492a1DF04AD0fA091A1fCA01e09458eAEb54FB (step 27, already deployed, so this run would not redeploy it) holds ["https://offchain-resolver.vinuchain.org/"]'
@@ -144,7 +173,7 @@ describe('bootstrap-vns.js --gateway-url', function () {
 
     it('carries on when it already holds exactly this gateway', () => {
       const r = runWith([STUB], { STUB_GATEWAYS: '["https://g.example/"]' }, '--network', 'testnet', '--gateway-url', 'https://g.example/');
-      expect(r.status).to.equal(0);
+      expectStatus(r, 0);
       expect(r.stderr).to.equal('');
       expect(r.stdout).to.match(/\[27-GatewayProvider\] GatewayProvider +SKIP/);
       // Step 16 is done, so the header names the deployed service, not the default URI.
@@ -155,17 +184,17 @@ describe('bootstrap-vns.js --gateway-url', function () {
     it('compares a multi-entry list whole, in order', () => {
       const list = JSON.stringify(['https://g.example/', LOCAL_BATCH_GATEWAY]);
       const ok = runWith([STUB], { STUB_GATEWAYS: list }, '--network', 'testnet', '--gateway-url', 'https://g.example/', '--gateway-url', LOCAL_BATCH_GATEWAY);
-      expect(ok.status).to.equal(0);
+      expectStatus(ok, 0);
       expect(ok.stderr).to.equal('');
       expect(ok.stdout).to.match(/\[27-GatewayProvider\] GatewayProvider +SKIP/);
       const partial = runWith([STUB], { STUB_GATEWAYS: list }, '--network', 'testnet', '--gateway-url', 'https://g.example/');
-      expect(partial.status).to.equal(1);
+      expectStatus(partial, 1);
       expect(partial.stderr).to.include('pass the list it holds, one --gateway-url per entry, in order');
     });
 
     it('checks there is code at the recorded provider before reading its gateways', () => {
       const r = runWith([STUB], { STUB_NO_CODE: '0x60492a1DF04AD0fA091A1fCA01e09458eAEb54FB' }, '--network', 'testnet', '--gateway-url', 'https://g.example/');
-      expect(r.status).to.equal(1);
+      expectStatus(r, 1);
       expect(r.stderr).to.include('state says GatewayProvider at 0x60492a1DF04AD0fA091A1fCA01e09458eAEb54FB but there is no code there');
       expect(r.stdout).to.not.match(/\[01-/);
     });
@@ -173,7 +202,7 @@ describe('bootstrap-vns.js --gateway-url', function () {
     it('checks there is code at a recorded contract before skipping its step', () => {
       const root = JSON.parse(fs.readFileSync(TESTNET_STATE, 'utf8')).contracts.Root.address;
       const r = runWith([STUB], { STUB_NO_CODE: root, STUB_GATEWAYS: '["https://g.example/"]' }, '--network', 'testnet', '--gateway-url', 'https://g.example/');
-      expect(r.status).to.equal(1);
+      expectStatus(r, 1);
       expect(r.stderr).to.include(`state says Root at ${root} but there is no code there`);
       expect(r.stdout).to.match(/\[01-ENSRegistry\] ENSRegistry +SKIP/);
       expect(r.stdout).to.not.match(/\[02-/);
@@ -204,7 +233,7 @@ describe('bootstrap-vns.js --gateway-url', function () {
         '--gateway-url', 'https://ccip.example/{sender}/{data}.json', '--gateway-url', LOCAL_BATCH_GATEWAY,
         '--initial-answer', '40001', '--metadata-uri', 'https://m.example/meta/{id}');
       expect(r.stderr).to.equal('');
-      expect(r.status).to.equal(0);
+      expectStatus(r, 0);
       // On a fresh run both flags reach their steps.
       expect(r.stdout).to.match(/^\[14-VinuUsdOracle\] VinuUsdOracle +would deploy\(40001, coingecko, /m);
       expect(r.stdout).to.match(/^\[16-StaticMetadataService\] StaticMetadataService +would deploy\(https:\/\/m\.example\/meta\/\{id\}\)$/m);
@@ -224,7 +253,7 @@ describe('bootstrap-vns.js --gateway-url', function () {
       const before = snapshot(TESTNET_STATE);
       expect(before, 'the committed testnet state file').to.not.equal(null);
       const r = runWith([STUB], { STUB_HIDE_STATE: 'deployment-testnet-bootstrap.json' }, '--network', 'testnet', '--gateway-url', 'https://g.example/');
-      expect(r.status).to.equal(0);
+      expectStatus(r, 0);
       expect(r.stderr).to.equal('');
       expect(r.stdout).to.match(/^\[01-ENSRegistry\] ENSRegistry +would deploy\(\)$/m);
       expect(r.stdout).to.not.include('SKIP');
@@ -238,7 +267,7 @@ describe('bootstrap-vns.js --gateway-url', function () {
     it('deploys mainnet\'s defaults when no optional flag is given', () => {
       const before = snapshot(MAINNET_STATE);
       const r = runWith([STUB], { STUB_CHAIN_ID: '207', STUB_HIDE_STATE: 'deployment-mainnet.json' }, '--network', 'mainnet', '--gateway-url', 'https://g.example/');
-      expect(r.status).to.equal(0);
+      expectStatus(r, 0);
       expect(r.stderr).to.equal('');
       expect(r.stdout).to.match(/^\[14-VinuUsdOracle\] VinuUsdOracle +would deploy\(35270, coingecko, /m);
       expect(r.stdout).to.match(/^\[16-StaticMetadataService\] StaticMetadataService +would deploy\(https:\/\/mainnet\.vinuexplorer\.org\/name-services\/metadata\/\{id\}\)$/m);
@@ -247,7 +276,7 @@ describe('bootstrap-vns.js --gateway-url', function () {
 
     it('stops when the RPC answers another chain', () => {
       const r = runWith([STUB], { STUB_CHAIN_ID: '206', STUB_HIDE_STATE: 'deployment-mainnet.json' }, '--network', 'mainnet', '--gateway-url', 'https://g.example/');
-      expect(r.status).to.equal(1);
+      expectStatus(r, 1);
       expect(r.stderr).to.include('RPC is chain 206, expected 207 for mainnet');
     });
   });
