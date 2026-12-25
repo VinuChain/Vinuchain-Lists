@@ -663,9 +663,10 @@ function reconcileVnsPrice({
   // outside the configured band. The pool is the price source only when
   // CoinGecko gives no price.
   //
-  // Mainnet no longer force-enables strict for the same reason. When a pool
-  // buffer is grown (increaseObservationCardinalityNext), isRealTwap flips true
-  // and the guard becomes load-bearing again with no code change.
+  // Mainnet no longer force-enables strict for the same reason. Once the buffers
+  // of all three pools are grown (increaseObservationCardinalityNext), isRealTwap
+  // flips true and the guard applies again, but only to sends that don't allow a
+  // single source. Scheduled runs and the mainnet workflow always allow one.
   // Distinguish "pool absent" from "pool present but not a TWAP". A missing
   // pool is an infrastructure failure and still hard-fails under the guard —
   // the operator asked for corroboration and the read did not happen. A pool
@@ -682,7 +683,7 @@ function reconcileVnsPrice({
           `CoinGecko/V3 TWAP deviation ${deviation.toFixed(1)} bps exceeds ${maxDeviationBps}`,
         );
       }
-      // Pool advisory: a thin/lagging testnet TWAP routinely diverges from
+      // Pool advisory: a thin or lagging pool price routinely diverges from
       // CoinGecko on fast moves. Trust CoinGecko (the canonical VC/USD source)
       // and surface the disagreement instead of going stale.
       logger.warn(

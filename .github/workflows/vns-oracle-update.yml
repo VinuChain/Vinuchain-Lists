@@ -57,7 +57,7 @@ jobs:
       VNS_PRICE_CHAIN_ID: '207'
       # Pool guard is OFF on testnet: the VinuSwap V3 pool used for the TWAP
       # cross-check froze at byte-identical values for >18 h on 2026-05-20
-      # because testnet liquidity is too thin to keep the TWAP moving.
+      # because the pools' liquidity is too thin to keep the TWAP moving.
       # Originally justified as "a manipulation protection for mainnet, not
       # needed on testnet". That reasoning no longer holds: at cardinality 1
       # the pool cannot corroborate anything on either network, and it is the
@@ -86,9 +86,10 @@ jobs:
       # used to, on the assumption that the pool corroborated the price; it does
       # not, because every VinuSwap V3 pool has observationCardinality = 1 and
       # therefore reports spot, not a TWAP. Forcing strict against that
-      # guaranteed an outage while defending nothing. The gate now keys on
-      # whether a real TWAP exists, so growing a pool's observation buffer
-      # re-arms it automatically. See vns-oracle-update-mainnet.yml.
+      # guaranteed an outage while defending nothing. Once all three
+      # pools keep a price history, the guard applies again, but only to sends
+      # that don't allow a single source. Scheduled runs and the mainnet
+      # workflow always allow one. See vns-oracle-update-mainnet.yml.
       VNS_ORACLE_ALLOW_SINGLE_SOURCE: ${{ (github.event_name == 'schedule' || inputs.allow_single_source == true) && '1' || '0' }}
       # Scheduled runs move at most one step of 20% per run, and at most 2x in
       # 24 hours; past that the run fails and waits for a person (#161).

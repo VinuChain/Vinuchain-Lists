@@ -142,17 +142,20 @@ A send by hand stops in these cases, unless it allows a single source
 The cap is 5%, unless `VNS_ORACLE_MAX_DEVIATION_BPS` changes it (a repository
 variable for the testnet workflow; the mainnet workflow reads
 `VNS_MAINNET_ORACLE_MAX_DEVIATION_BPS`). Scheduled testnet runs, and all runs of
-the mainnet workflow, always allow a single source. A dry run doesn't stop in
-these cases, so a send can stop after its dry run has passed. Without any price,
-every run stops.
+the mainnet workflow, always allow a single source. A dry run stops in these
+cases only with `VNS_ORACLE_REQUIRE_POOL_GUARD=1`, so without it a send can stop
+after its dry run has passed. Without any price, every run stops.
 
 A move of more than 20% also stops a send by hand, unless it sets
 `step_recovery` in the testnet workflow or `VNS_ORACLE_STEP_RECOVERY=1` in a
-local run. On testnet, that works only with CoinGecko's price.
+local run. It then moves in steps of at most 20%, and stops if it would need more
+than five (`VNS_ORACLE_MAX_RECOVERY_STEPS` changes that in a local run). On
+testnet, all this works only with CoinGecko's price.
 
 Before any send, the script checks the target oracle's chain ID and identity,
-that the signer owns it, its answer bounds, and its expected max age. If the
-pricing RPC is on the wrong chain, the pools count as unreadable.
+that the signer owns it, that the new price is within its bounds, and that its
+max age is the expected one. If the pricing RPC is on the wrong chain, the pools
+count as unreadable.
 
 For read-only health checks, run `npm run vns:oracle:check`
 (`scripts/check-vns-oracle.js`) from the root of a Vinuchain-Lists checkout
@@ -195,8 +198,8 @@ continues. Scheduled updates can at most double or halve the price in 24 hours,
 counted from the oracle's `AnswerUpdated` events. Past that, the run fails and
 its summary says what a person has to check. On testnet, a move over 20% that
 isn't priced by CoinGecko also fails, by hand too, until CoinGecko is back.
-An update sent by hand is stored with `+manual` in `source`, and the limit
-starts again from it. In the mainnet workflow, any move over 20% stops the
+On testnet, an update sent by hand is stored with `+manual` in `source`, and the
+limit starts again from it. In the mainnet workflow, any move over 20% stops the
 update.
 
 #### When an update fails
