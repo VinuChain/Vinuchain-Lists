@@ -63,7 +63,7 @@ async function post(url, method, params) {
 }
 
 // The only way this driver sends a transaction.
-// `margin` is what a wallet adds to the estimate, in percent. The admin's steps get none.
+// `margin` is added to the estimate, in percent.
 async function send(url, tx, margin = 0) {
   if (new URL(url).hostname !== '127.0.0.1') throw new Error('Refused: transactions go to 127.0.0.1 only');
   const estimate = Number(await post(url, 'eth_estimateGas', [tx]));
@@ -241,13 +241,15 @@ async function main() {
     if (method === 'eth_chainId' && faults.chain) return faults.chain;
     if (method === 'eth_getTransactionCount' && faults[params[1]]) return faults[params[1]];
     if (method !== 'eth_sendTransaction') {
-      assert.ok(READS.has(method), `the page asked for ${method}`);
+      assert.ok(READS.has(method) || method === 'eth_estimateGas', `the page asked for ${method}`);
       return post(FORK, method, params);
     }
     if (faults.reject) throw new Error('User rejected the request.');
     const step = packet.steps[signed.length];
-    assert.deepEqual(params, [{ from: ADMIN, ...(step.to && { to: step.to }), data: step.data, value: step.value }]);
-    const receipt = await send(FORK, params[0]);
+    const { gas, ...tx } = params[0];
+    assert.deepEqual([tx, params.length], [{ from: ADMIN, ...(step.to && { to: step.to }), data: step.data, value: step.value }, 1]);
+    assert.equal(Number(gas), Math.ceil(Number(await fork('eth_estimateGas', tx)) * 1.25), 'the page must ask for 25% above the estimate');
+    const receipt = await send(FORK, tx, 25);
     signed.push({ step: step.step, title: step.title, gas: Number(receipt.gasUsed) });
     return receipt.transactionHash;
   }
