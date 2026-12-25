@@ -38,7 +38,7 @@ const baseToken = {
 
 const baseContract = {
   name: 'VinuChain',
-  website: 'https://vinuchain.com',
+  website: 'https://www.vinuchain.org',
   contracts: [
     {
       name: 'SFC',

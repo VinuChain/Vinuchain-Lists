@@ -57,7 +57,7 @@ The JSON file must contain the following structure:
   "description": "Bridged VINU on VinuChain, bringing the vibrant community and innovative features of Vita Inu to the VinuChain ecosystem.",
   "project": "vinuswap",
   "logoURI": "https://vinuexplorer.org/icons/vitainu.svg",
-  "website": "https://vitainu.org",
+  "website": "https://www.vitainu.org",
   "support": "hello@vitainu.org",
   "github": "https://github.com/vita-inu",
   "twitter": "https://twitter.com/vitainucoin",

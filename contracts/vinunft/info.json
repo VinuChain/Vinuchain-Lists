@@ -1,9 +1,9 @@
 {
   "name": "VinuNFT",
-  "website": "https://vinunft.org",
+  "website": "https://www.vinunft.org",
   "description": "VinuNFT text and image NFT minting plus ERC-1155 marketplace trading on VinuChain",
-  "contact": "hello@vinuchain.com",
-  "security": "hello@vinuchain.com",
+  "contact": "hello@vinuchain.org",
+  "security": "hello@vinuchain.org",
   "contracts": [
     {
       "name": "TextNFT",
@@ -39,8 +39,8 @@
   "marketplace": {
     "id": "vinunft",
     "title": "VinuNFT",
-    "url": "https://vinunft.org",
-    "site": "https://vinunft.org",
+    "url": "https://www.vinunft.org",
+    "site": "https://www.vinunft.org",
     "logo": "https://www.vinuchain.org/images/vinunft.svg",
     "shortDescription": "Text and image NFT minting plus ERC-1155 marketplace trading on VinuChain.",
     "description": "VinuNFT is a VinuChain NFT dApp for minting text and image ERC-1155 NFTs, managing creator royalties, listing NFTs for ERC-20 payment, buying active listings, and browsing recent marketplace activity.",

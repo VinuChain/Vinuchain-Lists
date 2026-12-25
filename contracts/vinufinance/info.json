@@ -2,8 +2,8 @@
   "name": "VinuFinance",
   "website": "https://www.vinuchain.org",
   "description": "VinuFinance peer-to-pool lending protocol on VinuChain — fixed-rate, fixed-tenor loans collateralized by ERC-20 tokens with LP rewards and on-chain governance",
-  "contact": "hello@vinuchain.com",
-  "security": "hello@vinuchain.com",
+  "contact": "hello@vinuchain.org",
+  "security": "hello@vinuchain.org",
   "contracts": [
     {
       "name": "Controller",

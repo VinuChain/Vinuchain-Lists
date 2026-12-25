@@ -1,9 +1,9 @@
 {
   "name": "VinuChain Name Service",
-  "website": "https://vinuchain.org",
+  "website": "https://www.vinuchain.org",
   "description": "VinuChain Name Service (VNS) testnet deployment, ported from @ensdomains/ens-contracts v1.7.0 with the registrar and wrapper targeting the .vinu TLD.",
-  "contact": "hello@vinuchain.com",
-  "security": "hello@vinuchain.com",
+  "contact": "hello@vinuchain.org",
+  "security": "hello@vinuchain.org",
   "contracts": [
     {
       "name": "VNSRegistry",

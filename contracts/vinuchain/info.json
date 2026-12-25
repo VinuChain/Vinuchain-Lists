@@ -1,9 +1,9 @@
 {
   "name": "VinuChain",
-  "website": "https://vinuchain.com",
+  "website": "https://www.vinuchain.org",
   "description": "VinuChain core protocol contracts — Special Fee Contract (SFC) for validator staking, NodeDriver/NodeDriverAuth governance, and Quota/Payback contracts backing fee refunds",
-  "contact": "hello@vinuchain.com",
-  "security": "hello@vinuchain.com",
+  "contact": "hello@vinuchain.org",
+  "security": "hello@vinuchain.org",
   "contracts": [
     {
       "name": "SFC",
