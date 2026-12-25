@@ -10,7 +10,7 @@
   code { font-size: .85em; overflow-wrap: anywhere; }
   li { margin: .6rem 0; } li[aria-current] > strong { text-decoration: underline; }
   li > strong { font-weight: 500; } li[aria-current] > strong { font-weight: 700; }
-  li code { display: block; }
+  li code { display: block; white-space: pre-wrap; }
   button, select { font: inherit; padding: .5rem 1rem; }
   #status { border: 1px solid; border-radius: .4rem; padding: .75rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
@@ -168,7 +168,8 @@ $('go').onclick = async () => {
     const { next, nonce } = state;
     if (next.gate) await checkGate();
     const value = await valueOf(next);
-    say(`Check "${next.title}" in your wallet, then confirm it.`);
+    const sends = Number(value) ? `It sends ${Number(value) / 1e18} VC; what is over the price comes back.` : 'It sends no VC.';
+    say(`Check "${next.title}" in your wallet, then confirm it. ${sends}`);
     const { to, data } = next;
     const tx = { from: signer, ...(to && { to }), data, value, chainId: hex(packet.chainId), nonce: hex(nonce) };
     // 25% above the estimate, because the exact figure can be too low. The chain charges 10% of the unused gas.

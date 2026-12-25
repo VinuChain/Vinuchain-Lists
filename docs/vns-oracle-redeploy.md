@@ -22,7 +22,7 @@ The namespace admin `0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd` signs **13 tran
 
 | Step | Nonce | Transaction | Gas in rehearsal |
 |---|---|---|---|
-| 1 | 45 | Deploy `VinuUsdOracle` at `0x9cBc3aFC0a2429b55355bb0902D8b51348f715B5` | 1,083,941 |
+| 1 | 45 | Deploy `VinuUsdOracle` at `0x9cBc3aFC0a2429b55355bb0902D8b51348f715B5` | 1,083,869 |
 | 2 | 46 | Deploy `ExponentialPremiumPriceOracle` at `0x5fbF391bA9Cb5E856137a1A287CCFF4828FfB921` | 1,153,082 |
 | 3 | 47 | Deploy `ETHRegistrarController` at `0x3Ab5bfC6486395Ee144b8014da6590DF5b760aC6` | 2,299,915 |
 | 4 | 48 | Deploy `StaticBulkRenewal` at `0xD67cB7047542E0EC3ea8c33463E13894e7e82670` | 462,160 |
@@ -84,7 +84,7 @@ This shows that the owner's wallet can handle the page. **Nothing is signed.**
 4. In the wallet, check that the network is chain **206**, the account is the admin address above, and the request deploys a contract, so it names no recipient. Check that the data starts and ends like the data on the page. The address where the new contract is expected is on the page, not in the wallet.
 5. **Press Reject.** The page says that it stopped. Nothing was sent, and the admin's nonce is still 45.
 
-**If you press Confirm by mistake:** sign nothing else, and tell the agent. Step 1 is then on the chain: it created the new oracle, which nothing uses yet, so registrations carry on as before and there is nothing to undo. The addresses stay right too. Keep that `packet.json`, because it can't be built again after step 1. At T, sign from step 2 with the same file, and until then send nothing else from the admin account. By then the new oracle's starting price will have expired. That is harmless: the VNS app moves only after the first update, and an expired oracle still accepts one. If the price has moved by more than 20% by then, that first update needs `step_recovery`.
+**If you press Confirm by mistake:** sign nothing else, and tell the agent. Step 1 is then on the chain: it created the new oracle, which nothing uses yet, so registrations carry on as before and there is nothing to undo. The addresses stay right too. Keep that `packet.json`, because it can't be built again after step 1. At T, use the same file instead of building a new one, and sign from step 2. T is then the time step 2 is mined. Until then, send nothing else from the admin account. By then the new oracle's starting price will have expired. That is harmless: the VNS app moves only after the first update, and an expired oracle still accepts one. If the price has moved by more than 20% by then, that first update needs `step_recovery`.
 
 `scripts/deploy-vns-oracle-stack.js --send` does the same job but reads a raw private key from the environment. Don't use it for this run.
 
@@ -96,7 +96,7 @@ This shows that the owner's wallet can handle the page. **Nothing is signed.**
 |---|---|---|---|---|
 | Before T | Agent | Confirm every condition at the top. Bring the follow-up pull request up to date with `main`. Have the VNS app's address change ready to merge | CI is green, except for the On-chain Cross-check, which stays red until the contracts exist | Don't start |
 | Before T | Owner | [Prepare the test account](#prepare-the-test-account-owner-before-t) | It holds at least 2,000 VC | Don't start |
-| Before T | Owner | [Check the wallet](#check-the-wallet-first-owner-on-a-day-before-t), and reject the request | The admin's nonce is still 45 | Build a new packet and update the addresses |
+| Before T | Owner | [Check the wallet](#check-the-wallet-first-owner-on-a-day-before-t), and reject the request | The admin's nonce is still 45 | If step 1 was confirmed by mistake, see the end of that section. If anything else was sent, build a new packet and update the addresses |
 | T − 15 min | Agent | Build the packet, which also simulates it | The addresses match the table; the first nonce is 45; the printed price, source and limits are right; the old oracle's last update is less than 6 h old; the test account still holds enough | Don't start; rebuild |
 | T | Owner | Sign steps 1–4 | The page finds the expected code at each address | **Stop. Nothing uses the new contracts yet**, so there is nothing to undo |
 | T + 10 min | Owner | Sign step 5 | `owner()` on the new oracle is the updater | Stop. If the address is wrong, deploy again: the transfer is one-step and can't be undone by the admin |
