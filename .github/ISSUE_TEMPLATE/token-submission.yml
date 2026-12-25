@@ -67,22 +67,20 @@ body:
       value: |
         ### Logo (REQUIRED)
 
-        **Drag and drop your logo file** into the textarea below to upload it. GitHub will generate a URL.
-
         **Logo Requirements:**
         - Format: PNG (preferred), JPG, or WebP
         - Dimensions: 200x200px recommended (square aspect ratio)
         - File size: Max 500KB (under 100KB preferred)
         - Background: Transparent preferred (PNG)
 
-  - type: textarea
+  - type: upload
     id: logo
     attributes:
       label: Logo File
-      description: Drag and drop your logo file here - GitHub will upload it and generate a URL
-      placeholder: "Drag and drop your logo file here..."
+      description: Upload your logo file
     validations:
       required: true
+      accept: ".png,.jpg,.jpeg,.webp"
 
   - type: markdown
     attributes:
@@ -93,7 +91,7 @@ body:
     id: website
     attributes:
       label: Website
-      description: Official project website
+      description: Official project website (HTTPS required)
       placeholder: "https://example.com"
 
   - type: input

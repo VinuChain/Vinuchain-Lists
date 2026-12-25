@@ -6,6 +6,8 @@ labels: bug
 assignees: ''
 ---
 
+<!-- Do not report security problems here: this issue is public. Email hello@vinuchain.org instead. -->
+
 **Describe the bug**
 A clear and concise description of what the bug is.
 

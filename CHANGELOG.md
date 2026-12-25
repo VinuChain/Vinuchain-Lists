@@ -264,6 +264,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its price. They are advisory, and are used as the price only if CoinGecko gives none.
 - The contract submission form can now be used. GitHub rejected the whole form because of an empty
   default value (#183).
+- The submission forms state the rules the checks enforce: contract types and names, the dApp's need for
+  a contract, its network and its description limit. The token logo has an upload field (#184).
 
 ### Removed
 

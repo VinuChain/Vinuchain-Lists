@@ -13,6 +13,7 @@ body:
         **How it works:**
         - Approved submissions are added to `contracts/{slug}/info.json` in this repository
         - The marketplace directory is automatically generated from these entries and consumed by [VinuExplorer](https://mainnet.vinuexplorer.org)
+        - The project needs at least one contract in this repository. If it has none yet, also submit it through the contract form
         - Please ensure all URLs are publicly accessible and the project is deployed on VinuChain
 
   - type: markdown
@@ -69,7 +70,7 @@ body:
     id: description
     attributes:
       label: Full Description
-      description: Detailed description shown on the dApp detail page
+      description: Detailed description shown on the dApp detail page (max 1,000 characters)
       placeholder: "My dApp is a decentralized exchange on VinuChain that..."
     validations:
       required: true
@@ -106,14 +107,17 @@ body:
       value: |
         ### Networks
 
-  - type: checkboxes
+  - type: dropdown
     id: networks
     attributes:
       label: Networks
       description: Which VinuChain networks should this entry appear on? Select at least one.
+      multiple: true
       options:
-        - label: "Mainnet (Chain ID 207)"
-        - label: "Testnet (Chain ID 206)"
+        - "207 (mainnet)"
+        - "206 (testnet)"
+    validations:
+      required: true
 
   - type: markdown
     attributes:
