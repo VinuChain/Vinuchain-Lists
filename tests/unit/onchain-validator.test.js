@@ -3,6 +3,8 @@
  * Uses a mocked fetch so no network is required.
  */
 
+const path = require('path');
+const { spawnSync } = require('child_process');
 const { expect } = require('chai');
 const { keccak256 } = require('ethers');
 const {
@@ -14,6 +16,7 @@ const {
   SELECTOR_NAME,
   EIP1967_IMPL_SLOT,
   parseEip1967Slot,
+  DEFAULT_RETRY_BASE_MS,
 } = require('../../scripts/validators/onchain-validator');
 const { RPC_URLS_BY_CHAIN_ID } = require('../../scripts/utils/constants');
 
@@ -48,6 +51,7 @@ function encodeAddr(addr) {
  * accounts: { [address]: { code, decimals?, symbol?, name?, implSlot? } }
  *   - code: hex bytecode returned by eth_getCode
  *   - decimals: integer returned by decimals()
+ *     (a getter whose value is not given reverts, as a node reports it: a JSON-RPC error)
  *   - symbol: string returned by symbol()
  *   - name: string returned by name()
  *   - implSlot: address string — value returned by eth_getStorageAt(EIP1967_IMPL_SLOT)
@@ -63,6 +67,12 @@ function makeFetch({ chainId = 207, accounts = {}, failChainId = false } = {}) {
       statusText: 'OK',
       text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }),
     });
+    const revert = {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: 3, message: 'execution reverted' } }),
+    };
     if (failChainId) throw new Error('ECONNREFUSED');
 
     switch (req.method) {
@@ -95,15 +105,15 @@ function makeFetch({ chainId = 207, accounts = {}, failChainId = false } = {}) {
         const data = req.params[0].data;
         const acct = Object.entries(accounts).find(([k]) => k.toLowerCase() === to)?.[1] || {};
         if (data === SELECTOR_DECIMALS) {
-          if (acct.decimals === undefined) throw new Error('execution reverted');
+          if (acct.decimals === undefined) return revert;
           return ok(uintHex(acct.decimals));
         }
         if (data === SELECTOR_SYMBOL) {
-          if (acct.symbol === undefined) throw new Error('execution reverted');
+          if (acct.symbol === undefined) return revert;
           return ok(encodeAbiString(acct.symbol));
         }
         if (data === SELECTOR_NAME) {
-          if (acct.name === undefined) throw new Error('execution reverted');
+          if (acct.name === undefined) return revert;
           return ok(encodeAbiString(acct.name));
         }
         throw new Error('unexpected call');
@@ -638,8 +648,8 @@ describe('on-chain validator', () => {
     });
 
     // A reply that is not a 200. Retry-After 0 keeps the retries instant.
-    const refuse = (status, statusText) => ({
-      ok: false, status, statusText, text: async () => '',
+    const refuse = (status, statusText, body = '') => ({
+      ok: status === 200, status, statusText, text: async () => body,
       headers: { get: k => (k.toLowerCase() === 'retry-after' ? '0' : null) },
     });
     const capture = () => {
@@ -758,7 +768,7 @@ describe('on-chain validator', () => {
       }
     });
 
-    it('retries a rate limit under another JSON-RPC code when the whole message says so, then fails', async () => {
+    it('retries a rate limit under another JSON-RPC code when the message says so, then fails', async () => {
       const healthy = makeFetch({ chainId: 206 });
       const fetchImpl = async (url, init) => (JSON.parse(init.body).method === 'eth_chainId' ? rpcError(-32000, 'Too Many Requests') : healthy(url, init));
       let r;
@@ -768,7 +778,7 @@ describe('on-chain validator', () => {
     });
 
     it('fails when an RPC answers the probe, or symbol() on either chain, with any JSON-RPC error that is not a failed execution', async () => {
-      for (const [code, message] of [[-32029, 'rate limit exceeded: 100 requests per second, slow down'], [-32603, 'Internal error']]) {
+      for (const [code, message, retried] of [[-32029, 'access denied', 3], [-32603, 'Internal error', 3], [-32601, 'method not found', 0]]) {
         for (const chainId of [206, 207]) {
           const token = { ...testnetToken, chainId, codeHash: hashOf('0x6001') };
           const healthy = makeFetch({ chainId, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
@@ -783,7 +793,7 @@ describe('on-chain validator', () => {
             let r;
             const retries = await retryLines(async () => { r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog }); });
             expect(r, `chain ${chainId} ${what} ${code}`).to.deep.equal({ errors: 1, warnings: 0, skippedChains: [] });
-            expect(retries, `chain ${chainId} ${what} ${code}`).to.deep.equal([]);
+            expect(retries, `chain ${chainId} ${what} ${code}`).to.have.length(retried);
           }
         }
       }
@@ -836,6 +846,179 @@ describe('on-chain validator', () => {
         expect(r, list).to.deep.equal(expected);
       }
     });
+
+    // One token, whose reads answer unless `reply(method, params)` gives something else: a reply, or a
+    // function that throws. Returns the counts, the log and the number of replies given that way.
+    const runWith = async (chainId, reply, { tokens, contracts, extra = {}, account = {} } = {}) => {
+      const token = { ...testnetToken, chainId, codeHash: hashOf('0x6001') };
+      const list = tokens || [token];
+      const accounts = Object.fromEntries([...list, ...(contracts || []).map(c => c.contract)]
+        .map(t => [t.address, { code: '0x6001', decimals: 18, symbol: t.symbol, name: t.name, ...account }]));
+      const healthy = makeFetch({ chainId, accounts });
+      let calls = 0;
+      const fetchImpl = async (url, init) => {
+        const { method, params } = JSON.parse(init.body);
+        const special = reply(method, params);
+        if (!special) return healthy(url, init);
+        calls++;
+        return typeof special === 'function' ? special(init) : special;
+      };
+      const { lines, log } = capture();
+      let r;
+      const retries = await retryLines(async () => { r = await runOnchainChecks({ tokens: list, contracts, fetchImpl, log, ...extra }); });
+      return { r, output: lines.join('\n'), retries, calls };
+    };
+    const isSymbol = (method, params) => method === 'eth_call' && params[0].data === SELECTOR_SYMBOL;
+    const json = body => refuse(200, 'OK', JSON.stringify({ jsonrpc: '2.0', id: 1, ...body }));
+    const hang = init => new Promise((resolve, reject) => {
+      init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+    });
+    const FAILED = { errors: 1, warnings: 0, skippedChains: [] };
+    const SKIPPED = { errors: 0, warnings: 1, skippedChains: [206] };
+
+    // Review finding A: name() answers correctly in all of these, and must not make them a pass.
+    for (const [what, reply, testnet] of [
+      ['times out', hang, SKIPPED],
+      ['gets a lasting 503', refuse(503, 'Service Unavailable'), SKIPPED],
+      ['gets an HTML page', refuse(200, 'OK', '<html>busy</html>'), SKIPPED],
+      ['gets a 403', refuse(403, 'Forbidden'), FAILED],
+      ['gets no result', json({}), FAILED],
+      ['gets a null result', json({ result: null }), FAILED],
+      ['gets a result that is not hex', json({ result: 'T' }), FAILED],
+    ]) {
+      it(`does not fall back to name() when symbol() ${what}`, async () => {
+        for (const [chainId, expected] of [[207, FAILED], [206, testnet]]) {
+          const { r, output } = await runWith(chainId, (m, p) => isSymbol(m, p) && reply, { extra: { timeoutMs: 50 } });
+          expect(r, `chain ${chainId}: ${output}`).to.deep.equal(expected);
+          expect(output, `chain ${chainId}`).to.not.include('✓');
+        }
+      });
+    }
+
+    it('falls back to name() with one warning when symbol() reverts or returns nothing', async () => {
+      const word = n => n.toString(16).padStart(64, '0');
+      for (const [reply, warning] of [
+        [rpcError(3, 'execution reverted'), 'symbol() failed on chain'],
+        [refuse(500, 'Internal Server Error', JSON.stringify({ error: { code: -32000, message: 'execution reverted' } })), 'symbol() failed on chain'],
+        [json({ result: '0x' }), 'symbol() returned nothing (0x)'],
+        [json({ result: `0x${word(32)}${word(0)}` }), 'symbol() returned an empty string'],
+      ]) {
+        for (const chainId of [206, 207]) {
+          const { r, output, retries } = await runWith(chainId, (m, p) => isSymbol(m, p) && reply);
+          expect(r, output).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [] });
+          expect(output).to.include(warning).and.include('✓');
+          expect(retries).to.deep.equal([]);
+        }
+      }
+    });
+
+    // Review finding B: what each reply to the probe means, with the number of requests made.
+    for (const [what, reply, calls, testnet, says] of [
+      ['a 403', refuse(403, 'Forbidden'), 1, FAILED, 'HTTP 403'],
+      ['a 404 HTML page', refuse(404, 'Not Found', '<html></html>'), 1, FAILED, 'HTTP 404'],
+      ['a 500', refuse(500, 'Internal Server Error'), 4, SKIPPED, 'HTTP 500'],
+      ['an HTML page', refuse(200, 'OK', '<html></html>'), 4, SKIPPED, 'response is not JSON'],
+      ['an empty body', refuse(200, 'OK'), 4, SKIPPED, 'response is not JSON'],
+      ['a refusal in the body of a 503', refuse(503, 'x', JSON.stringify({ error: { code: -32601, message: 'no such method' } })), 1, FAILED, 'JSON-RPC error -32601: no such method'],
+      ['a rate limit in the body of a 400', refuse(400, 'x', JSON.stringify({ error: { code: -32005, message: 'limit' } })), 4, FAILED, 'still rate-limited after the retries'],
+    ]) {
+      it(`reads ${what} the same way on both chains, and tolerates it only as a testnet outage`, async () => {
+        for (const [chainId, expected] of [[207, FAILED], [206, testnet]]) {
+          const run = await runWith(chainId, method => method === 'eth_chainId' && reply);
+          expect(run.r, `chain ${chainId}: ${run.output}`).to.deep.equal(expected);
+          expect(run.calls, `chain ${chainId}`).to.equal(calls);
+          expect(run.output, `chain ${chainId}`).to.include(says).and.include('1 of 1 entries not checked (T)');
+        }
+      });
+    }
+
+    it('takes "rate limit" and "too many requests" anywhere in a message, but not other limits or numbers (review finding C)', async () => {
+      for (const [code, message, limited] of [
+        [-32000, 'Rate limit exceeded, please try again later', true],
+        [-32029, 'Too many requests, please slow down', true],
+        [-32000, 'Limit exceeded', true],
+        [-32000, 'capacity exceeded.', true],
+        [-32000, 'block gas limit exceeded', false],
+        [-32000, 'the corporate limit is 5', false],
+        [-32000, 'header 14290 not found', false],
+      ]) {
+        const { r, output } = await runWith(206, method => method === 'eth_chainId' && rpcError(code, message));
+        expect(r, message).to.deep.equal(FAILED);
+        expect(output, message).to.include(limited ? 'RPC still rate-limited after the retries' : 'RPC refused the request');
+      }
+    });
+
+    it('says that an RPC failure is not an error in the registry, and to re-run (review finding D)', async () => {
+      for (const reply of [refuse(429, 'Too Many Requests'), rpcError(-32603, 'Internal error'), refuse(503, 'x')]) {
+        for (const failing of ['eth_chainId', 'eth_getCode']) {
+          const { r, output } = await runWith(207, method => method === failing && reply);
+          expect(r).to.deep.equal(FAILED);
+          expect(output).to.include('not an error in the registry: re-run the check');
+        }
+      }
+      const wrong = await runWith(207, method => method === 'eth_chainId' && json({ result: '0x1' }));
+      expect(wrong.output).to.include('misconfigured').and.not.include('not an error in the registry');
+    });
+
+    it('takes only a failed eth_call for a failed execution (review finding F)', async () => {
+      for (const failing of ['eth_chainId', 'eth_getCode', 'eth_getStorageAt']) {
+        const { r, output } = await runWith(206, method => method === failing && rpcError(3, 'execution reverted'));
+        expect(r, failing).to.deep.equal(FAILED);
+        expect(output, failing).to.include('RPC refused the request');
+      }
+    });
+
+    const three = chainId => ({
+      tokens: ['T', 'U'].map((symbol, i) => ({ ...testnetToken, chainId, symbol, name: symbol, address: `0x${String(i + 1).repeat(40)}`, codeHash: hashOf('0x6001') })),
+      contracts: [{ projectSlug: 'demo', contract: { name: 'C', address: `0x${'3'.repeat(40)}`, chainId, codeHash: hashOf('0x6001') } }],
+    });
+
+    it('warns, naming the entries not checked, when testnet stops answering partway (review finding G)', async () => {
+      const drop = () => { throw new Error('ECONNRESET'); };
+      const failing = (method, params) => method === 'eth_getCode' && params[0] === `0x${'2'.repeat(40)}` && drop;
+      const lines = [];
+      const { r, output } = await runWith(206, failing, { ...three(206), extra: { unchecked: line => lines.push(line) } });
+      expect(r, output).to.deep.equal(SKIPPED);
+      expect(output).to.include('✓ T (').and.not.include('✓ U').and.not.include('✓ demo/C');
+      expect(lines).to.deep.equal(['Testnet chain 206 RPC unavailable, 2 of 3 entries not checked (U, demo/C): ECONNRESET']);
+      expect(output).to.include(lines[0]);
+      const strict = await runWith(206, failing, { ...three(206), extra: { strictTestnet: true } });
+      expect(strict.r).to.deep.equal(FAILED);
+    });
+
+    it('stops a chain at its first lasting rate limit, and says how many entries were not checked (review finding H)', async () => {
+      for (const chainId of [206, 207]) {
+        const { r, output, calls } = await runWith(chainId, method => method === 'eth_getCode' && refuse(429, 'Too Many Requests'), three(chainId));
+        expect(r, output).to.deep.equal(FAILED);
+        expect(calls).to.equal(4);
+        expect(output).to.include(`Chain ${chainId} RPC still rate-limited after the retries, 3 of 3 entries not checked (T, U, demo/C)`);
+      }
+    });
+
+    it('waits before a retry when the server gives no Retry-After (review finding I)', async () => {
+      const at = [];
+      const { r } = await runWith(207, method => {
+        if (method !== 'eth_chainId') return undefined;
+        at.push(Date.now());
+        return at.length === 1 && { ...refuse(429, 'Too Many Requests'), headers: { get: () => null } };
+      });
+      expect(r).to.deep.equal({ errors: 0, warnings: 0, skippedChains: [] });
+      expect(at).to.have.length(2);
+      expect(at[1] - at[0]).to.be.at.least(DEFAULT_RETRY_BASE_MS - 5); // timers can fire a little early
+      expect(DEFAULT_RETRY_BASE_MS).to.be.at.least(100);
+    });
+
+    it('rejects a retry setting that is not a whole number (review finding H)', () => {
+      const load = env => spawnSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(__dirname, '../../scripts/validators/onchain-validator'))})`], { env: { ...process.env, ...env }, encoding: 'utf8' });
+      for (const name of ['ONCHAIN_RPC_MAX_RETRIES', 'ONCHAIN_RPC_RETRY_BASE_MS']) {
+        for (const value of ['three', '-1', '1.5']) {
+          const run = load({ [name]: value });
+          expect(run.status, `${name}=${value}`).to.not.equal(0);
+          expect(run.stderr).to.include(`${name} must be a whole number, got "${value}"`);
+        }
+        for (const value of ['', '0', '5']) expect(load({ [name]: value }).status, `${name}=${value}`).to.equal(0);
+      }
+    }).timeout(60_000);
 
     it('does NOT tolerate a mainnet (207) outage', async () => {
       const mainnetToken = { ...testnetToken, chainId: 207 };

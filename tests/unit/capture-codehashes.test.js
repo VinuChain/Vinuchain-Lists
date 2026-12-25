@@ -46,7 +46,7 @@ describe('capture-codehashes RPC tolerance (Opus review of #131, R2 1)', () => {
     // Fails from the given method on: at the health check, or after it.
     const failAt = failing => async (to, init) => {
       if (JSON.parse(init.body).method !== failing) return fetchImpl(to, init);
-      return { ok: true, status: 200, text: async () => JSON.stringify({ error: { code: 1, message: `quota for ${to}, /v1/${key}` } }) };
+      return { ok: true, status: 200, headers: { get: () => '0' }, text: async () => JSON.stringify({ error: { code: 1, message: `quota for ${to}, /v1/${key}` } }) };
     };
     const lines = [];
     const write = line => lines.push(String(line));
@@ -176,8 +176,9 @@ describe('capture-codehashes exit code', function () {
 
   const file = address => path.join(root, 'tokens', address, `${address}.json`);
   // Captures one mainnet and one testnet token; `pins` are the testnet token's own beforehand.
-  function capture(replies, { args = [], pins = {} } = {}) {
-    for (const [address, chainId, extra] of [[MAIN, 207, {}], [TEST, 206, pins]]) {
+  function capture(replies, { args = [], pins = {}, more = [] } = {}) {
+    fs.rmSync(path.join(root, 'tokens'), { recursive: true, force: true });
+    for (const [address, chainId, extra] of [[MAIN, 207, {}], [TEST, 206, pins], ...more]) {
       fs.mkdirSync(path.dirname(file(address)), { recursive: true });
       fs.writeFileSync(file(address), JSON.stringify({ symbol: 'T', address, chainId, ...extra }));
     }
@@ -221,8 +222,16 @@ describe('capture-codehashes exit code', function () {
     }
   });
 
+  it('stops a chain at its first lasting rate limit', () => {
+    const LATER = `0x${'44'.repeat(20)}`;
+    const r = capture({ [`${TEST} eth_getCode`]: [429] }, { more: [[LATER, 206, {}]] });
+    expect(r.status, r.output).to.equal(1);
+    expect(r.output).to.match(new RegExp(`${LATER}.*\\[chain 206 skipped\\]`));
+    expect(r.main).to.deep.equal(pinned);
+  });
+
   it('exits 1 when the testnet RPC refuses the probe or a code read with a JSON-RPC error', () => {
-    const refusal = { error: { code: -32029, message: 'rate limit exceeded: slow down' } };
+    const refusal = { error: { code: -32029, message: 'access denied' } };
     for (const key of ['206 eth_chainId', `${TEST} eth_getCode`]) {
       const r = capture({ [key]: [refusal] });
       expect(r.status, `${key}: ${r.output}`).to.equal(1);

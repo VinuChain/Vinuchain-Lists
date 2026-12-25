@@ -1309,7 +1309,7 @@ module.exports = fakeFetch;
         expect(errors[0]).to.include(`${M} (chain 207)`).and.include('matches only 1/4');
         expect(errors[1]).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
         expect(warnings).to.have.length(1);
-        expect(warnings[0]).to.match(new RegExp(`^chain 206 check stopped at t/X ${U}; it and the rows after it were not checked: `));
+        expect(warnings[0]).to.match(new RegExp(`^chain 206 check stopped at t/X ${U}; it and the rows after it were not checked \\(2 of 3\\): `));
       });
 
       // Issue #167: an RPC that still answers HTTP 429 after the retries is up, so its rows must not
@@ -1339,7 +1339,7 @@ module.exports = fakeFetch;
           });
           expect(warnings, method).to.deep.equal([]);
           expect(errors, method).to.have.length(2);
-          expect(errors[0], method).to.equal('chain 206 rpcUrl https://testnet-rpc.vinuchain.org: HTTP 429 Too Many Requests');
+          expect(errors[0], method).to.equal('chain 206 rpcUrl https://testnet-rpc.vinuchain.org: HTTP 429 Too Many Requests. If the URL is right, this is not an error in the registry: re-run the check.');
           expect(errors[1], method).to.match(/^chain 206 contract rows not checked: .*HTTP 429 Too Many Requests/);
         }
       });
@@ -1353,7 +1353,7 @@ module.exports = fakeFetch;
           expect(warnings, failing).to.deep.equal([]);
           expect(errors, failing).to.have.length(2);
           expect(errors[0], failing).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
-          expect(errors[1], failing).to.match(new RegExp(`^chain 206 check stopped at t/X ${U}; it and the rows after it were not checked: HTTP 429`));
+          expect(errors[1], failing).to.match(new RegExp(`^chain 206 check stopped at t/X ${U}; it and the rows after it were not checked \\(1 of 2\\): HTTP 429`));
         }
       });
 
@@ -1380,7 +1380,7 @@ module.exports = fakeFetch;
       it('fails when the testnet RPC refuses with a JSON-RPC error under any code, at the probe or partway', async () => {
         const refusal = () => ({
           ...refuse(200, 'OK'), ok: true,
-          text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32029, message: 'rate limit exceeded: slow down' } }),
+          text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32029, message: 'access denied' } }),
         });
         const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
         for (const [failing, expected] of [['eth_chainId', 2], ['eth_getCode', 1], ['eth_getStorageAt', 1]]) {
@@ -1390,7 +1390,26 @@ module.exports = fakeFetch;
           });
           expect(warnings, failing).to.deep.equal([]);
           expect(errors, failing).to.have.length(expected);
-          for (const line of errors) expect(line, failing).to.include('JSON-RPC error -32029');
+          for (const line of errors) expect(line, failing).to.include('JSON-RPC error -32029').and.include('not an error in the registry: re-run the check');
+        }
+      });
+
+      it('fails on a testnet HTTP 403, without a retry, and warns on a lasting 500 or HTML page (review finding B)', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        for (const [reply, failed, retried] of [
+          [refuse(403, 'Forbidden'), true, 0],
+          [refuse(500, 'Internal Server Error'), false, 3],
+          [{ ...refuse(200, 'OK'), ok: true, text: async () => '<html></html>' }, false, 3],
+        ]) {
+          for (const failing of ['eth_chainId', 'eth_getCode']) {
+            const { errors, warnings, retries } = await runQuiet([testRow(T, test[T])], { test, main: {} }, {
+              testnetReply: method => (method === failing ? reply : undefined),
+            });
+            const what = `${reply.status} ${failing}`;
+            expect([errors.length, warnings.length], what).to.deep.equal(failed ? [1, 0] : [0, 1]);
+            expect([...errors, ...warnings][0], what).to.include('not checked');
+            expect(retries, what).to.have.length(retried);
+          }
         }
       });
 
@@ -1449,7 +1468,7 @@ module.exports = fakeFetch;
           for (const strictTestnet of [false, true]) {
             const what = `${failMethod} ${at} strict=${strictTestnet}`;
             const { errors, warnings } = await runBoth(rows, { test, main: {} }, { testnetFailAt: at.toLowerCase(), failMethod, testStorage, extra: { strictTestnet } });
-            const stop = new RegExp(`^chain 206 check stopped at t/X ${P}; it and the rows after it were not checked: `);
+            const stop = new RegExp(`^chain 206 check stopped at t/X ${P}; it and the rows after it were not checked \\(2 of 3\\): `);
             expect(errors[0], what).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
             if (strictTestnet) {
               expect(errors, what).to.have.length(2);
