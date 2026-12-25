@@ -1,7 +1,3 @@
-/**
- * Unit tests for solidity-validator.js
- */
-
 const { expect } = require('chai');
 const {
   checkDangerousPatterns,
@@ -91,9 +87,7 @@ describe('Solidity Validator', () => {
       `;
       const result = validateSolidityFile(code, 'TestContract');
       expect(result.valid).to.be.true;
-      expect(result.warnings).to.be.an('array').that.is.not.empty;
-      const hasSPDXWarning = result.warnings.some(w => w.includes('SPDX'));
-      expect(hasSPDXWarning).to.be.true;
+      expect(result.warnings.some(w => w.includes('SPDX'))).to.be.true;
     });
 
     it('should accept interface declarations', () => {
@@ -135,7 +129,6 @@ describe('Solidity Validator', () => {
       `;
       const result = validateSolidityFile(code, 'TestContract');
       expect(result.valid).to.be.true;
-      expect(result.warnings).to.exist;
       expect(result.warnings.some(w => w.includes('selfdestruct'))).to.be.true;
     });
   });

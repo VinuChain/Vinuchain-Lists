@@ -28,19 +28,19 @@ const ARTIFACT_PATH = path.join(
   'VinuUsdOracle.json',
 );
 
-function loadArtifact() {
-  return JSON.parse(fs.readFileSync(ARTIFACT_PATH, 'utf8'));
-}
+const artifact = JSON.parse(fs.readFileSync(ARTIFACT_PATH, 'utf8'));
+
+// Carries the ABI for matching custom errors when a constructor revert leaves
+// no deployed instance to match against.
+const oracleErrors = new ethers.BaseContract(ethers.ZeroAddress, artifact.abi);
 
 const ONE_HOUR = 60n * 60n;
 const ONE_DAY = 24n * ONE_HOUR;
 const TWELVE_HOURS = 12n * ONE_HOUR;
 const SEVEN_DAYS = 7n * ONE_DAY;
 
-// Helper: deploy a fresh VinuUsdOracle with sensible defaults. Individual
-// tests override one parameter at a time.
+// Deploys a fresh VinuUsdOracle with defaults that tests can override.
 async function deployOracle(overrides = {}) {
-  const artifact = loadArtifact();
   const [owner, other] = await ethers.getSigners();
   const factory = new ethers.ContractFactory(
     artifact.abi,
@@ -84,17 +84,17 @@ describe('VinuUsdOracle (behavioural)', () => {
     it('rejects construction with maxAge below 1 hour, above 7 days, or above the 12h ceiling', async () => {
       await expect(deployOracle({ initialMaxAge: ONE_HOUR - 1n }))
         .to.be.revertedWithCustomError(
-          loadOracleInterface(),
+          oracleErrors,
           'InvalidMaxAge',
         );
       await expect(deployOracle({ initialMaxAge: SEVEN_DAYS + 1n }))
         .to.be.revertedWithCustomError(
-          loadOracleInterface(),
+          oracleErrors,
           'InvalidMaxAge',
         );
       await expect(deployOracle({ initialMaxAge: ONE_DAY }))
         .to.be.revertedWithCustomError(
-          loadOracleInterface(),
+          oracleErrors,
           'MaxAgeAboveCeiling',
         );
     });
@@ -102,26 +102,26 @@ describe('VinuUsdOracle (behavioural)', () => {
     it('rejects construction with min==0 or max<min', async () => {
       await expect(
         deployOracle({ initialMinAnswer: 0n, initialMaxAnswer: 1n }),
-      ).to.be.revertedWithCustomError(loadOracleInterface(), 'InvalidBounds');
+      ).to.be.revertedWithCustomError(oracleErrors, 'InvalidBounds');
       await expect(
         deployOracle({ initialMinAnswer: 10n, initialMaxAnswer: 9n }),
-      ).to.be.revertedWithCustomError(loadOracleInterface(), 'InvalidBounds');
+      ).to.be.revertedWithCustomError(oracleErrors, 'InvalidBounds');
     });
 
     it('rejects construction with maxChangeBps==0 or >BPS_DENOMINATOR', async () => {
       await expect(deployOracle({ initialMaxChangeBps: 0n }))
         .to.be.revertedWithCustomError(
-          loadOracleInterface(),
+          oracleErrors,
           'InvalidMaxChangeBps',
         );
       await expect(deployOracle({ initialMaxChangeBps: 10_001n }))
         .to.be.revertedWithCustomError(
-          loadOracleInterface(),
+          oracleErrors,
           'InvalidMaxChangeBps',
         );
       await expect(deployOracle({ initialMaxChangeBps: 2001n }))
         .to.be.revertedWithCustomError(
-          loadOracleInterface(),
+          oracleErrors,
           'MaxChangeBpsAboveCeiling',
         );
     });
@@ -129,12 +129,12 @@ describe('VinuUsdOracle (behavioural)', () => {
     it('rejects construction with non-positive initial answer', async () => {
       await expect(deployOracle({ initialAnswer: 0n }))
         .to.be.revertedWithCustomError(
-          loadOracleInterface(),
+          oracleErrors,
           'InvalidAnswer',
         );
       await expect(deployOracle({ initialAnswer: -1n }))
         .to.be.revertedWithCustomError(
-          loadOracleInterface(),
+          oracleErrors,
           'InvalidAnswer',
         );
     });
@@ -143,7 +143,7 @@ describe('VinuUsdOracle (behavioural)', () => {
       const tooLong = 'x'.repeat(33);
       await expect(deployOracle({ initialSource: tooLong }))
         .to.be.revertedWithCustomError(
-          loadOracleInterface(),
+          oracleErrors,
           'SourceTooLong',
         );
     });
@@ -156,7 +156,7 @@ describe('VinuUsdOracle (behavioural)', () => {
           initialMaxAnswer: 1_000_000n,
         }),
       ).to.be.revertedWithCustomError(
-        loadOracleInterface(),
+        oracleErrors,
         'AnswerOutOfBounds',
       );
       await expect(
@@ -166,7 +166,7 @@ describe('VinuUsdOracle (behavioural)', () => {
           initialMaxAnswer: 1_000_000n,
         }),
       ).to.be.revertedWithCustomError(
-        loadOracleInterface(),
+        oracleErrors,
         'AnswerOutOfBounds',
       );
     });
@@ -175,13 +175,11 @@ describe('VinuUsdOracle (behavioural)', () => {
   describe('staleness', () => {
     it('latestAnswer reverts once block.timestamp > updatedAt + maxAge', async () => {
       const { oracle } = await deployOracle({ initialMaxAge: ONE_HOUR });
-      // Inside the window the call succeeds.
       await time.increase(60 * 30);
       expect(await oracle.latestAnswer()).to.equal(50_000_000n);
-      // Step past maxAge and confirm the read reverts.
       await time.increase(60 * 31);
       await expect(oracle.latestAnswer()).to.be.revertedWithCustomError(
-        loadOracleInterface(),
+        oracleErrors,
         'StaleAnswer',
       );
       // latestStoredAnswer remains callable through the stale window.
@@ -192,7 +190,7 @@ describe('VinuUsdOracle (behavioural)', () => {
       const { oracle } = await deployOracle({ initialMaxAge: ONE_HOUR });
       await time.increase(60 * 65);
       await expect(oracle.latestAnswer()).to.be.revertedWithCustomError(
-        loadOracleInterface(),
+        oracleErrors,
         'StaleAnswer',
       );
       await oracle.setLatestAnswer(55_000_000n, 'coingecko+v3-twap');
@@ -296,8 +294,11 @@ describe('VinuUsdOracle (behavioural)', () => {
 
     it('emits AnswerUpdated on a successful set', async () => {
       const { oracle } = await deployOracle();
-      await expect(oracle.setLatestAnswer(55_000_000n, 'coingecko+v3-twap'))
-        .to.emit(oracle, 'AnswerUpdated');
+      const tx = await oracle.setLatestAnswer(55_000_000n, 'coingecko+v3-twap');
+      const { timestamp } = await tx.getBlock();
+      await expect(tx)
+        .to.emit(oracle, 'AnswerUpdated')
+        .withArgs(55_000_000n, 'coingecko+v3-twap', timestamp);
     });
   });
 
@@ -308,7 +309,6 @@ describe('VinuUsdOracle (behavioural)', () => {
         initialMinAnswer: 1_000n,
         initialMaxAnswer: 1_000_000_000n,
       });
-      // Trying to set new bounds that exclude the current answer must revert.
       await expect(oracle.setBounds(60_000_000n, 100_000_000n))
         .to.be.revertedWithCustomError(oracle, 'AnswerOutOfBounds');
       await expect(oracle.setBounds(10_000n, 49_000_000n))
@@ -403,21 +403,3 @@ describe('VinuUsdOracle (behavioural)', () => {
     });
   });
 });
-
-// ----- helpers -----
-
-// Some hardhat-chai-matcher overloads want the contract Interface, not an
-// instance. Lazily build one from the canonical artifact ABI so cases that
-// expect a revert during construction (no instance exists yet) can still
-// match a custom error.
-let _oracleInterface = null;
-function loadOracleInterface() {
-  if (_oracleInterface) return _oracleInterface;
-  const artifact = loadArtifact();
-  const proxy = new ethers.BaseContract(
-    ethers.ZeroAddress,
-    artifact.abi,
-  );
-  _oracleInterface = proxy;
-  return _oracleInterface;
-}

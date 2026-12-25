@@ -1,7 +1,3 @@
-/**
- * Unit tests for abi-validator.js
- */
-
 const { expect } = require('chai');
 const {
   validateABIParameter,

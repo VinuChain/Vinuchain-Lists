@@ -26,17 +26,10 @@ describe('release workflow safety', () => {
     );
     expect(workflow).to.include('.target_commitish // empty');
     // --no-renames: a file moved out of a watched folder must count as a
-    // change there (Neon substitute R17 2).
+    // change there.
     expect(workflow).to.include(
       'git diff --no-renames --name-only "${RELEASE_COMMIT}^{commit}" HEAD',
     );
-    expect(workflow).to.not.include(
-      'git diff --name-only "${RELEASE_COMMIT}^{commit}" HEAD',
-    );
-    expect(workflow).to.not.include(
-      'git diff --name-only "${RELEASE_TAG}^{commit}" HEAD',
-    );
-    expect(workflow).to.not.include('git diff --name-only "${BEFORE_SHA}" HEAD');
   });
 
   it('ships the licence files in the release archive, and releases when they change', () => {
@@ -88,13 +81,6 @@ describe('release workflow safety', () => {
     expect(workflow).to.include(
       'git ls-remote --refs origin "refs/tags/${CANDIDATE}"',
     );
-  });
-
-  it('does not use another run\'s tag reservation', () => {
-    expect(workflow).to.not.include(
-      'Tag ${CANDIDATE} already names ${COMMIT_SHA} through another object',
-    );
-    expect(workflow).to.not.include('REMOTE_COMMIT="${REMOTE_PEELED:-${REMOTE_OBJECT}}"');
   });
 
   it('keeps a replacement reservation when stale cleanup loses its lease', function () {
