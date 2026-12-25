@@ -32,14 +32,15 @@ const CHECKS = [
   'the packet builds and its addresses match the record',
   'a packet file that was changed is not served',
   'the page refuses a wrong account, chain and nonce, and a pending transaction',
-  'rejecting in the wallet sends nothing, and the page recovers',
+  'rejecting in the wallet sends nothing, a transaction that never arrives stops the page, and it recovers',
   'steps 1-4 deploy the contracts with the expected address, code hash, limits and price',
   'after a reload the page continues at step 5, and the test registration waits for step 9',
   'steps 5-9 hand over the oracle and allow the new controller, despite a reverted step and an unrelated transaction',
   'the page refuses step 10 without the tick, and before the updater has written',
   'an update sent by hand works with the settings of a run by hand, and does not open step 10',
+  'an update with an unknown source does not open step 10',
   'after 12 hours the new controller stops quoting, and an update starts it again',
-  'a scheduled update works, and the health check passes',
+  'an update that counts as scheduled works, and the health check passes',
   'the page refuses step 10 when the new price has less than 6 hours left',
   'the page refuses step 10 before a name is registered on the new controller',
   'the test account registers the test name through the page',
@@ -145,6 +146,7 @@ const abi = new Interface([
   'function latestAnswer() view returns (int256)',
   'function updatedAt() view returns (uint256)',
   'function source() view returns (string)',
+  'function latestStoredAnswer() view returns (int256)',
   'function maxAge() view returns (uint256)',
   'function minAnswer() view returns (int256)',
   'function maxAnswer() view returns (int256)',
@@ -152,6 +154,7 @@ const abi = new Interface([
   'function usdOracle() view returns (address)',
   'function prices() view returns (address)',
   'function resolver(bytes32) view returns (address)',
+  'function setLatestAnswer(int256, string)',
   'function name(bytes32) view returns (string)',
   'function nameForAddr(address) view returns (string)',
   'function minCommitmentAge() view returns (uint256)',
@@ -299,12 +302,19 @@ async function main() {
     }
   });
   await check('a packet file that was changed is not served', async () => {
-    const changed = structuredClone(packet);
-    changed.steps[4].data = changed.steps[4].data.replace(UPDATER.slice(2).toLowerCase(), BUYER.slice(2).toLowerCase());
-    assert.notDeepEqual(changed, packet);
-    const file = path.join(OUT, 'changed.json');
-    fs.writeFileSync(file, JSON.stringify(changed));
-    await assert.rejects(runScript(['scripts/vns-redeploy/packet.js', '--serve', file], {}, 'changed.log'), /The packet file was changed/);
+    for (const [message, change] of [
+      [/The packet file was changed/, (p) => { p.steps[4].data = p.steps[4].data.replace(UPDATER.slice(2).toLowerCase(), BUYER.slice(2).toLowerCase()); }],
+      [/The packet file was changed/, (p) => { p.answerUpdatedTopic = p.nameRegisteredTopic; }],
+      [/Step 1: the code differs/, (p) => { p.steps[0].code = p.steps[1].code; }],
+      [/Step 3: the code differs/, (p) => { delete p.steps[2].code; }],
+    ]) {
+      const changed = structuredClone(packet);
+      change(changed);
+      assert.notDeepEqual(changed, packet);
+      const file = path.join(OUT, 'changed.json');
+      fs.writeFileSync(file, JSON.stringify(changed));
+      await assert.rejects(runScript(['scripts/vns-redeploy/packet.js', '--serve', file], {}, 'changed.log'), message);
+    }
   });
   const { oracle, premium, controller, bulk, oldController } = packet.addresses;
   start(process.execPath, ['scripts/vns-redeploy/packet.js', '--serve', packetFile], { cwd: ROOT, env: process.env }, 'serve.log');
@@ -329,6 +339,7 @@ async function main() {
       return post(FORK, method, params);
     }
     asked.push(await page.$eval('#status', (element) => element.textContent));
+    if (faults.lost) return `0x${'11'.repeat(32)}`;
     if (faults.reject) throw 'User rejected the request.'; // some wallets reject with a plain string
     const step = run.steps[run.signed.length];
     const { gas, value, ...tx } = params[0];
@@ -418,7 +429,16 @@ async function main() {
     assert.equal(Number(await fork('eth_getTransactionCount', ADMIN, 'latest')), n);
   });
 
-  await check('rejecting in the wallet sends nothing, and the page recovers', async () => {
+  // The wallet reports a transaction that never arrives. The page's five minutes pass at once.
+  const loses = async (message) => {
+    await page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (run) => real(run, 0); });
+    faults.lost = true;
+    assert.match(await press(), message);
+    delete faults.lost;
+    await load(run);
+    assert.match(await press(), new RegExp(`^${run.signed.length} of ${run.steps.length} steps done`));
+  };
+  await check('rejecting in the wallet sends nothing, a transaction that never arrives stops the page, and it recovers', async () => {
     assert.match(await press(), /^0 of 13 steps done/);
     await shot('1-first-step');
     faults.reject = true;
@@ -426,6 +446,7 @@ async function main() {
     delete faults.reject;
     assert.equal(Number(await fork('eth_getTransactionCount', ADMIN, 'latest')), live.admin);
     assert.match(await press(), /^0 of 13 steps done/);
+    await loses(/^Stopped: No receipt after 5 minutes\. .*If you cancelled it, sign nothing else: .*this packet can't be used any more/);
   });
 
   await check('steps 1-4 deploy the contracts with the expected address, code hash, limits and price', async () => {
@@ -460,6 +481,7 @@ async function main() {
     await signTo(5);
     await send(FORK, { from: ADMIN, to: ADMIN, value: '0x0' });
     await signTo(6);
+    await loses(/^Stopped: No receipt after 5 minutes\. If you sped it up or cancelled it in the wallet, that is fine: check again$/);
     faults.revert = true;
     assert.match(await press(), /^Stopped: "Allow the new controller on NameWrapper" reverted: 0x/);
     delete faults.revert;
@@ -487,8 +509,15 @@ async function main() {
 
   await check('an update sent by hand works with the settings of a run by hand, and does not open step 10', async () => {
     await update(oracle, 'manual');
-    await refuses(/^Stopped: Every update of the new oracle so far was sent by hand/);
+    await refuses(/^Stopped: Every update of the new oracle so far was sent by hand or has an unknown source \(coingecko[^,]*\+manual\)/);
   });
+  await check('an update with an unknown source does not open step 10', () => aside(async () => {
+    const answer = await at(oracle).latestStoredAnswer();
+    for (const source of ['', 'Coingecko', 'coingecko ', 'coingecko+v3-spot+timer', 'someone else']) {
+      await send(FORK, { from: UPDATER, to: oracle, data: abi.encodeFunctionData('setLatestAnswer', [answer, source]) });
+    }
+    await refuses(/^Stopped: Every update .* unknown source \(.*\+manual, , Coingecko, coingecko , coingecko\+v3-spot\+timer, someone else\)/);
+  }));
 
   const quotes = (where) => at(where).rentPrice('some-name', 28 * 86400);
   await check('after 12 hours the new controller stops quoting, and an update starts it again', () => aside(async () => {
@@ -499,7 +528,8 @@ async function main() {
     await quotes(controller);
   }));
 
-  await check('a scheduled update works, and the health check passes', async () => {
+  // GitHub's own schedule has these settings, and so will a timer (#158), if there is one.
+  await check('an update that counts as scheduled works, and the health check passes', async () => {
     await update(oracle, 'scheduled');
     await runScript(['scripts/check-vns-oracle.js'], { VNS_USD_ORACLE_ADDRESS: oracle }, 'check.log');
   });
@@ -550,6 +580,13 @@ async function main() {
     await shot('3-test-name');
     const before = BigInt(await fork('eth_getBalance', BUYER, 'latest'));
     await signTo(1);
+    // A commitment lasts 24 hours. After that the page asks for it again.
+    await aside(async () => {
+      await later(24 * HOUR);
+      assert.match(await press(), /^0 of 2 steps done/);
+      run.signed.length = 0;
+      await signTo(1);
+    });
     assert.match(await press(), /^Stopped: The commitment must be more than 60 seconds old/);
     await later(61);
     assert.match(await press(), /^1 of 2 steps done/);
