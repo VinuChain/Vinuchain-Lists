@@ -69,13 +69,13 @@ This shows that the owner's wallet can handle the page. **Nothing is signed.**
 
 | When | Who | Do | Check | If it fails |
 |---|---|---|---|---|
-| Before T | Agent | Confirm every condition at the top, and merge #145. Rebase the follow-up pull request. Have the VNS app's address change ready to merge. | CI is green | Don't start |
+| Before T | Agent | Confirm every condition at the top. Bring the follow-up pull request up to date with `main`. Have the VNS app's address change ready to merge. | CI is green | Don't start |
 | Before T | Owner | [Check the wallet](#check-the-wallet-first-owner-on-a-day-before-t), and reject the request | The admin's nonce is still 45 | Build a new packet and update the addresses |
 | T − 15 min | Agent | Build the packet and simulate it | The addresses match the table; the first nonce is 45; the admin has no pending transaction; the old oracle's last update is less than 6 h old | Don't start; rebuild |
 | T | Owner | Sign steps 1–4 | The page finds code at each expected address | **Stop. Nothing uses the new contracts yet**, so there is nothing to undo |
 | T + 10 min | Owner | Sign step 5 | `owner()` on the new oracle is the updater | Stop. If the address is wrong, deploy again: the transfer is one-step and can't be undone by the admin |
 | T + 15 min | Owner | Sign steps 6–9 | `controllers(new)` is true on all four | Rollback A |
-| T + 20 min | Agent | Put the real transaction hashes and blocks in the follow-up pull request. Run `npm run validate:package:live`. | Every new row is complete and its code hash matches. The pull request's On-chain Cross-check, red until now because the contracts didn't exist, runs again and is **green**. Don't merge before that | Fix the record; the chain needs no change |
+| T + 20 min | Agent | Put the real transaction hashes and blocks in the follow-up pull request, and each new contract's creation block in its `contracts/vns/info.json` row as `deployBlock`. Run `npm run validate:package:live`. | Every new row is complete and its code hash matches. The pull request's On-chain Cross-check, red until now because the contracts didn't exist, runs again and is **green**. Don't merge before that | Fix the record; the chain needs no change |
 | T + 45 min | Agent, with the owner's OK | Run `vns-oracle-update` by hand from the pull request's branch, in `send` mode | The new oracle's `updatedAt()` moves, and `npm run vns:oracle:check` passes | The old controller still works, so there is time. Fix and retry before T + 8 h |
 | T + 1 h | Agent | Merge the follow-up pull request and the VNS app change | The app quotes from the new controller. The owner signs a test registration on it from prepared, simulated transactions, and it succeeds | Revert the merge. The old oracle and controller still work |
 | T + 2 h, and only after the test registration has succeeded | Owner | Sign steps 10–13. After that, a browser tab still open on the old app can't register until it is reloaded | `controllers(old)` is false on all four; the new ones are still true | Rollback B |
