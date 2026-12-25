@@ -86,8 +86,6 @@ body:
       placeholder: |
         Factory | 0x... | factory | 207 | Creates trading pairs
         Router | 0x... | router | 207 | Routes trades through pools
-      value: |
-
     validations:
       required: true
 

@@ -262,6 +262,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their error.
 - The description of the active testnet `VinuUsdOracle` no longer says that the VinuSwap pools guard
   its price. They are advisory, and are used as the price only if CoinGecko gives none.
+- The contract submission form can now be used. GitHub rejected the whole form because of an empty
+  default value (#183).
 
 ### Removed
 
