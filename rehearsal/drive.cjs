@@ -132,6 +132,7 @@ const abi = new Interface([
   'function owner() view returns (address)',
   'function ownerOf(uint256) view returns (address)',
   'function updatedAt() view returns (uint256)',
+  'function source() view returns (string)',
   'function minCommitmentAge() view returns (uint256)',
   'function rentPrice(string, uint256) view returns (tuple(uint256 base, uint256 premium))',
   `function makeCommitment(${registration}) view returns (bytes32)`,
@@ -356,11 +357,19 @@ async function main() {
   });
 
   await check('the updater script writes to the new oracle, and the health check passes', async () => {
-    const before = await at(oracle).updatedAt();
-    await runScript(['-r', './rehearsal/impersonate-updater.cjs', 'scripts/update-vns-oracle.js', '--send'], {
-      VNS_USD_ORACLE_ADDRESS: oracle, VNS_ORACLE_PRIVATE_KEY: 'no-key', REHEARSAL_UPDATER: UPDATER,
-    }, 'update.log');
-    assert.ok((await at(oracle).updatedAt()) > before);
+    // First by hand, as in the runbook, then as the schedule does it, which also checks the
+    // 24-hour limit against the new oracle's own events.
+    for (const scheduled of ['0', '1']) {
+      const before = await at(oracle).updatedAt();
+      await runScript(['-r', './rehearsal/impersonate-updater.cjs', 'scripts/update-vns-oracle.js', '--send'], {
+        VNS_USD_ORACLE_ADDRESS: oracle, VNS_ORACLE_PRIVATE_KEY: 'no-key', REHEARSAL_UPDATER: UPDATER,
+        VNS_ORACLE_SCHEDULED: scheduled,
+      }, `update-${scheduled}.log`);
+      assert.ok((await at(oracle).updatedAt()) > before);
+      const source = await at(oracle).source();
+      console.log(`  ${scheduled === '1' ? 'scheduled' : 'manual'} update: source ${source}`);
+      assert.equal(source.endsWith('+manual'), scheduled === '0');
+    }
     await runScript(['scripts/check-vns-oracle.js'], { VNS_USD_ORACLE_ADDRESS: oracle }, 'check.log');
   });
 
