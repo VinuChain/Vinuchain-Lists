@@ -125,7 +125,7 @@ describe('Logo Validator', () => {
     it('should reject a RIFF file that is not WebP, and WebP with a wrong extension', () => {
       const wav = Buffer.from('RIFF\0\0\0\0WAVE', 'latin1');
       expect(validateMagicBytes(wav, '.webp').error).to.include('Unrecognized');
-      expect(validateMagicBytes(WEBP, '.png').valid).to.be.false;
+      expect(validateMagicBytes(WEBP, '.png').error).to.include('File is WebP');
     });
 
     it('should reject unrecognized format', () => {
@@ -152,19 +152,23 @@ describe('Logo Validator', () => {
       expect(result.error).to.include('TEST');
     });
 
-    it('should fail when logo file exceeds 500KB', () => {
+    it('should accept a 500KB logo and fail a larger one', () => {
       const logoPath = path.join(tempDir, `${testAddress}.png`);
-      writeImage(logoPath, PNG, 600); // 600KB - over limit
+      writeImage(logoPath, PNG, 500);
+      expect(validateLogo(tempDir, testAddress, 'TEST').valid).to.be.true;
 
+      writeImage(logoPath, PNG, 501);
       const result = validateLogo(tempDir, testAddress, 'TEST');
       expect(result.valid).to.be.false;
       expect(result.error).to.include('too large');
     });
 
-    it('should warn when logo file exceeds 100KB', () => {
+    it('should warn when a logo is over 100KB, but not at 100KB', () => {
       const logoPath = path.join(tempDir, `${testAddress}.png`);
-      writeImage(logoPath, PNG, 150); // 150KB - over warning threshold
+      writeImage(logoPath, PNG, 100);
+      expect(validateLogo(tempDir, testAddress, 'TEST').warnings || []).to.be.empty;
 
+      writeImage(logoPath, PNG, 101);
       const result = validateLogo(tempDir, testAddress, 'TEST');
       expect(result.valid).to.be.true;
       expect(result.warnings).to.exist;

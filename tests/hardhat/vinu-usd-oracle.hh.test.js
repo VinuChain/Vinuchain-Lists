@@ -2,7 +2,6 @@ import { expect } from 'chai';
 import fs from 'node:fs';
 import path from 'node:path';
 import { network } from 'hardhat';
-import { anyValue } from '@nomicfoundation/hardhat-ethers-chai-matchers/withArgs';
 
 // Hardhat 3 scopes ethers and the network helpers to a network connection
 // rather than exporting them as module-level singletons.
@@ -295,9 +294,11 @@ describe('VinuUsdOracle (behavioural)', () => {
 
     it('emits AnswerUpdated on a successful set', async () => {
       const { oracle } = await deployOracle();
-      await expect(oracle.setLatestAnswer(55_000_000n, 'coingecko+v3-twap'))
+      const tx = await oracle.setLatestAnswer(55_000_000n, 'coingecko+v3-twap');
+      const { timestamp } = await tx.getBlock();
+      await expect(tx)
         .to.emit(oracle, 'AnswerUpdated')
-        .withArgs(55_000_000n, 'coingecko+v3-twap', anyValue);
+        .withArgs(55_000_000n, 'coingecko+v3-twap', timestamp);
     });
   });
 

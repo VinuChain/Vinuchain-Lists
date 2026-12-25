@@ -16,6 +16,7 @@ describe('File Utils', () => {
     it('should reject path traversal attempts', () => {
       expect(validateSafeFilename('../../../etc/passwd').valid).to.be.false;
       expect(validateSafeFilename('..\\..\\windows\\system32').valid).to.be.false;
+      expect(validateSafeFilename('..').valid).to.be.false;
     });
 
     it('should reject null bytes', () => {
@@ -78,9 +79,11 @@ describe('File Utils', () => {
     });
 
     it('should reject path traversal in parts', () => {
-      const result = safePathJoin('/base', '../../../etc', 'passwd');
-      expect(result.valid).to.be.false;
-      expect(result.error).to.include('traversal');
+      for (const part of ['../../../etc', '..']) {
+        const result = safePathJoin('/base', part, 'passwd');
+        expect(result.valid).to.be.false;
+        expect(result.error).to.include('traversal');
+      }
     });
 
     it('should handle single part', () => {
