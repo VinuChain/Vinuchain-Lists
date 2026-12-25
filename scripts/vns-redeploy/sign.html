@@ -78,9 +78,10 @@ async function isDone(step) {
     if (code !== '0x' && !same(code, step.code)) throw new Error(`Unexpected contract code at ${step.creates}. Sign nothing else`);
     return code !== '0x';
   }
-  const { to, data, expect, not } = step.check;
+  const { to, data, expect, within } = step.check;
   const result = await call(to, data);
-  return not ? !same(result, not) : same(result, expect);
+  // A commitment that is too old to register with has to be made again.
+  return within ? Number(result) + within > (await now()) : same(result, expect);
 }
 
 const nonceAt = async (tag) => Number(await rpc('eth_getTransactionCount', [signer, tag]));
@@ -111,6 +112,12 @@ async function checkPriceAge(name, oracle) {
   if (!(hours >= 6)) throw new Error(`The ${name} oracle's price must stay valid for at least 6 hours; it has ${hours.toFixed(1)}. Wait for the next update`);
 }
 
+// The event's data is (string source, uint256 updatedAt): two words, the length, then the text.
+function sourceOf(data) {
+  const text = data.slice(194, 194 + 2 * Number(`0x${data.slice(130, 194)}`));
+  return new TextDecoder().decode(Uint8Array.from(text.match(/../g) ?? [], (byte) => parseInt(byte, 16)));
+}
+
 // Before the old controller is revoked, the new one must work; before the new one is withdrawn, the old one must.
 async function checkGate() {
   if (!$('gate').firstElementChild.checked) throw new Error('Tick the box first');
@@ -119,8 +126,11 @@ async function checkGate() {
   const logs = (address, topic) => rpc('eth_getLogs', [{ address, topics: [topic], fromBlock: hex(packet.block), toBlock: 'latest' }]);
   const updates = (await logs(oracle, packet.answerUpdatedTopic)).slice(1); // the first is the constructor's
   if (!updates.length) throw new Error('The updater has not written to the new oracle yet');
-  // The updater adds "+manual" to the source of an update sent by hand.
-  if (updates.every((log) => log.data.includes('2b6d616e75616c'))) throw new Error('Every update of the new oracle so far was sent by hand. Wait for one that nobody started by hand');
+  // The updater adds "+manual" to the source of an update sent by hand. Any other unknown source counts as sent by hand too.
+  const sources = updates.map((log) => sourceOf(log.data));
+  if (!sources.some((source) => packet.unattendedSources.includes(source))) {
+    throw new Error(`Every update of the new oracle so far was sent by hand or has an unknown source (${sources.join(', ')}). Wait for one that nobody started by hand`);
+  }
   await checkPriceAge('new', oracle);
   if (!(await logs(controller, packet.nameRegisteredTopic)).length) throw new Error('No name has been registered on the new controller yet');
   return undefined;
@@ -151,13 +161,15 @@ function show({ done, next }) {
   say(next ? `${count} of ${steps.length} steps done and checked.\nNext: ${next.title}` : 'All steps are done and checked on chain. Disconnect this page in your wallet.');
 }
 
-async function until(what, probe) {
+async function until(what, probe, deploys) {
   for (let i = 0; i < 150; i += 1) {
     const value = await probe();
     if (value) return value;
     await sleep(2000);
   }
-  throw new Error(`${what} after 5 minutes. If you sped it up or cancelled it in the wallet, that is fine: check again`);
+  throw new Error(`${what} after 5 minutes. ${deploys
+    ? 'If you sped it up in the wallet, that is fine: check again. If you cancelled it, sign nothing else: its nonce is used, so this packet can\'t be used any more, and a new one is needed'
+    : 'If you sped it up or cancelled it in the wallet, that is fine: check again'}`);
 }
 
 $('go').onclick = async () => {
@@ -176,7 +188,7 @@ $('go').onclick = async () => {
     tx.gas = hex(Math.ceil(Number(await rpc('eth_estimateGas', [tx])) * 1.25));
     const hash = await rpc('eth_sendTransaction', [tx]);
     say(`Sent ${hash}\nWaiting for it to be mined…`);
-    const receipt = await until('No receipt', () => rpc('eth_getTransactionReceipt', [hash]));
+    const receipt = await until('No receipt', () => rpc('eth_getTransactionReceipt', [hash]), next.creates);
     if (Number(receipt.status) !== 1) throw new Error(`"${next.title}" reverted: ${hash}. Tell the agent before you try again`);
     // An RPC that lags behind must not make the page offer the same step again.
     await until('The wallet still reports the old nonce', async () => (await nonceAt('latest')) > nonce);

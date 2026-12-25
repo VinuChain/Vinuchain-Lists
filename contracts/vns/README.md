@@ -105,7 +105,7 @@ failed before that step, pass it again, or the default is deployed
 
 `VinuUsdOracle.sol` is the source of the VinuChain-specific VC/USD conversion
 oracle. The two earlier testnet oracles run its version from before the setter
-ceilings, `VinuUsdOraclePreCeiling.sol`, and what follows holds for both. It
+ceilings, `VinuUsdOraclePreCeiling.sol`; what follows holds for both versions. It
 exposes the `latestAnswer()` interface expected by `StablePriceOracle`, stores VC/USD with 8 decimals, enforces
 configured answer bounds and max-change limits, and reverts when the answer is
 stale. The registrar controller does not update this feed; it reads the active

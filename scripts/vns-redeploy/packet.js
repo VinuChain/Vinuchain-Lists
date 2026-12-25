@@ -29,6 +29,8 @@ const OLD_CONTROLLER = '0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695';
 const OLD_ORACLE = '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52';
 const TEST_DURATION = 28 * 86400; // the controller's minimum
 const USAGE = 'Usage: node scripts/vns-redeploy/packet.js <test account> > packet.json, or --serve packet.json';
+// What the updater writes as the source of an update that nobody started by hand (toOracleSourceTag).
+const UNATTENDED_SOURCES = ['coingecko', 'coingecko+v3-spot', 'coingecko+v3-twap', 'coingecko-pool-advisory', 'v3-spot', 'v3-twap'];
 const AnswerUpdated = '0x3a6572ea1297bf24b7675df92b4da4e352b3b5ed22760d3d646122465e1af623';
 
 const abi = new Interface([
@@ -51,8 +53,11 @@ const readRecord = (file) => JSON.parse(fs.readFileSync(path.join(__dirname, '..
 // What the page shows for a call, to compare with the wallet.
 const describe = (name, inputs, args) => [`${name}(`, ...inputs.map((input, i) => `  ${input.name || input.type}: ${args[i]}`), ')'];
 
-/** Every step in signing order. Pure: the same inputs always give the same packet. */
-function buildSteps({ admin, updater, firstNonce, contracts, price, testAccount, testLabel }) {
+/** All of the packet that follows from these inputs: the same ones always give the same packet. */
+function assemble({ deployment, firstNonce, price, testAccount, block }) {
+  const { contracts, roleOwners } = deployment;
+  const admin = roleOwners.namespaceAdmin.address;
+  const updater = roleOwners.oracleUpdater.address;
   const at = (name) => contracts[name].address;
   const [oracle, premium, controller, bulk] = [0, 1, 2, 3].map(
     (i) => getCreateAddress({ from: admin, nonce: firstNonce + i }),
@@ -110,6 +115,16 @@ function buildSteps({ admin, updater, firstNonce, contracts, price, testAccount,
   const undo = (step) => ({ value: '0x0', ...step });
   const undoGate = 'You were asked to withdraw the new controller too, and the VNS app uses the old controller again. This page can\'t check that. It does check that the old oracle\'s price stays valid for at least 6 hours.';
   return {
+    issue: 'https://github.com/VinuChain/Vinuchain-Lists/issues/129',
+    chainId: CHAIN_ID,
+    block,
+    admin,
+    updater,
+    price: { usd: price.usd, source: price.source },
+    answerUpdatedTopic: AnswerUpdated,
+    unattendedSources: UNATTENDED_SOURCES,
+    nameRegisteredTopic: controllerAbi.getEvent('NameRegistered').topicHash,
+    selectors: { updatedAt: abi.getFunction('updatedAt').selector, maxAge: abi.getFunction('maxAge').selector },
     addresses: { oracle, premium, controller, bulk, oldController: OLD_CONTROLLER, oldOracle: OLD_ORACLE },
     steps,
     // Signed in this order, so the new controller can't be withdrawn while the old one isn't allowed.
@@ -117,7 +132,7 @@ function buildSteps({ admin, updater, firstNonce, contracts, price, testAccount,
       ...setController('old', OLD_CONTROLLER, true),
       ...setController('new', controller, false).map((step, i) => (i === 0 ? { ...step, gate: undoGate } : step)),
     ].map(undo),
-    testName: buildTestName({ controller, account: testAccount, label: testLabel }),
+    testName: buildTestName({ controller, account: testAccount, label: `redeploy-test-${block}` }),
   };
 }
 
@@ -139,7 +154,7 @@ function buildTestName({ controller, account, label }) {
         value: '0x0',
         call: describe('commit', [{ name: 'commitment' }], [commitment]),
         data: encode('commit', [commitment]),
-        check: { ...committed, not: `0x${'0'.repeat(64)}` },
+        check: { ...committed, within: Number(stack.MAX_COMMITMENT_AGE) },
       },
       {
         title: `Register the test name ${label}`,
@@ -173,6 +188,12 @@ function assertPlausiblePrice(price, oldAnswer) {
   if (difference * 5n > oldAnswer) throw new Error(`The start price ${answer} is more than 20% away from the old oracle's ${oldAnswer}. Check both`);
 }
 
+/** The page expects this code on the chain, so it must be the code whose hash info.json has. */
+function assertRecordedCode({ step, creates, code }, info) {
+  const row = info.contracts.find((c) => c.chainId === CHAIN_ID && c.address === creates);
+  if (!row || row.codeHash !== keccak256(code ?? '0x')) throw new Error(`Step ${step}: the code differs from info.json's row for ${creates}`);
+}
+
 async function buildPacket(account) {
   const deployment = readRecord('deployment-testnet.json');
   const info = readRecord('info.json');
@@ -195,9 +216,7 @@ async function buildPacket(account) {
   const oldAnswer = BigInt(await provider.call({ to: OLD_ORACLE, data: abi.encodeFunctionData('latestStoredAnswer') }));
   assertPlausiblePrice(price, oldAnswer);
 
-  const built = buildSteps({
-    admin, updater, firstNonce, contracts: deployment.contracts, price, testAccount, testLabel: `redeploy-test-${block}`,
-  });
+  const built = assemble({ deployment, firstNonce, price, testAccount, block });
   // The old controller must be the one in use now, and the new one must not be allowed yet.
   for (const step of built.steps.filter((s) => s.check && s.to !== built.addresses.oracle)) {
     if ((await provider.call(step.check)) === step.check.expect) throw new Error(`Step ${step.step} is already done: ${step.title}`);
@@ -206,8 +225,7 @@ async function buildPacket(account) {
     if ((await provider.getCode(step.creates)) !== '0x') throw new Error(`${step.creates} already has code`);
     // A simulated deployment returns the code that the page then expects on chain.
     step.code = await provider.call({ from: admin, data: step.data });
-    const row = info.contracts.find((c) => c.chainId === CHAIN_ID && c.address === step.creates);
-    if (!row || row.codeHash !== keccak256(step.code)) throw new Error(`Step ${step.step}: the code differs from info.json's row for ${step.creates}`);
+    assertRecordedCode(step, info);
   }
   // Run every call that doesn't depend on an earlier step; the fork rehearsal covers the rest.
   for (const step of built.steps.filter((s) => s.to && s.to !== built.addresses.oracle)) {
@@ -217,38 +235,25 @@ async function buildPacket(account) {
   const cost = (stack.RENT_PRICES[4] * BigInt(TEST_DURATION) * 10n ** 8n) / answer;
   console.error(`${built.steps[0].call.join('\n')}\nThe old oracle's stored answer: ${oldAnswer}`);
   console.error(`The test registration costs about ${formatEther(cost)} VC; ${testAccount} has ${formatEther(await provider.getBalance(testAccount))} VC`);
-  return {
-    issue: 'https://github.com/VinuChain/Vinuchain-Lists/issues/129',
-    chainId: CHAIN_ID,
-    builtAt: new Date().toISOString(),
-    block,
-    admin,
-    updater,
-    price: { usd: price.usd, source: price.source },
-    oldOracleAnswer: String(oldAnswer),
-    answerUpdatedTopic: AnswerUpdated,
-    nameRegisteredTopic: stack.factory('ETHRegistrarController').interface.getEvent('NameRegistered').topicHash,
-    selectors: { updatedAt: abi.getFunction('updatedAt').selector, maxAge: abi.getFunction('maxAge').selector },
-    ...built,
-  };
+  return { builtAt: new Date().toISOString(), oldOracleAnswer: String(oldAnswer), ...built };
 }
 
-/** Stops if any address, argument, data or check in the file isn't what this code builds from its price and nonce. */
+/** Stops unless the file is what this code builds from the file's own price, block, first nonce and test account. */
 function assertUnchanged(packet) {
   const deployment = readRecord('deployment-testnet.json');
-  const admin = deployment.roleOwners.namespaceAdmin.address;
-  const updater = deployment.roleOwners.oracleUpdater.address;
-  assertRecordedLimits(packet.price, deployment);
-  const built = JSON.parse(JSON.stringify(
-    buildSteps({
-      admin, updater, firstNonce: packet.steps[0].nonce, contracts: deployment.contracts, price: packet.price, testAccount: packet.testName.account, testLabel: packet.testName.label,
-    }),
-  ));
+  const { builtAt, oldOracleAnswer, price, block, steps, testName } = packet;
+  assertRecordedLimits(price, deployment);
+  assertPlausiblePrice(price, BigInt(oldOracleAnswer));
+  const built = assemble({ deployment, firstNonce: steps[0].nonce, price, testAccount: testName.account, block });
+  const creations = steps.slice(0, 4);
+  creations.forEach(({ code }, i) => { built.steps[i].code = code; });
   assert.deepEqual(
-    { ...packet, steps: packet.steps.map(({ code, ...step }) => step) },
-    { ...packet, chainId: CHAIN_ID, admin, updater, ...built },
+    packet,
+    { builtAt, oldOracleAnswer, ...JSON.parse(JSON.stringify(built)) },
     'The packet file was changed, or it was built from another version of this code. Build it again',
   );
+  const info = readRecord('info.json');
+  creations.forEach((step) => assertRecordedCode(step, info));
 }
 
 function serve(packetPath) {
@@ -292,4 +297,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { assertPlausiblePrice, assertRecordedLimits, assertUnchanged, buildSteps };
+module.exports = { assertPlausiblePrice, assertRecordedLimits, assertUnchanged, assemble };

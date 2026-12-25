@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { Interface, id } = require('ethers');
 const { factory } = require('../../scripts/deploy-vns-oracle-stack');
-const { assertPlausiblePrice, assertRecordedLimits, assertUnchanged, buildSteps } = require('../../scripts/vns-redeploy/packet');
+const { assertPlausiblePrice, assertRecordedLimits, assertUnchanged, assemble } = require('../../scripts/vns-redeploy/packet');
 
 const deployment = JSON.parse(
   fs.readFileSync(path.join(__dirname, '../../contracts/vns/deployment-testnet.json'), 'utf8'),
@@ -16,9 +16,7 @@ const updater = deployment.roleOwners.oracleUpdater.address;
 const OLD = '0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695';
 const TEST_ACCOUNT = '0x00000000000000000000000000000000000cA11E';
 const price = { usd: 0.0002, source: 'coingecko' };
-const build = (firstNonce) => buildSteps({
-  admin, updater, firstNonce, contracts: deployment.contracts, price, testAccount: TEST_ACCOUNT, testLabel: 'some-test',
-});
+const build = (firstNonce) => assemble({ deployment, firstNonce, price, testAccount: TEST_ACCOUNT, block: 7 });
 
 const abi = new Interface([
   'function transferOwnership(address)',
@@ -84,7 +82,7 @@ describe('VNS oracle redeploy packet (#129)', () => {
     const [commit, register] = testName.steps;
     expect([commit.to, register.to]).to.deep.equal([addresses.controller, addresses.controller]);
     const [registration] = controller.parseTransaction(register).args;
-    expect(registration.toArray(true)).to.deep.equal(['some-test', TEST_ACCOUNT, 2_419_200n, id('some-test'),
+    expect(registration.toArray(true)).to.deep.equal(['redeploy-test-7', TEST_ACCOUNT, 2_419_200n, id('redeploy-test-7'),
       `0x${'0'.repeat(40)}`, [], 0n, `0x${'0'.repeat(64)}`]);
     expect(controller.parseTransaction(commit).args[0]).to.equal(controller.parseTransaction(commit.check).args[0]);
   });
@@ -100,8 +98,10 @@ describe('VNS oracle redeploy packet (#129)', () => {
 
   it('refuses to serve a packet that was changed after it was built', function () {
     this.timeout(20_000); // it builds the packet once for each change
-    const packet = JSON.parse(JSON.stringify({ chainId: 206, admin, updater, price, ...build(45) }));
-    assertUnchanged(packet);
+    const packet = JSON.parse(JSON.stringify({ builtAt: 'today', oldOracleAnswer: '20000', ...build(45) }));
+    for (const step of packet.steps.slice(0, 4)) step.code = '0x00';
+    // Everything but the code is right. The rehearsal serves a packet with the real code.
+    expect(() => assertUnchanged(packet)).to.throw('Step 1: the code differs');
     for (const change of [
       (p) => { p.steps[4].data = p.steps[4].data.replace(/.$/, '0'); },
       (p) => { p.steps[4].call[1] = '  newOwner: someone else'; },
@@ -109,6 +109,11 @@ describe('VNS oracle redeploy packet (#129)', () => {
       (p) => { delete p.steps[9].gate; },
       (p) => { p.testName.steps[1].to = OLD; },
       (p) => { p.admin = updater; },
+      (p) => { p.answerUpdatedTopic = p.nameRegisteredTopic; },
+      (p) => { p.selectors.maxAge = p.selectors.updatedAt; },
+      (p) => { p.block = 1; },
+      (p) => { p.note = 'an extra field'; },
+      (p) => { p.unattendedSources.push('coingecko+manual'); },
     ]) {
       const changed = structuredClone(packet);
       change(changed);
