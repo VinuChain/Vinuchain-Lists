@@ -299,6 +299,10 @@ if (require.main === module) {
     logger.error('oracle health check errored', { error: message });
     writeRunSummary(`### The oracle could not be checked\n\n${message}`);
     process.exitCode = 1;
+  }).finally(() => {
+    // As in update-vns-oracle.js: don't let an RPC that stopped answering keep a
+    // finished check alive.
+    setTimeout(() => process.exit(), 1000).unref();
   });
 }
 
