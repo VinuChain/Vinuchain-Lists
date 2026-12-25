@@ -8,6 +8,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { Contract, Interface, JsonRpcProvider, getCreateAddress, id, keccak256, namehash, toQuantity } = require('ethers');
+const { toOracleSourceTag } = require('../scripts/update-vns-oracle');
 
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(__dirname, 'out');
@@ -459,7 +460,7 @@ async function main() {
     const o = at(oracle);
     assert.deepEqual([await o.maxAge(), await o.minAnswer(), await o.maxAnswer(), await o.maxChangeBps()], [43_200n, 1000n, 1_000_000n, 2000n]);
     assert.equal(await o.latestAnswer(), BigInt(Math.round(packet.price.usd * 1e8)));
-    assert.equal(await o.source(), packet.price.source);
+    assert.equal(await o.source(), toOracleSourceTag(packet.price.source));
     assert.ok(same(await at(premium).usdOracle(), oracle));
     assert.ok(same(await at(controller).prices(), premium));
     for (const who of [oracle, premium, controller]) assert.ok(same(await at(who).owner(), ADMIN));
