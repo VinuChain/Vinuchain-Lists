@@ -516,9 +516,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
       # Create the draft in a separate successful step so its exact API id is
-      # durable even when the uploader fails halfway through. The steps
-      # below upload into this draft and publish it only after every asset
-      # succeeds.
+      # durable even when the uploader fails halfway through. The steps below
+      # upload into this draft and publish it only after every asset succeeds.
       - name: Create owned draft release
         id: draft
         if: steps.gate.outputs.proceed == 'true'

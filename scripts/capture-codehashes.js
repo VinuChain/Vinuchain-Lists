@@ -11,9 +11,10 @@
  *      address). Note: multiple entries can share a codeHash when they use
  *      the same factory/bytecode (e.g. bridged tokens). Per-instance identity
  *      for tokens comes from symbol()/name() checks, not from codeHash alone.
- *   3. for every entry, tokens included (a proxy ERC-20 is valid):
- *      reads the implementation slot (0x360894...) via eth_getStorageAt and, when it
- *      is set, fetches the impl's code and writes keccak256(implCode) as `implCodeHash`.
+ *   3. for every entry, tokens included (a proxy ERC-20 is valid): reads the
+ *      implementation slot (0x360894...) via eth_getStorageAt and, when it is
+ *      set, fetches the impl's code and writes keccak256(implCode) as
+ *      `implCodeHash`.
  *
  * Entries that already carry a pin are only rewritten if the live code's hash
  * differs and --force is passed; by default an existing pin is left as-is and

@@ -107,9 +107,8 @@ describe('capture-codehashes RPC tolerance', () => {
   });
 });
 
-// The capture script reads the implementation slot with the live checks' parser: a
-// malformed answer throws, and main() skips capturing that entry's
-// implCodeHash (its codeHash is still captured).
+// The capture script reads the implementation slot with the live checks' parser: a malformed answer
+// throws, and main() skips capturing that entry's implCodeHash (its codeHash is still captured).
 describe('capture-codehashes implementation slot', () => {
   const IMPL = '5555555555555555555555555555555555555555';
   const answering = result => async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) });

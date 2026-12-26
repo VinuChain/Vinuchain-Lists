@@ -7,6 +7,7 @@ const {
   findLogoFile,
   validateMagicBytes,
 } = require('../../scripts/validators/logo-validator');
+const { loadRegistry, ROOT } = require('../../scripts/package/load-registry');
 
 describe('Logo Validator', () => {
   let tempDir;
@@ -93,6 +94,16 @@ describe('Logo Validator', () => {
       expect(result.found).to.be.true;
       expect(result.extension).to.equal('.png');
     });
+  });
+
+  it('is the lookup the package uses, so it exports only a logo that was checked', () => {
+    for (const dir of ['tokens', 'registry', 'labels']) {
+      fs.cpSync(path.join(ROOT, dir), path.join(tempDir, dir), { recursive: true });
+    }
+    fs.mkdirSync(path.join(tempDir, 'contracts'));
+    const { address, logoPath } = loadRegistry(ROOT).tokens.find(token => token.logoPath);
+    writeImage(path.join(tempDir, 'tokens', address, `${address}-dark.png`), PNG);
+    expect(loadRegistry(tempDir).tokens.find(token => token.address === address).logoPath).to.equal(logoPath);
   });
 
   describe('validateMagicBytes', () => {

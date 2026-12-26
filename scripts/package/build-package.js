@@ -525,8 +525,8 @@ function bindingProblems(model) {
     if (where.length > 1) problems.push(`chain ${chain.id}: key "${chain.key}" collides with another export of the package root (${where.join(', ')})`);
   }
   // Project slugs become `<slug>Contracts` in contracts.mts and `abis.<slug>` namespaces: a schema-valid slug
-  // that starts with a digit (`3d-nft`), or two slugs that give one name (`a-1`, `a1`), would not
-  // compile. Nor would two ABI files of one project whose names give one `<name>Abi`.
+  // that starts with a digit (`3d-nft`), or two slugs that give one name (`a-1`, `a1`), would not compile.
+  // Nor would two ABI files of one project whose names give one `<name>Abi`.
   const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
   const bySlugName = new Map();
   for (const slug of new Set([...Object.keys(model.projects), ...Object.keys(model.abis)])) {
