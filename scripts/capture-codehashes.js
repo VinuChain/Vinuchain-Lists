@@ -2,7 +2,7 @@
 
 /**
  * One-off / re-runnable helper that pins every registry entry's deployed
- * bytecode hashes (addresses AUD-01 hardening).
+ * bytecode hashes.
  *
  * For each token and contract entry it:
  *   1. resolves a chain-ID-verified RPC for the entry's declared chainId;
@@ -11,9 +11,9 @@
  *      address). Note: multiple entries can share a codeHash when they use
  *      the same factory/bytecode (e.g. bridged tokens). Per-instance identity
  *      for tokens comes from symbol()/name() checks, not from codeHash alone.
- *   3. for token and contract entries with an existing or detectable EIP-1967 proxy
- *      shape: reads the implementation slot (0x360894...) via eth_getStorageAt,
- *      fetches the impl's code, and writes keccak256(implCode) as `implCodeHash`.
+ *   3. for every entry, tokens included (a proxy ERC-20 is valid):
+ *      reads the implementation slot (0x360894...) via eth_getStorageAt and, when it
+ *      is set, fetches the impl's code and writes keccak256(implCode) as `implCodeHash`.
  *
  * Entries that already carry a pin are only rewritten if the live code's hash
  * differs and --force is passed; by default an existing pin is left as-is and
@@ -66,7 +66,7 @@ function applyPin(obj, field, liveHash, label, conflicts, unchanged, pinned) {
     unchanged.push(`${label} [${field}]`);
     return 'unchanged';
   }
-  if (prior && prior.toLowerCase() !== liveHash.toLowerCase() && !FORCE) {
+  if (prior && !FORCE) {
     conflicts.push(
       `${label} [${field}]: live ${liveHash} != existing pin ${prior} (kept; pass --force to overwrite)`
     );
@@ -79,7 +79,7 @@ function applyPin(obj, field, liveHash, label, conflicts, unchanged, pinned) {
 
 /**
  * Build the flat list of pinnable targets. Each target carries the data needed
- * to fetch its code, detect proxies, and write pins back to disk.
+ * to fetch its code and write pins back to disk.
  */
 function collectTargets(tokensDir, contractsDir) {
   const targets = [];
@@ -91,14 +91,9 @@ function collectTargets(tokensDir, contractsDir) {
       if (!fs.existsSync(file)) continue;
       const json = safeReadJSON(file);
       targets.push({
-        kind: 'token',
         label: `${json.symbol} (${json.address})`,
         chainId: json.chainId,
         address: json.address,
-        // Always probe the EIP-1967 impl slot for token entries too — a proxy
-        // ERC-20 is valid and must have its implementation pinned just like a
-        // contract entry. Proxy-ness is determined from the chain, not the JSON.
-        probeProxy: true,
         file,
         obj: json,
         serialize: () => JSON.stringify(json, null, 2) + '\n',
@@ -114,13 +109,9 @@ function collectTargets(tokensDir, contractsDir) {
       if (!Array.isArray(info.contracts)) continue;
       for (const contract of info.contracts) {
         targets.push({
-          kind: 'contract',
           label: `${projectSlug}/${contract.name} (${contract.address})`,
           chainId: contract.chainId,
           address: contract.address,
-          // Always probe the EIP-1967 impl slot for every contract entry —
-          // proxy-ness is determined from the chain, not from a name heuristic.
-          probeProxy: true,
           file: infoPath,
           obj: contract,
           // whole info.json is rewritten once per file; shared `info` ref
@@ -137,7 +128,7 @@ function collectTargets(tokensDir, contractsDir) {
  * Whether a failure to resolve a chain's RPC skips that chain instead of failing the run: only a
  * testnet outage, and not with strict testnet. A reachable endpoint answering another chain's ID
  * or a malformed value (`badAnswer`, including one in a fallback list) always fails, as in
- * validate:onchain (Opus review of #131, R2 1), and so does one still rate-limited after the
+ * validate:onchain, and so does one still rate-limited after the
  * retries or refusing with a JSON-RPC error or an HTTP 4xx (issue #167).
  */
 function rpcFailureTolerated(chainId, error, strictTestnet) {
@@ -148,9 +139,6 @@ async function main() {
   const tokensDir = path.join(__dirname, '../tokens');
   const contractsDir = path.join(__dirname, '../contracts');
   const fetchImpl = globalThis.fetch;
-  if (typeof fetchImpl !== 'function') {
-    throw new Error('global fetch is unavailable (need Node >= 18)');
-  }
 
   const targets = collectTargets(tokensDir, contractsDir);
 
@@ -231,51 +219,46 @@ async function main() {
       dirtyFiles.set(target.file, target.serialize);
     }
 
-    // --- implCodeHash: probe the EIP-1967 slot for every contract entry ---
+    // --- implCodeHash: probe the EIP-1967 slot for every entry ---
     // Proxy-ness is determined from the chain, not from the JSON, so we always
     // probe. When the slot is nonzero we pin it. When it is zero we do NOT
     // touch the JSON: if a stale implCodeHash pin is present we REPORT it (we
     // never silently rewrite registry data here), and the on-chain validator
     // hard-errors on a declared-pin/zero-slot mismatch anyway.
-    if (target.probeProxy) {
-      let implAddr;
-      try {
-        implAddr = await readImplAddr(rpcUrl, target.address, fetchImpl, DEFAULT_TIMEOUT_MS);
-      } catch (e) {
-        leaveUnpinned(target, `${target.label} [implCodeHash]: implementation slot read failed: ${e.message}`, e, rewritten);
-        continue;
+    let implAddr;
+    try {
+      implAddr = await readImplAddr(rpcUrl, target.address, fetchImpl, DEFAULT_TIMEOUT_MS);
+    } catch (e) {
+      leaveUnpinned(target, `${target.label} [implCodeHash]: implementation slot read failed: ${e.message}`, e, rewritten);
+      continue;
+    }
+    if (!implAddr) {
+      if (target.obj.implCodeHash) {
+        leaveUnpinned(
+          target,
+          `${target.label} [implCodeHash]: impl slot is zero but entry has an existing ` +
+          `implCodeHash pin ${target.obj.implCodeHash} — stale pin; investigate.`
+        );
       }
-      if (!implAddr) {
-        // Not a proxy (slot is zero). If the entry somehow has a stale
-        // implCodeHash pin, report it so the operator can investigate.
-        if (target.obj.implCodeHash) {
-          leaveUnpinned(
-            target,
-            `${target.label} [implCodeHash]: impl slot is zero but entry has an existing ` +
-            `implCodeHash pin ${target.obj.implCodeHash} — stale pin; investigate.`
-          );
-        }
-        // No impl to capture; continue to next entry.
-        continue;
-      }
-      let implCode;
-      try {
-        implCode = await getCode(rpcUrl, implAddr, fetchImpl, DEFAULT_TIMEOUT_MS);
-      } catch (e) {
-        leaveUnpinned(target, `${target.label} [implCodeHash]: eth_getCode(${implAddr}) failed: ${e.message}`, e, rewritten);
-        continue;
-      }
-      if (!implCode || implCode === '0x') {
-        leaveUnpinned(target, `${target.label} [implCodeHash]: impl at ${implAddr} has no code`);
-        continue;
-      }
-      const implHashLive = keccak256(implCode);
-      const implResult = applyPin(
-        target.obj, 'implCodeHash', implHashLive, target.label, conflicts, unchanged, pinned
-      );
-      if (implResult === 'pinned') {
-        dirtyFiles.set(target.file, target.serialize);
-      }
+      continue;
+    }
+    let implCode;
+    try {
+      implCode = await getCode(rpcUrl, implAddr, fetchImpl, DEFAULT_TIMEOUT_MS);
+    } catch (e) {
+      leaveUnpinned(target, `${target.label} [implCodeHash]: eth_getCode(${implAddr}) failed: ${e.message}`, e, rewritten);
+      continue;
+    }
+    if (!implCode || implCode === '0x') {
+      leaveUnpinned(target, `${target.label} [implCodeHash]: impl at ${implAddr} has no code`);
+      continue;
+    }
+    const implHashLive = keccak256(implCode);
+    const implResult = applyPin(
+      target.obj, 'implCodeHash', implHashLive, target.label, conflicts, unchanged, pinned
+    );
+    if (implResult === 'pinned') {
+      dirtyFiles.set(target.file, target.serialize);
     }
   }
 
@@ -309,7 +292,7 @@ async function main() {
   console.log('');
 
   // A conflict on a verified-correct entry is a loud signal: either the code
-  // legitimately changed or the address was swapped. Exit non-zero so CI catches it.
+  // legitimately changed or the address was swapped. Exit non-zero.
   if (conflicts.length || incomplete) {
     process.exit(EXIT_CODES.VALIDATION_ERROR);
   }
@@ -324,4 +307,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { collectTargets, readImplAddr, rpcFailureTolerated };
+module.exports = { readImplAddr, rpcFailureTolerated };
