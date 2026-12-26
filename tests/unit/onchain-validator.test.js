@@ -750,16 +750,14 @@ describe('on-chain validator', () => {
       for (const chainId of [206, 207]) {
         const token = { ...testnetToken, chainId, codeHash: hashOf('0x6001') };
         const healthy = makeFetch({ chainId, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
-        // name() is only read when symbol() gives nothing, so there symbol() reverts.
-        for (const [what, isLimited, symbolReverts] of [
+        for (const [what, isLimited] of [
           ['code', method => method === 'eth_getCode'],
           ['symbol()', (method, params) => method === 'eth_call' && params[0].data === SELECTOR_SYMBOL],
-          ['name()', (method, params) => method === 'eth_call' && params[0].data === SELECTOR_NAME, true],
+          ['name()', (method, params) => method === 'eth_call' && params[0].data === SELECTOR_NAME],
         ]) {
           const fetchImpl = async (url, init) => {
             const { method, params } = JSON.parse(init.body);
             if (isLimited(method, params)) return rpcError(-32005, 'limit exceeded');
-            if (symbolReverts && method === 'eth_call' && params[0].data === SELECTOR_SYMBOL) return rpcError(3, 'execution reverted');
             return healthy(url, init);
           };
           let r;
@@ -1058,6 +1056,48 @@ describe('on-chain validator', () => {
       const { r } = await runWith(207, (m, p) => isSymbol(m, p) && rpcError(3, 'execution reverted'), { extra: { unchecked: l => lines.push(l) } });
       expect(r).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [] });
       expect(lines).to.deep.equal([`T (${testnetToken.address}): accepted on name() alone, because symbol() has no value on chain to compare`]);
+    });
+
+    it('fails when name() differs, even if symbol() matches, or could not be read (issue #197)', async () => {
+      const wrong = await runWith(207, () => false, { account: { name: 'Other' } });
+      expect(wrong.r).to.deep.equal(FAILED);
+      expect(wrong.output).to.include('on-chain name "Other" != declared "T"').and.not.include('✓');
+      const unread = await runWith(207, (m, p) => m === 'eth_call' && p[0].data === SELECTOR_NAME && refuse(429, 'Too Many Requests'));
+      expect(unread.r).to.deep.equal(FAILED);
+    });
+
+    it('reports a token whose name() has no value on chain as not fully checked (issue #197)', async () => {
+      const lines = [];
+      const { r } = await runWith(207, (m, p) => m === 'eth_call' && p[0].data === SELECTOR_NAME && rpcError(3, 'execution reverted'), { extra: { unchecked: l => lines.push(l) } });
+      expect(r).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [] });
+      expect(lines).to.deep.equal([`T (${testnetToken.address}): accepted on symbol() alone, because name() has no value on chain to compare`]);
+    });
+
+    it('accepts the " (Legacy)" label on VIN only, and no other difference in a name (issue #197)', async () => {
+      const VIN = '0x6109835364EdA2c43CaA8981681e75782C13566C';
+      const check = (listed, onChain, address = VIN, chainId = 207) => runWith(chainId, () => false, {
+        tokens: [{ ...testnetToken, chainId, address, codeHash: hashOf('0x6001'), name: listed }],
+        account: { name: onChain },
+      });
+      for (const listed of ['VINUHUB (Legacy)', 'VINUHUB']) {
+        expect((await check(listed, 'VINUHUB')).r, listed).to.deep.equal({ errors: 0, warnings: 0, skippedChains: [] });
+      }
+      for (const [listed, onChain, address, chainId] of [
+        ['Wrapped VC (Legacy)', 'Wrapped VC', testnetToken.address],
+        ['VINUHUB (Legacy)', 'VINUHUB', testnetToken.address],
+        ['VINUHUB (Legacy)', 'VINUHUB', VIN, 206],
+        ['VINUHUB (Legacy) (Legacy)', 'VINUHUB'],
+        ['VINUHUB (Legacy)', 'Other'],
+        ['VINUHUB (Old)', 'VINUHUB'],
+        ['VINUHUB (legacy)', 'VINUHUB'],
+        ['VINUHUB(Legacy)', 'VINUHUB'],
+        ['VINUHUB (Legacy) 2', 'VINUHUB'],
+        ['VINUHUB', 'VINUHUB (Legacy)'],
+      ]) {
+        const { r, output } = await check(listed, onChain, address, chainId);
+        expect(r.errors, `${listed} / ${onChain} at ${address} on ${chainId}`).to.equal(1);
+        expect(output).to.include(`on-chain name "${onChain}" != declared "${listed}"`);
+      }
     });
 
     it('rejects a retry setting that is not a whole number (review finding H)', () => {
