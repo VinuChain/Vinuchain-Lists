@@ -41,15 +41,7 @@ jobs:
         run: |
           npm run validate:package:live > live.log 2>&1 || true
           cat live.log
-          node -e '
-            const lines = require("fs").readFileSync("live.log", "utf8").split("\n").filter((l) => l.startsWith("FAIL "));
-            const now = ["0x9cBc3aFC0a2429b55355bb0902D8b51348f715B5", "0x5fbF391bA9Cb5E856137a1A287CCFF4828FfB921", "0x3Ab5bfC6486395Ee144b8014da6590DF5b760aC6", "0xD67cB7047542E0EC3ea8c33463E13894e7e82670"];
-            const other = lines.filter((l) => !now.some((a) => l.includes(a)));
-            const missing = now.filter((a) => !lines.some((l) => l.includes(a)));
-            console.log(`${lines.length} failures; others: ${JSON.stringify(other)}; expected but not seen: ${JSON.stringify(missing)}`);
-            const finished = /live package check\(s\) failed/.test(require("fs").readFileSync("live.log", "utf8"));
-            process.exitCode = other.length || missing.length || !finished ? 1 : 0;
-          '
+          node rehearsal/live-check.cjs live.log
       - name: Keep the page's screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
