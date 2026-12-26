@@ -1,0 +1,20 @@
+name: Trigger start delay (temporary)
+
+# Measures how fast an issue edit starts a run (#158). It reads and changes
+# nothing, and is removed after the measurement.
+run-name: Edit ${{ github.event.issue.updated_at }}
+
+on:
+  issues:
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  started:
+    # Only the measurement's own edits. Anyone can edit an issue of theirs here.
+    if: github.event.issue.number == 207 && github.event.sender.id == 85147617
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: date -u +%FT%TZ
