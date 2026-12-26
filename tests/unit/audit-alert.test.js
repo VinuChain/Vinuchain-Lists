@@ -154,14 +154,46 @@ describe('audit alert (#151)', () => {
     expect(await pass(gh)).to.equal('Closed #8.');
   });
 
-  it('keeps following an issue that people renamed or commented on, and closes a duplicate too', async () => {
+  it('keeps following an issue that people renamed or commented on', async () => {
     const gh = github();
     await fail(gh, 'FAIL a');
     gh.issues[0].title = 'Renamed';
     gh.comments[8] = [{ user: { login: 'someone' }, body: 'Looking at it' }];
     expect(await fail(gh, 'FAIL a')).to.equal('#8 already says this.');
-    gh.issues.push({ ...gh.issues[0], number: 9 });
+    expect(await pass(gh)).to.equal('Closed #8.');
+  });
+
+  it('puts back a report that a person edited, without telling people again', async () => {
+    const gh = github();
+    await fail(gh, 'FAIL a');
+    gh.calls();
+    for (const edit of [body => body.split('\n').slice(0, 2).join('\n'), body => body.replace('FAIL a', 'all fine')]) {
+      gh.issues[0].body = edit(gh.issues[0].body);
+      expect(await fail(gh, 'FAIL a')).to.equal('Updated #8.');
+      expect(gh.issues[0].body).to.include('```text\nFAIL a\n```');
+      expect(gh.calls()).to.deep.equal([PATCH]);
+    }
+  });
+
+  it('keeps one issue open when a person reopened an old one, and closes all of them on a pass', async () => {
+    const gh = github();
+    await fail(gh, 'FAIL a');
+    await pass(gh);
+    await fail(gh, 'FAIL b');
+    gh.calls();
+    // Once while the result is the same, then while it changes. The second time it was told already.
+    gh.issues[0].state = 'open';
+    expect(await fail(gh, 'FAIL b')).to.equal('#9 already says this. Closed as duplicates: #8.');
+    expect(gh.issues.map(i => i.state)).to.deep.equal(['closed', undefined]);
+    expect(gh.issues[0].state_reason).to.equal('not_planned');
+    expect(gh.comments[8].at(-1).body).to.include('Duplicate of #9');
+    expect(gh.calls()).to.deep.equal([COMMENT, PATCH]);
+    gh.issues[0].state = 'open';
+    expect(await fail(gh, 'FAIL c')).to.equal('Updated #9. Closed as duplicates: #8.');
+    expect(gh.calls()).to.deep.equal(['POST /issues/9/comments', 'PATCH /issues/9', PATCH]);
+    gh.issues[0].state = 'open';
     expect(await pass(gh)).to.equal('Closed #9, #8.');
+    expect(gh.issues.map(i => i.state)).to.deep.equal(['closed', 'closed']);
   });
 
   it('cuts a report that GitHub would refuse, says so, and still sees a change after the cut', async () => {
@@ -174,7 +206,17 @@ describe('audit alert (#151)', () => {
     expect(body.isWellFormed()).to.equal(true);
     expect(body).to.include(`Only the first ${MAX_REPORT} of ${long.length} characters are shown.`).and.include('RUN');
     expect(await fail(gh, long)).to.equal('#8 already says this.');
-    expect(await fail(gh, `${long} FAIL b`)).to.equal('Updated #8.');
+    gh.calls();
+    // As long as before, so the issue shows the same text: only the recorded result changes.
+    expect(await fail(gh, `${long.slice(0, -1)}!`)).to.equal('Updated #8.');
+    expect(gh.calls()).to.deep.equal([COMMENT, PATCH]);
+  });
+
+  it('stays quiet about a report with Windows line ends', async () => {
+    const gh = github();
+    await fail(gh, 'FAIL a\r\nFAIL b\r\n');
+    gh.issues[0].body = gh.issues[0].body.replace(/\r?\n/g, '\r\n');
+    expect(await fail(gh, 'FAIL a\r\nFAIL b\r\n')).to.equal('#8 already says this.');
   });
 
   it('keeps the output inside its code block, and says when there was none', async () => {
@@ -196,7 +238,8 @@ describe('audit workflow (#151)', function () {
 
   it('runs on main only, on its newest commit, one at a time, with no more rights than it needs', () => {
     expect(workflow).to.include("\n    if: github.ref == 'refs/heads/main'\n");
-    expect(workflow).to.include('\nconcurrency:\n  group: audit\n  cancel-in-progress: false\n');
+    // Per branch, so a run that the condition above skips cannot replace a waiting one on main.
+    expect(workflow).to.match(/\nconcurrency:\n(  #.*\n)*  group: audit-\$\{\{ github\.ref \}\}\n  cancel-in-progress: false\n/);
     expect(workflow).to.include('\n    permissions:\n      contents: read\n      issues: write\n\n');
     expect(step('Checkout code')).to.include('\n          ref: main\n          persist-credentials: false\n');
     expect(step('Audit dependencies')).to.not.include('GH_TOKEN');
@@ -228,7 +271,7 @@ ${script}`);
 
     for (const [codes, status, tries] of [
       [[0], 0, 1], [[1], 1, 1], [[7], 7, 1], [[2, 0], 0, 2], [[2, 1], 1, 2], [[2, 2, 2], 2, 3],
-      [[124, 0], 0, 2], [[124, 137, 124], 124, 3],
+      [[124, 0], 0, 2], [[137, 0], 0, 2], [[124, 137, 124], 124, 3], [[124, 124, 137], 137, 3],
     ]) {
       it(`ends with ${status} after ${tries} tries when npm ends with ${codes.join(', ')}`, () => {
         const result = run(codes);
@@ -236,7 +279,8 @@ ${script}`);
         expect([result.tries, result.sleeps]).to.deep.equal([tries, tries - 1]);
         // The issue gets the last try's report.
         expect(result.report[0]).to.equal(`report ${tries}`);
-        expect(result.report.includes('The audit did not finish within 150 seconds.')).to.equal([124, 137].includes(status));
+        const why = { 124: ['The audit did not finish within 150 seconds.'], 137: ['The audit was killed (SIGKILL).'] };
+        expect(result.report.slice(1)).to.deep.equal(why[status] || []);
       });
     }
 

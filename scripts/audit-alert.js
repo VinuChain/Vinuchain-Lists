@@ -18,7 +18,6 @@ const fs = require('fs');
 const { BOT, allPages, githubApi, openAlerts, startsWithMarker } = require('./vns-oracle-alert');
 
 const MARKER = '<!-- audit-alert -->';
-const PASSES = 'passes';
 // GitHub refuses a body of more than 65,536 characters.
 const MAX_REPORT = 20_000;
 
@@ -32,8 +31,16 @@ async function lastTold(api, issue) {
   return resultIn((own.at(-1) ?? issue).body);
 }
 
+/** Says why once, then closes the issue. */
+async function close(api, issue, result, text, reason) {
+  if (await lastTold(api, issue) !== result) {
+    await api('POST', `/issues/${issue.number}/comments`, { body: `${heading(result)}\n${text}` });
+  }
+  await api('PATCH', `/issues/${issue.number}`, { state: 'closed', state_reason: reason });
+}
+
 async function reportFailure({ api, output, runUrl }) {
-  const text = output.trim() || 'The audit step gave no output.';
+  const text = output.replace(/\r\n?/g, '\n').trim() || 'The audit step gave no output.';
   // Of the whole output, so a change after the cut below counts too.
   const result = crypto.createHash('sha256').update(text).digest('hex');
   const cut = text.length > MAX_REPORT;
@@ -49,27 +56,25 @@ ${report}
 - **What to do:** see "Security audit failures" in the README.
 
 This issue closes by itself after the next audit of \`main\` that passes, whether scheduled or started by hand.`;
-  const [issue] = await openAlerts(api, MARKER);
+  // More than one is open when a person reopened an old one: the newest is kept.
+  const [issue, ...others] = await openAlerts(api, MARKER);
   if (!issue) {
     const { number } = await api('POST', '/issues', { title: 'The dependency audit fails on main', labels: ['dependencies'], body });
     return `Opened #${number}.`;
   }
   const told = await lastTold(api, issue) === result;
-  const current = resultIn(issue.body) === result;
-  if (told && current) return `#${issue.number} already says this.`;
+  // A person may have edited the report.
+  const current = resultIn(issue.body) === result && issue.body.replace(/\r\n/g, '\n').includes(report);
   if (!told) await api('POST', `/issues/${issue.number}/comments`, { body: `${heading(result)}\nThe audit's result changed:\n\n${report}\n\nRun: ${runUrl}` });
   if (!current) await api('PATCH', `/issues/${issue.number}`, { body });
-  return `Updated #${issue.number}.`;
+  for (const other of others) await close(api, other, 'duplicate', `Duplicate of #${issue.number}, which follows the audit.`, 'not_planned');
+  return `${told && current ? `#${issue.number} already says this.` : `Updated #${issue.number}.`}${
+    others.length ? ` Closed as duplicates: ${others.map(({ number }) => `#${number}`).join(', ')}.` : ''}`;
 }
 
 async function reportSuccess({ api, runUrl }) {
   const open = await openAlerts(api, MARKER);
-  for (const issue of open) {
-    if (await lastTold(api, issue) !== PASSES) {
-      await api('POST', `/issues/${issue.number}/comments`, { body: `${heading(PASSES)}\nThe audit passes again: ${runUrl}` });
-    }
-    await api('PATCH', `/issues/${issue.number}`, { state: 'closed', state_reason: 'completed' });
-  }
+  for (const issue of open) await close(api, issue, 'passes', `The audit passes again: ${runUrl}`, 'completed');
   return open.length ? `Closed ${open.map(({ number }) => `#${number}`).join(', ')}.` : 'No open audit issue.';
 }
 

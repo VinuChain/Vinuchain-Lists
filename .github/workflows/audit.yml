@@ -11,7 +11,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: audit
+  # Per branch: only one run can wait, so a run on another branch, which the job
+  # below skips, must not take the place of a waiting one on main.
+  group: audit-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -44,8 +46,9 @@ jobs:
 
       # No `npm ci`: the audit reads package-lock.json, so nothing from the tree
       # it checks is installed or run here. No usable report (exit 2, such as a
-      # registry outage) or none within 150 seconds (124, or 137 if it had to be
-      # killed) is tried 3 times, which fits in the step's time limit.
+      # registry outage), none within 150 seconds (124) or a killed audit (137, also
+      # when it ignores that limit) is tried 3 times, which fits in the step's
+      # time limit.
       - name: Audit dependencies
         timeout-minutes: 13
         run: |
@@ -53,7 +56,10 @@ jobs:
           for try in 1 2 3; do
             code=0
             timeout -k 5 150 npm run --silent audit:check > "$report" 2>&1 || code=$?
-            case "$code" in 124|137) echo 'The audit did not finish within 150 seconds.' >> "$report" ;; esac
+            case "$code" in
+              124) echo 'The audit did not finish within 150 seconds.' >> "$report" ;;
+              137) echo 'The audit was killed (SIGKILL).' >> "$report" ;;
+            esac
             # The report quotes text from the registry, so none of it may act as a workflow command.
             token="$(openssl rand -hex 16)"
             echo "::stop-commands::$token"
