@@ -236,7 +236,7 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
 
   it('a second redeploy keeps the contracts and transactions that it replaces', () => {
     const info = realInfo();
-    const { contracts, transactions, oracleStack } = JSON.parse(fs.readFileSync(path.join(__dirname, '../../contracts/vns/deployment-testnet.json'), 'utf8'));
+    const { contracts, transactions } = JSON.parse(fs.readFileSync(path.join(__dirname, '../../contracts/vns/deployment-testnet.json'), 'utf8'));
     const names = ['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'VNSRegistrarController', 'VNSBulkRenewal'];
     const records = names.map((name) => contracts[`Previous${name}`]);
     const rows = names.map((name) => info.contracts.find((row) => row.chainId === 206 && row.name === `Previous${name}`));
@@ -257,13 +257,14 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
     assertValid(info);
     expect(() => retirePreviousContracts(contracts, info, undefined)).to.throw('chainId');
 
-    // All 12 transactions of the stack move, those of the bootstrap stay.
-    const before = { ...transactions };
-    archiveTransactions(transactions, oracleStack.switchedAt);
-    const moved = Object.keys(before).filter((key) => !transactions[key]);
-    expect(moved).to.have.length(12);
-    for (const key of moved) expect(transactions[`${key}_2026_05_18`]).to.equal(before[key]);
-    expect(Object.keys(transactions).length).to.equal(Object.keys(before).length);
+    // Every transaction of the current stack moves. Those of the bootstrap and of earlier stacks stay.
+    const current = /^vnsOracleStack\.deploy\.[A-Za-z]+$|\((new|old)Controller\)$/;
+    const expected = Object.fromEntries(
+      Object.entries(transactions).map(([key, value]) => [current.test(key) ? `${key}_2030_01_31` : key, value]),
+    );
+    expect(Object.keys(expected).filter((key) => key.endsWith('_2030_01_31'))).to.have.length.within(8, 12);
+    archiveTransactions(transactions, '2030-01-31T12:00:00Z');
+    expect(transactions).to.deep.equal(expected);
   });
 
   it('keeps the transactions of each redeploy apart, also on the same day or without a date', () => {
@@ -310,6 +311,8 @@ describe('VNS info.json rows the deploy script writes are schema-valid (Codex WH
       const info = realInfo();
       const row = name => info.contracts.find(c => c.chainId === 206 && c.name === name);
       const runs = name => row(name).artifact || row(name).name;
+      // Start from the oracle with the pre-ceiling artifact, the row this case was written for.
+      Object.assign(row('VinuUsdOracle'), { address: OLD_ORACLE, artifact: 'VinuUsdOraclePreCeiling' });
       const before = {};
       for (const name of ['VinuUsdOracle', 'ExponentialPremiumPriceOracle', 'VNSRegistrarController', 'VNSBulkRenewal',
         'LegacyDummyOracle', 'LegacyExponentialPremiumPriceOracle', 'LegacyVNSRegistrarController', 'LegacyVNSBulkRenewal']) {

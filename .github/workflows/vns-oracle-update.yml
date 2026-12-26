@@ -52,7 +52,7 @@ jobs:
       issues: write
 
     env:
-      VNS_USD_ORACLE_ADDRESS: '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52'
+      VNS_USD_ORACLE_ADDRESS: '0x9cBc3aFC0a2429b55355bb0902D8b51348f715B5'
       VNS_ORACLE_CHAIN_ID: '206'
       VNS_PRICE_CHAIN_ID: '207'
       # Pool guard is OFF on testnet: the VinuSwap V3 pool used for the TWAP

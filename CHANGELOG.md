@@ -367,6 +367,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A new scheduled workflow, `vns-oracle-watch.yml`, raises the same alert when no testnet update has
   arrived for half of the price's lifetime, or when it can't read the oracle after 4 tries over 3
   minutes. The issue names the reason, and a new reason is added to it at once (#164).
+- Testnet VNS oracle stack redeployed (#129): `VinuUsdOracle` now has the setter ceilings, with a new
+  premium oracle, registrar controller and bulk renewal helper. The contracts they replace are the
+  `Previous*` rows, and the rows those replace are kept as `Retired*`.
 - On both networks, a VNS oracle update that has finished now exits even if an RPC has stopped
   answering, RPC URLs are hidden in its errors, and a failed update writes its error to the run
   summary (#161).

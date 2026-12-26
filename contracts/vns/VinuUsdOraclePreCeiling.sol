@@ -3,13 +3,13 @@ pragma solidity ~0.8.17;
 
 // VinuUsdOracle as deployed, before the setter ceilings of 37a8048 (MAX_AGE_CEILING,
 // MAX_CHANGE_BPS_CEILING, BOUNDS_WIDEN_FACTOR_CEILING): the source of the testnet oracles
-// 0xde7931dCA452Be9647e4AF13C92edCFac1f26d52 (VinuUsdOracle) and
-// 0x02387e01050340d51d328Bb8cC088f9488C2c5Ff (PreviousVinuUsdOracle). The original source,
+// 0xde7931dCA452Be9647e4AF13C92edCFac1f26d52 (PreviousVinuUsdOracle) and
+// 0x02387e01050340d51d328Bb8cC088f9488C2c5Ff (RetiredVinuUsdOracle). The original source,
 // compiled from the build-info committed at 436d3d1 (solc 0.8.26), reproduces their runtime
 // code byte for byte. This file is that source with the contract renamed from
 // `VinuUsdOracle`, only so the file declares its artifact; compiled with the same input it
 // gives the same code apart from the trailing metadata hash, which covers the source text.
-// VinuUsdOracle.sol, with the ceilings, is the source for the next oracle deploy.
+// VinuUsdOracle.sol, with the ceilings, is the source of the oracle that replaced them.
 
 import "@openzeppelin/contracts/access/Ownable.sol";
 
