@@ -19,6 +19,7 @@ const {
 } = require('./utils/constants');
 
 const { safeReadJSON, loadSchema } = require('./utils/safe-json');
+const { exitWhenPrinted } = require('./utils/exit');
 
 const {
   validateTokenAddress,
@@ -99,6 +100,9 @@ function loadCollisionAllowlist() {
 
 const collisionAllowlist = loadCollisionAllowlist();
 
+// Stops the validation with the exit code of a failed check, not of a crash.
+const ceiling = message => Object.assign(new Error(message), { exitCode: EXIT_CODES.VALIDATION_ERROR });
+
 /**
  * Validate all tokens in the repository
  * @param {string} tokensDir - Path to tokens directory
@@ -137,13 +141,12 @@ function validateTokens(tokensDir) {
   // tree. If this fires, the registry has grown past its safety ceiling and the
   // bound in scripts/utils/constants.js should be raised deliberately.
   if (tokenDirs.length > MAX_TOKENS) {
-    logger.error(
+    throw ceiling(
       `Token count ${tokenDirs.length} exceeds the validation safety ceiling ` +
       `(MAX_TOKENS=${MAX_TOKENS}). This is a DoS bound on whole-repo validation, ` +
       'not a per-PR limit; raise MAX_TOKENS in scripts/utils/constants.js if the ' +
       'registry has legitimately grown this large.'
     );
-    process.exit(EXIT_CODES.VALIDATION_ERROR);
   }
 
   let tokenCount = 0;
@@ -385,12 +388,11 @@ function validateContracts(contractsDir) {
   // DoS bound on whole-repo validation. See the MAX_TOKENS note above — this
   // is a safety ceiling, not a per-PR batch limit.
   if (projectDirs.length > MAX_PROJECTS) {
-    logger.error(
+    throw ceiling(
       `Project count ${projectDirs.length} exceeds the validation safety ceiling ` +
       `(MAX_PROJECTS=${MAX_PROJECTS}). Raise MAX_PROJECTS in scripts/utils/constants.js ` +
       'if the registry has legitimately grown this large.'
     );
-    process.exit(EXIT_CODES.VALIDATION_ERROR);
   }
 
   let projectCount = 0;
@@ -549,13 +551,13 @@ function main() {
 
   if (errors > 0) {
     logger.error(`Validation failed with ${errors} error(s)`);
-    process.exit(EXIT_CODES.VALIDATION_ERROR);
+    exitWhenPrinted(EXIT_CODES.VALIDATION_ERROR);
   } else if (warnings > 0) {
     logger.warn(`Validation passed with ${warnings} warning(s)`);
-    process.exit(EXIT_CODES.SUCCESS);
+    exitWhenPrinted(EXIT_CODES.SUCCESS);
   } else {
     logger.success('All validations passed!');
-    process.exit(EXIT_CODES.SUCCESS);
+    exitWhenPrinted(EXIT_CODES.SUCCESS);
   }
 }
 
@@ -578,7 +580,7 @@ if (require.main === module) {
     logger.error(`FATAL ERROR: ${e.message}`);
     // The logger strips newlines, so that a value cannot forge a log line.
     e.stack.split('\n').forEach(line => logger.debug(line));
-    process.exit(EXIT_CODES.FATAL_ERROR);
+    exitWhenPrinted(e.exitCode ?? EXIT_CODES.FATAL_ERROR);
   }
 }
 

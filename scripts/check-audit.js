@@ -15,6 +15,7 @@
 const { spawnSync } = require('child_process');
 const path = require('path');
 const { EXIT_CODES } = require('./utils/constants');
+const { exitWhenPrinted } = require('./utils/exit');
 
 const ROOT = path.join(__dirname, '..');
 const ACCEPTED = require(path.join(__dirname, 'accepted-advisories.json')).advisories;
@@ -121,7 +122,7 @@ function main() {
   const run = spawnSync(...auditCommand());
   const { code, lines } = decide(run, ACCEPTED);
   (code === EXIT_CODES.SUCCESS ? console.log : console.error)(lines.join('\n'));
-  process.exit(code);
+  exitWhenPrinted(code);
 }
 
 if (require.main === module) main();
