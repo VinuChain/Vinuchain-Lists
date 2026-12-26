@@ -27,6 +27,7 @@ const {
 } = require('./utils/address-validator');
 
 const { validateURLs } = require('./utils/url-validator');
+const { lookAlikeKey } = require('./utils/look-alike');
 
 const {
   validateContractName,
@@ -71,17 +72,17 @@ function chainAddressKey(chainId, address) {
 }
 
 // Track token symbols/names per chain to detect impersonation collisions.
-// Keyed by `${chainId}:${SYMBOL}` so the same symbol on testnet and mainnet is
-// allowed, but two different mainnet addresses both claiming "USDT" is a hard
-// error unless explicitly allowlisted.
-const tokenSymbolsByChain = new Map(); // "chainId:SYMBOL" -> address
-const tokenNamesByChain = new Map(); // "chainId:name" (lowercased) -> address
+// Keyed by chain and `lookAlikeKey`, so the same symbol on testnet and mainnet is
+// allowed, but two different mainnet addresses both claiming "USDT", or one of them
+// a look-alike of it, is a hard error unless explicitly allowlisted.
+const tokenSymbolsByChain = new Map(); // "chainId:key" -> 'address ("SYMBOL")'
+const tokenNamesByChain = new Map(); // "chainId:key" -> 'address ("name")'
 
 // Load the collision allowlist (legitimate same-symbol/same-chain duplicates,
 // e.g. a token migration with both versions briefly listed). Absent file = no
 // allowlisted collisions.
-function loadCollisionAllowlist() {
-  const allowlistPath = path.join(__dirname, '../tokens/symbol-collisions.allowlist.json');
+function loadCollisionAllowlist(tokensDir) {
+  const allowlistPath = path.join(tokensDir, 'symbol-collisions.allowlist.json');
   if (!fs.existsSync(allowlistPath)) {
     return { symbols: new Set(), names: new Set() };
   }
@@ -97,8 +98,6 @@ function loadCollisionAllowlist() {
   }
 }
 
-const collisionAllowlist = loadCollisionAllowlist();
-
 /**
  * Validate all tokens in the repository
  * @param {string} tokensDir - Path to tokens directory
@@ -112,6 +111,7 @@ function validateTokens(tokensDir) {
     return 0;
   }
 
+  const collisionAllowlist = loadCollisionAllowlist(tokensDir);
   const dirResult = safeReadDir(tokensDir);
   if (!dirResult.success) {
     logger.error(`Failed to read tokens directory: ${dirResult.error}`);
@@ -228,26 +228,29 @@ function validateTokens(tokensDir) {
     // Detect symbol/name impersonation collisions on the same chain. Two
     // different addresses claiming the same symbol on the same chain is the
     // classic phishing-substitution vector.
-    const symbolKey = `${tokenData.chainId}:${tokenData.symbol.toUpperCase()}`;
-    const nameKey = `${tokenData.chainId}:${tokenData.name.toLowerCase()}`;
-    if (tokenSymbolsByChain.has(symbolKey) && !collisionAllowlist.symbols.has(symbolKey)) {
+    const symbolKey = `${tokenData.chainId}:${lookAlikeKey(tokenData.symbol)}`;
+    const nameKey = `${tokenData.chainId}:${lookAlikeKey(tokenData.name)}`;
+    // The allowlist holds the symbol or name itself, so it never allows a look-alike of it.
+    const allowedSymbol = `${tokenData.chainId}:${tokenData.symbol.toUpperCase()}`;
+    const allowedName = `${tokenData.chainId}:${tokenData.name.toLowerCase()}`;
+    if (tokenSymbolsByChain.has(symbolKey) && !collisionAllowlist.symbols.has(allowedSymbol)) {
       logger.error(
         `Duplicate token symbol "${tokenData.symbol}" on chain ${tokenData.chainId}: ` +
         `${tokenData.address} collides with ${tokenSymbolsByChain.get(symbolKey)}. ` +
-        'If this is a legitimate listing, add the key to tokens/symbol-collisions.allowlist.json.'
+        `If this is a legitimate listing, add "${allowedSymbol}" to tokens/symbol-collisions.allowlist.json.`
       );
       continue;
     }
-    if (tokenNamesByChain.has(nameKey) && !collisionAllowlist.names.has(nameKey)) {
+    if (tokenNamesByChain.has(nameKey) && !collisionAllowlist.names.has(allowedName)) {
       logger.error(
         `Duplicate token name "${tokenData.name}" on chain ${tokenData.chainId}: ` +
         `${tokenData.address} collides with ${tokenNamesByChain.get(nameKey)}. ` +
-        'If this is a legitimate listing, add the key to tokens/symbol-collisions.allowlist.json.'
+        `If this is a legitimate listing, add "${allowedName}" to tokens/symbol-collisions.allowlist.json.`
       );
       continue;
     }
-    tokenSymbolsByChain.set(symbolKey, tokenData.address);
-    tokenNamesByChain.set(nameKey, tokenData.address);
+    tokenSymbolsByChain.set(symbolKey, `${tokenData.address} ("${tokenData.symbol}")`);
+    tokenNamesByChain.set(nameKey, `${tokenData.address} ("${tokenData.name}")`);
 
     allAddresses.add(chainAddressKey(tokenData.chainId, tokenData.address));
     tokenAddresses.set(chainAddressKey(tokenData.chainId, tokenData.address), tokenData);
