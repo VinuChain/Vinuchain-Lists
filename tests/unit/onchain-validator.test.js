@@ -1073,20 +1073,29 @@ describe('on-chain validator', () => {
       expect(lines).to.deep.equal([`T (${testnetToken.address}): accepted on symbol() alone, because name() has no value on chain to compare`]);
     });
 
-    it('accepts a listed name that is the on-chain name plus exactly " (Legacy)", and no other difference (issue #197)', async () => {
-      const check = (listed, onChain) => runWith(207, () => false, { tokens: [{ ...testnetToken, chainId: 207, codeHash: hashOf('0x6001'), name: listed }], account: { name: onChain } });
-      expect((await check('VINUHUB (Legacy)', 'VINUHUB')).r).to.deep.equal({ errors: 0, warnings: 0, skippedChains: [] });
-      for (const [listed, onChain] of [
+    it('accepts the " (Legacy)" label on VIN only, and no other difference in a name (issue #197)', async () => {
+      const VIN = '0x6109835364EdA2c43CaA8981681e75782C13566C';
+      const check = (listed, onChain, address = VIN, chainId = 207) => runWith(chainId, () => false, {
+        tokens: [{ ...testnetToken, chainId, address, codeHash: hashOf('0x6001'), name: listed }],
+        account: { name: onChain },
+      });
+      for (const listed of ['VINUHUB (Legacy)', 'VINUHUB']) {
+        expect((await check(listed, 'VINUHUB')).r, listed).to.deep.equal({ errors: 0, warnings: 0, skippedChains: [] });
+      }
+      for (const [listed, onChain, address, chainId] of [
+        ['Wrapped VC (Legacy)', 'Wrapped VC', testnetToken.address],
+        ['VINUHUB (Legacy)', 'VINUHUB', testnetToken.address],
+        ['VINUHUB (Legacy)', 'VINUHUB', VIN, 206],
+        ['VINUHUB (Legacy) (Legacy)', 'VINUHUB'],
         ['VINUHUB (Legacy)', 'Other'],
         ['VINUHUB (Old)', 'VINUHUB'],
         ['VINUHUB (legacy)', 'VINUHUB'],
         ['VINUHUB(Legacy)', 'VINUHUB'],
-        ['VINUHUB (Legacy) (Legacy)', 'VINUHUB'],
         ['VINUHUB (Legacy) 2', 'VINUHUB'],
         ['VINUHUB', 'VINUHUB (Legacy)'],
       ]) {
-        const { r, output } = await check(listed, onChain);
-        expect(r.errors, `${listed} / ${onChain}`).to.equal(1);
+        const { r, output } = await check(listed, onChain, address, chainId);
+        expect(r.errors, `${listed} / ${onChain} at ${address} on ${chainId}`).to.equal(1);
         expect(output).to.include(`on-chain name "${onChain}" != declared "${listed}"`);
       }
     });
