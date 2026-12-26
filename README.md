@@ -79,11 +79,12 @@ distinguish which of several identically-bytecoded instances is present.
 **ERC-20 tokens fail closed on per-instance identity:** because `codeHash` alone
 cannot distinguish instances, token entries always require at least one cleanly-decoded
 matching on-chain string. `symbol()` and `name()` must both match the declared values
-(`symbol()` in any case). The declared name may be the on-chain name plus exactly
-` (Legacy)`, for a token its project has replaced. If one of them reverts or returns
-nothing, the other is enough, with a warning. If both do, that is a hard error, regardless
-of whether `codeHash` matches. `decimals()` is always a hard check too. A mismatching
-`symbol()` or `name()` is a hard error — that is the phishing-substitution signal this validator exists to catch.
+(`symbol()` in any case). The only exception is VIN on mainnet, listed as `VINUHUB (Legacy)`
+because its on-chain name, `VINUHUB`, collides with another listed token, VinuHub. If one of
+them reverts or returns nothing, the other is enough, with a warning. If both do, that is a
+hard error, regardless of whether `codeHash` matches. `decimals()` is always a hard check too.
+A mismatching `symbol()` or `name()` is a hard error — that is the phishing-substitution
+signal this validator exists to catch.
 
 **`implCodeHash`** (on contract and token entries) adds depth for EIP-1967
 transparent/UUPS proxies. It is **required** when the address is an EIP-1967 proxy (its
@@ -277,7 +278,7 @@ Each token submission requires **two files** in `tokens/{address}/`:
 | Field | Rule |
 |---|---|
 | `symbol` | Uppercase, 1-20 characters |
-| `name` | 1-100 characters |
+| `name` | Exactly what the contract's `name()` returns: 1-100 printable ASCII characters, without leading, trailing or double spaces |
 | `address` | EIP-55 checksummed |
 | `decimals` | 0-77 (values above 18 give a warning) |
 | `chainId` | 207 = mainnet, 206 = testnet |

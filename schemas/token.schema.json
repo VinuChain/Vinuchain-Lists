@@ -15,7 +15,7 @@
   "properties": {
     "chainId": {
       "type": "integer",
-      "description": "VinuChain network the token is deployed on: 206 = testnet, 207 = mainnet. An address without a chainId is half an address; the on-chain validator verifies code/decimals/symbol against the RPC for this chain.",
+      "description": "VinuChain network the token is deployed on: 206 = testnet, 207 = mainnet. An address without a chainId is half an address; the on-chain validator verifies code/decimals/symbol/name against the RPC for this chain.",
       "enum": [
         206,
         207
@@ -30,9 +30,10 @@
     },
     "name": {
       "type": "string",
-      "description": "Full token name",
+      "description": "Full token name, exactly as the contract's name() returns it: printable ASCII without leading, trailing or double spaces",
       "minLength": 1,
-      "maxLength": 100
+      "maxLength": 100,
+      "pattern": "^[!-~]+( [!-~]+)*$"
     },
     "address": {
       "type": "string",

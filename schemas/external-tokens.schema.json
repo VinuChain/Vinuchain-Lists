@@ -43,7 +43,7 @@
           "chainId": { "$ref": "#/definitions/chainId" },
           "address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
           "symbol": { "type": "string", "minLength": 1, "maxLength": 40 },
-          "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "name": { "description": "Printable ASCII without leading, trailing or double spaces.", "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[!-~]+( [!-~]+)*$" },
           "decimals": { "type": "integer", "minimum": 0, "maximum": 77 },
           "codeHash": { "type": "string", "pattern": "^0x[a-f0-9]{64}$" },
           "implCodeHash": { "description": "Only for an EIP-1967 proxy: keccak256 of its implementation's runtime bytecode. validate:package:live fails a token whose implementation slot is set without it, or that has it with an empty slot.", "type": "string", "pattern": "^0x[a-f0-9]{64}$" },

@@ -32,11 +32,11 @@
  *
  * Because of this, ERC-20 tokens ALWAYS require a cleanly-decoded symbol()
  * match to establish per-instance identity — codeHash alone is not sufficient
- * for tokens. name() must match too, except that the registry may add " (Legacy)"
- * to it. A token with a value for only one of them (the other fails on chain, such
- * as a revert, or returns nothing) is accepted on that one, with a warning, and
- * reported as not fully checked. A token with a value for neither is a HARD ERROR
- * even when a codeHash matches.
+ * for tokens. name() must match too (see LABELLED_NAMES for the one exception).
+ * A token with a value for only one of them (the other fails on chain, such as a
+ * revert, or returns nothing) is accepted on that one, with a warning, and reported
+ * as not fully checked. A token with a value for neither is a HARD ERROR even when
+ * a codeHash matches.
  * decimals() remains a hard check throughout.
  *
  * For proxies: for every token and contract entry, the validator reads the
@@ -76,6 +76,13 @@ const { rowKey } = require('../utils/registry-rows');
 const SELECTOR_DECIMALS = '0x313ce567'; // decimals()
 const SELECTOR_SYMBOL = '0x95d89b41';   // symbol()
 const SELECTOR_NAME = '0x06fdde03';     // name()
+
+// Names the registry lists with a label, by chain and address. VIN is "VINUHUB" on chain, which the
+// duplicate-name check in validate.js would take for VinuHub, another token. A label allowed on every
+// token would let a copied name past that check.
+const LABELLED_NAMES = new Map([
+  ['207 0x6109835364eda2c43caa8981681e75782c13566c', { onChain: 'VINUHUB', listed: 'VINUHUB (Legacy)' }],
+]);
 
 // EIP-1967 transparent/UUPS proxy implementation slot. It is read via
 // eth_getStorageAt for every entry: a non-zero slot locates the implementation,
@@ -493,8 +500,9 @@ async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warni
     return { errors, warnings };
   }
   const onChainName = await readString('name()', SELECTOR_NAME);
-  // " (Legacy)" is the registry's own label for a token its project replaced.
-  if (onChainName && ![onChainName, `${onChainName} (Legacy)`].includes(token.name)) {
+  const exception = LABELLED_NAMES.get(`${token.chainId} ${token.address.toLowerCase()}`);
+  const labelled = exception?.onChain === onChainName && exception?.listed === token.name;
+  if (onChainName && onChainName !== token.name && !labelled) {
     errors.push(
       `${label}: on-chain name "${onChainName}" != declared "${token.name}"`
     );

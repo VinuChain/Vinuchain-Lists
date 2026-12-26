@@ -27,7 +27,7 @@ body:
     id: name
     attributes:
       label: Token Name
-      description: Full token name (1-100 characters)
+      description: Full token name, exactly as the contract's name() returns it (1-100 printable ASCII characters, no leading, trailing or double spaces)
       placeholder: "My Token"
     validations:
       required: true

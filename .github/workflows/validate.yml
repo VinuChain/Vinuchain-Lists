@@ -162,7 +162,7 @@ jobs:
       # connection, HTTP 5xx, a body that is not JSON, or a JSON-RPC error that asking again
       # can clear) back off from 3000 ms, the setting #116 passed with. This step sends its requests unpaced.
       # Asserts every entry's address has code on the chain it declares (and that
-      # token decimals/symbol match) against the live RPC. Catches a deliberately
+      # token decimals/symbol/name match) against the live RPC. Catches a deliberately
       # substituted-but-checksummed address that all off-chain checks miss.
       - name: Run on-chain cross-check
         id: onchain
