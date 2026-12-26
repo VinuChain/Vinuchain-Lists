@@ -20,7 +20,7 @@ describe('what a script printed before it exits (#204)', function () {
   let closed;
   const start = (...args) => {
     const env = { ...process.env };
-    for (const name of ['REGISTRY_BASE', 'GITHUB_ACTIONS', 'GITHUB_OUTPUT', 'LOG_FORMAT', 'DEBUG']) delete env[name];
+    for (const name of ['REGISTRY_BASE', 'GITHUB_ACTIONS', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY', 'LOG_FORMAT', 'DEBUG']) delete env[name];
     child = spawn(process.execPath, args, { cwd: ROOT, env });
     closed = new Promise(resolve => { child.once('close', resolve); });
     return child;
