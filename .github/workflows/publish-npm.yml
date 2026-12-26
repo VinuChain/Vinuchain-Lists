@@ -53,6 +53,7 @@ jobs:
   check:
     name: Build, check and pack
     runs-on: ubuntu-latest
+    timeout-minutes: 40 # the test suite, then live checks with the release's pauses
     permissions:
       contents: read
     # A real publish only ships what is on main; dry runs work from any branch.
@@ -88,9 +89,12 @@ jobs:
           npm run validate:package
           npm run test:mocha
 
-      # The public RPC answers HTTP 429 under load: pace requests and back off at the
-      # settings verified on this registry (3000 ms each; the 250 ms defaults hit 429).
-      - name: Live checks (every chain's RPCs and explorer, VinuChain mainnet and testnet)
+      # The public RPC seems to rate-limit bursts, so retries back off from 3000 ms and the
+      # package live check pauses 3000 ms before each contract row and each later
+      # contract read, the settings #116 passed with. A testnet outage is a warning, but an RPC
+      # or explorer (either chain's) still rate-limited after the retries, or refusing (a JSON-RPC
+      # error or an HTTP 4xx), fails this run.
+      - name: Live checks (every chain's RPCs and explorer, VinuChain mainnet and testnet, tokens on other chains)
         run: |
           npm run validate:onchain
           npm run validate:package:live
@@ -123,6 +127,7 @@ jobs:
     name: Publish
     needs: check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
     # Deployment branches restricted to main (see the top of this file); npm's trusted
     # publisher names this environment too.

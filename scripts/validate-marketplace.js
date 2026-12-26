@@ -24,6 +24,7 @@ const path = require('path');
 
 const { safeReadJSON } = require('./utils/safe-json');
 const { validateURLs } = require('./utils/url-validator');
+const { exitWhenPrinted } = require('./utils/exit');
 
 const CONTRACTS_DIR = process.argv[2] || path.join(__dirname, '../contracts');
 
@@ -106,7 +107,7 @@ function main() {
 
   if (!fs.existsSync(CONTRACTS_DIR)) {
     process.stderr.write(`FATAL: contracts directory not found: ${CONTRACTS_DIR}\n`);
-    process.exit(1);
+    return exitWhenPrinted(1);
   }
 
   const allEntries = []; // { slug, id, chainId } — for uniqueness checks
@@ -150,11 +151,13 @@ function main() {
 
   if (errors > 0) {
     process.stderr.write(`\nFAILED: ${errors} error(s), ${warnings} warning(s)\n`);
-    process.exit(1);
+    exitWhenPrinted(1);
   } else if (warnings > 0) {
     process.stdout.write(`\nPASSED with ${warnings} warning(s)\n`);
+    exitWhenPrinted(0);
   } else {
     process.stdout.write('\nAll marketplace validations passed.\n');
+    exitWhenPrinted(0);
   }
 }
 
@@ -163,6 +166,6 @@ if (require.main === module) {
     main();
   } catch (e) {
     process.stderr.write(`FATAL: ${e.message}\n`);
-    process.exit(1);
+    exitWhenPrinted(1);
   }
 }

@@ -78,11 +78,13 @@ distinguish which of several identically-bytecoded instances is present.
 
 **ERC-20 tokens fail closed on per-instance identity:** because `codeHash` alone
 cannot distinguish instances, token entries always require at least one cleanly-decoded
-matching on-chain string — `symbol()` is checked first; `name()` is tried as a
-fallback if `symbol()` reverts. If neither decodes to the declared value that is a
-hard error, regardless of whether `codeHash` matches. `decimals()` is always a hard
-check too. A cleanly-decoded but mismatching `symbol()` or `name()` is also a hard
-error — that is the phishing-substitution signal this validator exists to catch.
+matching on-chain string. `symbol()` and `name()` must both match the declared values
+(`symbol()` in any case). The only exception is VIN on mainnet, listed as `VINUHUB (Legacy)`
+because its on-chain name, `VINUHUB`, collides with another listed token, VinuHub. If one of
+them reverts or returns nothing, the other is enough, with a warning. If both do, that is a
+hard error, regardless of whether `codeHash` matches. `decimals()` is always a hard check too.
+A mismatching `symbol()` or `name()` is a hard error — that is the phishing-substitution
+signal this validator exists to catch.
 
 **`implCodeHash`** (on contract and token entries) adds depth for EIP-1967
 transparent/UUPS proxies. It is **required** when the address is an EIP-1967 proxy (its
@@ -97,7 +99,9 @@ Capture or refresh all pins with `npm run capture:codehashes`, which fetches
 registry entry and writes the keccak256 values back. It never overwrites an existing
 pin that disagrees with the live value without `--force` — a disagreement is surfaced
 loudly because it may signal a substituted or upgraded contract. Testnet-206 entries
-unreachable during a reboot are skipped and reported as left-unpinned.
+unreachable during a reboot are skipped and reported as left-unpinned. Anything else that leaves
+an entry without a current pin, such as an RPC still rate-limited after the retries or a failed
+mainnet read, makes the command exit 1.
 
 ---
 
@@ -128,8 +132,8 @@ npm run validate:onchain   # Cross-check every entry against the live chain it d
 npm run capture:codehashes # Pin each entry's deployed-bytecode keccak256 as codeHash
 npm run build              # Generate the @vinu/registry package into lib/
 npm run validate:marketplace  # Check the marketplace blocks in contracts/*/info.json
-npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs, explorer API bases, native logo, apps, labels, VinuSwap pools)
-npm run validate:package:live  # ...and probe every chain's RPCs, compare with VinuChain mainnet and testnet, then fetch each explorer site and API (read-only)
+npm run validate:package   # Check what the package exports (schemas, checksums, duplicates, ABIs, explorer API bases, native logo, apps, labels, VinuSwap pools, tokens on other chains)
+npm run validate:package:live  # ...and probe every chain's RPCs, compare with VinuChain mainnet and testnet, fetch each explorer site and API, then check the tokens on other chains against those chains' RPCs (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
 npm test                   # Run all tests (mocha + hardhat)
 npm run test:unit          # Run unit tests only
@@ -157,6 +161,7 @@ vinuchain-lists/
 │
 ├── assets/                     # The VinuChain mark (vc.png, the native VC logo) and app logos (apps/)
 ├── registry/                   # Chains, apps, token blacklist and VinuSwap facts
+│   └── external-tokens.json    # Tokens on other chains (VC, VINU, USDT, WBNB on BSC)
 ├── labels/labels.json          # Names for addresses that are not tokens or contracts
 │
 ├── schemas/                    # JSON Schema definitions
@@ -273,7 +278,7 @@ Each token submission requires **two files** in `tokens/{address}/`:
 | Field | Rule |
 |---|---|
 | `symbol` | Uppercase, 1-20 characters |
-| `name` | 1-100 characters |
+| `name` | Exactly what the contract's `name()` returns: 1-100 printable ASCII characters, without leading, trailing or double spaces |
 | `address` | EIP-55 checksummed |
 | `decimals` | 0-77 (values above 18 give a warning) |
 | `chainId` | 207 = mainnet, 206 = testnet |
@@ -449,7 +454,8 @@ argument types and address literals. The package owns chain metadata, verified
 tokens and the token blacklist (`registry/token-blacklist.json`), contract
 addresses per product and generation (`generation` in `info.json`), ABIs, the VinuSwap
 fee tiers, tick spacings, pool init code hashes and pool blacklist (`registry/vinuswap.json`),
-and the VinuSwap pools whose two tokens are both registry tokens (`registry/vinuswap-pools.json`).
+the VinuSwap pools whose two tokens are both registry tokens (`registry/vinuswap-pools.json`),
+and tokens on other chains (`registry/external-tokens.json`).
 It also ships the VinuChain apps list (`registry/apps.json`: id, name, address, logo path
 and chains) as raw JSON, at `@vinu/registry/registry/apps.json`;
 the logos themselves are not in the package.
@@ -481,11 +487,14 @@ the images in `assets/`, `LICENSES/`, `scripts/release/`, `LICENSE`, `THIRD_PART
 `scripts/build-tokenlist.js` or `scripts/utils/safe-json.js` differ, publishes a new patch
 version, gated on `npm run validate`, the on-chain cross-check and the package live check
 (`npm run validate:package:live`). A release therefore lags `main` by one CI run when those
-checks pass. When one fails (a mainnet RPC or explorer outage, say, or rate limiting the checks' pacing
-and retries do not absorb), nothing is released, and the unreleased changes go out with the next
-push to `main` whose checks pass, a docs-only push included, since the comparison is with the
-last release rather than the previous push. When the latest release or its recorded commit
-cannot be read (no release yet, or an API error), the workflow releases without the comparison.
+checks pass. When one fails, nothing is released, and the unreleased changes go out with the next
+push to `main` whose checks pass, a docs-only push included, since the comparison is with the last
+release rather than the previous push. Besides a mismatch, that happens on a mainnet RPC or explorer
+outage, and when a VinuChain RPC or explorer, on either chain, still rate-limits the checks after
+their pacing and retries, or refuses them (a JSON-RPC error or an HTTP 4xx). A testnet outage does
+not hold a release back, even partway through a check: it is a warning. When the
+latest release or its recorded commit cannot be read (no release yet, or an API error), the workflow
+releases without the comparison.
 A push run releases the tip of `main`: re-running an older run after `main` has moved on releases
 the tip rather than older data under a newer version, and a run that sees, just before publishing,
 that its commit is no longer the tip deletes its draft and leaves the release to the newer push's run.
@@ -628,7 +637,7 @@ allTokens.forEach(token => {
 
 **Required JSON Fields:**
 - `symbol` - Uppercase alphanumeric (1-20 characters)
-- `name` - Token name (1-100 characters)
+- `name` - Exactly what the contract's `name()` returns (1-100 printable ASCII characters, without leading, trailing or double spaces)
 - `address` - EIP-55 checksummed Ethereum address (NOT zero address)
 - `decimals` - Integer (0-77, values > 18 show warning)
 - `chainId` - 207 (mainnet) or 206 (testnet)
@@ -773,9 +782,30 @@ npm run validate
 # Run tests
 npm test
 
-# Check for security issues
-npm audit
+# Check for security issues: every dependency, dev ones included (the oracle
+# update workflows run dev dependencies with a signing key). Fails on any advisory not
+# accepted in scripts/accepted-advisories.json, and on an accepted one whose affected
+# range changed or that the audit no longer reports;
+# `npm audit` lists them all. CI runs it on every pull request and push to main; see
+# "Security audit failures" below.
+npm run audit:check
 ```
+
+**Security audit failures.** The "Audit dependencies" step fails `validate.yml`'s validate
+job when there is a new advisory against any dependency, dev ones included, on every pull
+request and push to `main` until it is handled, even a data-only change. It is not a required
+check (`release.yml` does not run it), so maintainers must not merge while it is red. It runs last, so the data checks
+still report. `audit.yml` runs the same audit on `main` every day. While it fails, it keeps one
+issue open, "The dependency audit fails on main", and closes it after the next audit of `main` that
+passes, whether scheduled or started by hand. If the audit fails on your pull request:
+
+- **Exit 2** (`npm audit` gave no usable report, such as a registry outage): re-run the job.
+  `audit.yml` tries up to 3 times before it opens the issue.
+- **Exit 1** (an advisory not accepted, or an accepted one whose affected range
+  changed or that is no longer reported): don't fix it
+  in an unrelated pull request. A maintainer fixes the dependency, or reviews the advisory and
+  records it in `scripts/accepted-advisories.json`, in a separate pull request; rebase onto it
+  once it merges.
 
 ### Test-Driven Development
 
@@ -846,7 +876,7 @@ console.log(`Validated ${projectCount} projects with ${contractCount} contracts`
     npm run test:all  # Validation + all tests
 
 - name: Security Audit
-  run: npm audit --audit-level=moderate
+  run: npm run audit:check  # any advisory not in scripts/accepted-advisories.json fails
 ```
 
 ---
@@ -981,15 +1011,33 @@ deliberately not repeated here: the previous list duplicated package.json,
 fell silently behind it, and ended up naming a `chai` major the repo no longer
 used.
 
-**Dependency Status:** run `npm audit`. As of 2026-12-24 it reports 7 high-severity
-findings from one advisory, all dev-only (`npm audit --omit=dev` reports none): zod below 4.6.6,
-reached through hardhat (GHSA-mrhx-c7xc-m3w5), tracked in
-[#123](https://github.com/VinuChain/Vinuchain-Lists/issues/123). None is reachable
-from the published `@vinu/registry` package, which ships the registry data
-(`registry/`, `tokens/`, `contracts/`, `schemas/`), the generated ES modules
-and type declarations in `lib/`, `docs/consumers.md`, `THIRD_PARTY_NOTICES.md`
-and the licence texts (`LICENSE`, `LICENSES/`), with no runtime
-dependencies and no `scripts/`.
+**Dependency Status:** as of 2026-12-25, `npm audit` reports 7 high-severity findings from one advisory,
+accepted for dev-only tooling ([#123](https://github.com/VinuChain/Vinuchain-Lists/issues/123),
+`scripts/accepted-advisories.json`): zod below 4.6.6 (GHSA-mrhx-c7xc-m3w5), reached only
+through the hardhat 3 stack that runs the behavioural oracle tests. `npm run audit:check`
+fails on any other advisory, dev dependencies included, and when this one's affected range
+changes, since a fix may then be out. In CI the risk is a crafted input
+exhausting memory while zod validates it; here zod only validates hardhat's own config,
+which is the committed `tests/hardhat/hardhat.config.js` and the network override in
+`tests/hardhat/bootstrap-vns.hh.test.js`, and the oracle scripts load
+`ethers`, not hardhat or zod. None of it reaches the published `@vinu/registry` package,
+which ships the registry data (`registry/`, `tokens/`, `contracts/`, `schemas/`), the
+generated ES modules and type declarations in `lib/`, `docs/consumers.md`,
+`THIRD_PARTY_NOTICES.md` and the licence texts (`LICENSE`, `LICENSES/`), with no runtime
+dependencies and no `scripts/` (`npm audit --omit=dev` reports none).
+
+There is no fix to take yet (as of 2026-12-25): hardhat 3.25.0, its latest release, needs zod 3, and the
+newest zod 3 (3.25.76) is in the affected range. Forcing zod 4 with an npm `overrides`
+entry keeps the tests passing but breaks hardhat's config validation: a bad
+`hardhat.config` crashes with a `TypeError` instead of naming the bad fields.
+`tests/unit/dev-advisories.test.js` fails when `package-lock.json` no longer has the
+toolchain the advisory was accepted for (hardhat 3.25.0, zod 3.25.76, every copy
+dev-only), as a Dependabot bump would, or when a package outside the record's
+`reachedOnlyThrough` list depends on zod, so the advisory is checked again each time. The
+hardhat 2 line (`hardhat@2.30.0`) has no zod, but a clean install of it with its matching
+plugins reports 23 other vulnerable packages (18 low, 3 moderate, 2 high), and dropping hardhat
+would lose the 35 hardhat tests: 34 of the oracle's behaviour and one full
+`bootstrap-vns.js` run.
 
 ---
 

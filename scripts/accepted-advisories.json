@@ -1,0 +1,16 @@
+{
+  "description": "Advisories accepted for dev-only tooling. scripts/check-audit.js fails `npm audit` output on any advisory not listed here for its package, and on a listed one whose affected range is no longer `range`; tests/unit/dev-advisories.test.js fails when the toolchain a record was checked with changes in package-lock.json, so each record is checked again on every hardhat or zod bump. `range` is the affected range as `npm audit --json` gives it (a list when it gives several). `fixedIn` is the first fixed release, or null when there is none. `checkedWith` lists the advisory's package and anything else the decision rests on; a value is one version, or a list when installed copies differ. `reachedOnlyThrough` lists the only packages allowed to depend on the advisory's package; the test fails when any other lockfile entry, the root included, does. `dropCheck` (optional) says what must also hold before the record is dropped for a fixed version.",
+  "advisories": [
+    {
+      "id": "GHSA-mrhx-c7xc-m3w5",
+      "issue": "https://github.com/VinuChain/Vinuchain-Lists/issues/123",
+      "package": "zod",
+      "range": "<4.6.6",
+      "fixedIn": "4.6.6",
+      "checkedWith": { "hardhat": "3.25.0", "zod": "3.25.76" },
+      "reachedOnlyThrough": ["hardhat", "@nomicfoundation/hardhat-ethers", "@nomicfoundation/hardhat-mocha", "@nomicfoundation/hardhat-zod-utils"],
+      "reason": "Reached only through the hardhat 3 test stack, which validates the committed tests/hardhat/hardhat.config.js and the network override in tests/hardhat/bootstrap-vns.hh.test.js; no hardhat release accepts zod 4.6.6 or later, and forcing it breaks hardhat's config validation.",
+      "dropCheck": "hardhat still rejects a bad config with a clear error (not a TypeError)"
+    }
+  ]
+}

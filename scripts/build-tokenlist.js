@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { safeReadJSON } = require('./utils/safe-json');
+const { exitWhenPrinted } = require('./utils/exit');
 const pkg = require('../package.json');
 
 const REPO_SLUG = 'VinuChain/Vinuchain-Lists';
@@ -118,7 +119,12 @@ function main() {
     fs.writeFileSync(out, json);
     process.stderr.write(`Wrote ${list.tokens.length} tokens to ${out} (ref: ${ref})\n`);
   } else {
-    process.stdout.write(json);
+    // The list is the result here, so a reader that has gone away is a failure.
+    process.stdout.write(json, error => {
+      if (!error) return;
+      console.error(`FATAL: the list could not be written: ${error.message}`);
+      process.exitCode = 1;
+    });
   }
 }
 
@@ -127,7 +133,7 @@ if (require.main === module) {
     main();
   } catch (e) {
     process.stderr.write(`FATAL: ${e.message}\n`);
-    process.exit(1);
+    exitWhenPrinted(1);
   }
 }
 

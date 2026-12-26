@@ -21,6 +21,7 @@ const {
 } = require('./update-vns-oracle');
 const { hideRpcUrl } = require('./utils/rpc-origin');
 const { walletFromKey } = require('./utils/wallet-from-key');
+const { exitWhenPrinted } = require('./utils/exit');
 const { legacyGeneration } = require('./package/load-registry');
 
 const DEPLOYMENT_PATH = path.join(__dirname, '../contracts/vns/deployment-testnet.json');
@@ -1082,7 +1083,7 @@ async function main() {
 if (require.main === module) {
   main().catch((error) => {
     console.error(error instanceof Error ? hideRpcUrl(error.message, RPC_URL) : error);
-    process.exitCode = 1;
+    exitWhenPrinted(1);
   });
 }
 

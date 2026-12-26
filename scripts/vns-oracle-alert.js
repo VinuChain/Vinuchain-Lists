@@ -30,10 +30,22 @@ const REASONS = {
   unreadable: 'The watch could not read the testnet VC/USD oracle, so its price may or may not be up to date.',
 };
 
-async function openAlerts(api) {
-  const issues = await api('GET', `/issues?state=open&creator=${encodeURIComponent(BOT)}&per_page=100`);
+async function allPages(api, path) {
+  const items = [];
+  for (let page = 1; ; page++) {
+    const batch = await api('GET', `${path}per_page=100&page=${page}`);
+    items.push(...batch);
+    if (batch.length < 100) return items;
+  }
+}
+
+// The marker counts only as the first line: another alert may quote text that contains it.
+const startsWithMarker = (body, marker) => body?.split(/\r?\n/, 1)[0] === marker;
+
+async function openAlerts(api, marker) {
+  const issues = await allPages(api, `/issues?state=open&creator=${encodeURIComponent(BOT)}&`);
   return issues.filter(
-    (issue) => !issue.pull_request && issue.user?.login === BOT && issue.body?.includes(MARKER),
+    (issue) => !issue.pull_request && issue.user?.login === BOT && startsWithMarker(issue.body, marker),
   );
 }
 
@@ -53,7 +65,7 @@ async function assign(api, issue, login) {
 
 async function reportFailure({ api, assignee, runUrl, reason = 'failed', now = Date.now() }) {
   const text = REASONS[reason];
-  let [issue] = await openAlerts(api);
+  let [issue] = await openAlerts(api, MARKER);
   let done = 'is already open for this outage';
   const isNew = issue && !issue.body.includes(text);
   if (isNew || (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS)) {
@@ -81,7 +93,7 @@ This issue closes by itself after the next successful update.`,
 }
 
 async function reportSuccess({ api, runUrl }) {
-  const open = await openAlerts(api);
+  const open = await openAlerts(api, MARKER);
   for (const { number } of open) {
     await api('POST', `/issues/${number}/comments`, { body: `Updates work again: ${runUrl}` });
     await api('PATCH', `/issues/${number}`, { state: 'closed', state_reason: 'completed' });
@@ -124,4 +136,6 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { MARKER, REASONS, reportFailure, reportSuccess };
+module.exports = {
+  BOT, MARKER, REASONS, allPages, githubApi, openAlerts, reportFailure, reportSuccess, startsWithMarker,
+};

@@ -1,0 +1,81 @@
+name: Audit Dependencies
+
+# validate.yml audits on pull requests and pushes only, so a new advisory would
+# first show up on an unrelated pull request. This finds it on main, and keeps
+# one issue open until the audit passes (#151).
+
+on:
+  schedule:
+    # Daily, away from the oracle workflows' minutes (:17, :43 and :57).
+    - cron: '29 6 * * *'
+  workflow_dispatch:
+
+# Every run audits the newest main, whichever branch it was started from. So a
+# run that takes the place of a waiting one does the same work.
+concurrency:
+  group: audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Audit main's dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout code
+        # actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # Not the branch or commit that the run was started from, which is also
+          # an old one when a run is run again. Runs wait for each other, so the
+          # issue always follows the newest audit.
+          ref: refs/heads/main
+          persist-credentials: false
+
+      - name: Setup Node.js
+        # actions/setup-node@v7.2.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      # No `npm ci`: the audit reads package-lock.json, so nothing from the tree
+      # it checks is installed or run here. No usable report (exit 2, such as a
+      # registry outage), none within 150 seconds (124) or a killed audit (137, also
+      # when it ignores that limit) is tried 3 times, which fits in the step's
+      # time limit.
+      - name: Audit dependencies
+        timeout-minutes: 13
+        run: |
+          report="$RUNNER_TEMP/audit.txt"
+          for try in 1 2 3; do
+            code=0
+            timeout -k 5 150 npm run --silent audit:check > "$report" 2>&1 || code=$?
+            case "$code" in
+              124) echo 'The audit did not finish within 150 seconds.' >> "$report" ;;
+              137) echo 'The audit was killed (SIGKILL).' >> "$report" ;;
+            esac
+            # The report quotes text from the registry, so none of it may act as a workflow command.
+            token="$(openssl rand -hex 16)"
+            echo "::stop-commands::$token"
+            cat "$report"
+            printf '\n::%s::\n' "$token"
+            case "$code" in 2|124|137) ;; *) exit "$code" ;; esac
+            if [ "$try" = 3 ]; then exit "$code"; fi
+            sleep 120
+          done
+
+      - name: Open or update the issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/audit-alert.js failure "$RUNNER_TEMP/audit.txt"
+
+      - name: Close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/audit-alert.js success

@@ -84,6 +84,7 @@
     "validate:onchain": "node scripts/validate-onchain.js",
     "validate:package": "node scripts/validate-package.js",
     "validate:package:live": "node scripts/validate-package.js --live",
+    "audit:check": "node scripts/check-audit.js",
     "capture:codehashes": "node scripts/capture-codehashes.js",
     "audit:vinuchain-quota": "node scripts/audit-vinuchain-quota.js",
     "vns:oracle:check": "node scripts/check-vns-oracle.js",
