@@ -87,8 +87,9 @@ npm run validate
 ```
 
 It checks the directory name, the logo (its real format must match its extension), the schema and
-the address checksum. An address, symbol or name already used on the same chain is an error. A
-maintainer can allow a repeated symbol or name in `tokens/symbol-collisions.allowlist.json`, a new
+the address checksum. An address, symbol or name already used on the same chain is an error, and so
+is a look-alike symbol or name: `l`, `I` and `1` count as the same, as do `O` and `0`, in any case and
+spacing. A maintainer can allow a symbol or name in `tokens/symbol-collisions.allowlist.json`, a new
 file if none exists, with names in lower case:
 
 ```json
