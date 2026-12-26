@@ -12,6 +12,7 @@ const {
   writeRunSummary,
 } = require('./update-vns-oracle');
 const { rpcOrigin } = require('./utils/rpc-origin');
+const { exitWhenPrinted } = require('./utils/exit');
 
 // From the deployment record, so that a redeploy moves the check (and the watch)
 // to the new oracle.
@@ -305,7 +306,7 @@ if (require.main === module) {
   }).finally(() => {
     // As in update-vns-oracle.js: don't let an RPC that stopped answering keep a
     // finished check alive.
-    setTimeout(() => process.exit(), 1000).unref();
+    exitWhenPrinted(process.exitCode);
   });
 }
 

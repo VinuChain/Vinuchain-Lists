@@ -5,6 +5,7 @@ const path = require('path');
 const { Contract, JsonRpcProvider } = require('ethers');
 const { rpcOrigin, hideRpcUrl } = require('./utils/rpc-origin');
 const { walletFromKey } = require('./utils/wallet-from-key');
+const { exitWhenPrinted } = require('./utils/exit');
 
 // The deployment record is per network. This used to be hardcoded to testnet,
 // which meant a mainnet run would read testnet's oracleStack — and the value it
@@ -1190,9 +1191,8 @@ if (require.main === module) {
     process.exitCode = 1;
   }).finally(() => {
     // ethers retries an RPC that stopped answering without end, which would keep a
-    // finished run alive until its step times out. unref: other runs end by
-    // themselves, before this.
-    setTimeout(() => process.exit(), 1000).unref();
+    // finished run alive until its step times out.
+    exitWhenPrinted(process.exitCode);
   });
 }
 

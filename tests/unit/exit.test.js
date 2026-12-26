@@ -80,6 +80,9 @@ ${preload}`);
 process.env.VNS_ORACLE_CHAIN_ID = '206';
 process.env.EXPECTED_CURRENT_OWNER = '0x${'aa'.repeat(20)}';
 for (const file of ['no-network', 'stub-chain']) require(${JSON.stringify(path.join(ROOT, 'tests/helpers/'))} + file);`;
+  // An RPC that answers its chain ID with far too much text.
+  const rpc = `process.env.VNS_ORACLE_RPC_URL = 'http://rpc.test';
+globalThis.fetch = async () => new Response(JSON.stringify({ result: ${LONG} }));`;
   // The last thing each script prints, at the very end of the output it goes to.
   const STACK = /\n\s+at .+\n$/;
   for (const [name, script, code, stream, last, preload, ...args] of [
@@ -107,7 +110,10 @@ for (const file of ['no-network', 'stub-chain']) require(${JSON.stringify(path.j
     ['build-tokenlist', 'build-tokenlist.js', 1, 'stderr', / the end\n$/, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG}); }`)],
     ['transfer-vns-ownership, an unreadable owner', 'transfer-vns-ownership.js', 2, 'stderr', /1 contract\(s\) failed or were skipped .*\n$/, `${chain} ${print}`, `--new-owner=0x${'11'.repeat(20)}`, '--targets=Root'],
     ['transfer-vns-ownership, refused', 'transfer-vns-ownership.js', 1, 'stdout', /"\}\n$/, print, '--nope'],
+    ['deploy-vns-oracle-stack', 'deploy-vns-oracle-stack.js', 1, 'stderr', / the end[^\n]*\n$/, `${chain} process.env.STUB_CHAIN_HTTP_ERROR = ${LONG};`],
     ['lock-vinu-root', 'lock-vinu-root.js', 1, 'stdout', /"\}\n$/, `${chain} ${print}`],
+    ['update-vns-oracle, an RPC that answers nonsense', 'update-vns-oracle.js', 1, 'stderr', / the end[^\n]*"\}\n$/, rpc],
+    ['check-vns-oracle, an RPC that answers nonsense', 'check-vns-oracle.js', 1, 'stderr', / the end[^\n]*"\}\n$/, rpc],
     ['bootstrap-vns', 'bootstrap-vns.js', 1, 'stderr', /\nFAILED: .+\n$/, print],
     ['build-marketplace', 'build-marketplace.js', 1, 'stderr', / the end\n$/, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG}); }`)],
   ]) {
@@ -118,6 +124,15 @@ for (const file of ['no-network', 'stub-chain']) require(${JSON.stringify(path.j
       expect(text.slice(-1000)).to.match(last);
       const failed = /\nFAILED: (\d+) error/.exec(result.stderr);
       expect(result.stderr.split(' the end').length - 1).to.be.at.least(failed ? Number(failed[1]) : 1);
+    });
+
+    it(`${name}: exit code ${code} also when nobody reads either output from the start`, async () => {
+      const file = path.join(dir, `${files++}.js`);
+      fs.writeFileSync(file, preload);
+      start('-r', file, path.join(ROOT, 'scripts', script), ...args);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      expect(await new Promise(resolve => { child.once('close', resolve); })).to.equal(code);
     });
   }
 
@@ -139,22 +154,26 @@ require(${at('utils/exit.js')}).exitWhenPrinted(3);`);
 
   for (const [gone, other] of [['stdout', 'stderr'], ['stderr', 'stdout']]) {
     it(`keeps the exit code and the whole ${other} when the reader of ${gone} has gone away`, async () => {
-      printer(20_000);
-      child[gone].destroy();
+      const script = printer(20_000);
+      script[gone].destroy();
       let length = 0;
-      setTimeout(() => child[other].on('data', chunk => { length += chunk.length; }), 700);
-      const code = await new Promise(resolve => { child.once('close', resolve); });
+      const late = setTimeout(() => script[other].on('data', chunk => { length += chunk.length; }), 700);
+      const code = await new Promise(resolve => {
+        // Read by now, unless the script ended too early: then the test fails here, not in the next one.
+        script.once('exit', () => { clearTimeout(late); script[other].resume(); });
+        script.once('close', resolve);
+      });
       expect([code, length]).to.deep.equal([2, 2_000_008]);
     });
   }
 
-  it('passes a check whose reader has gone away', async () => {
-    start(path.join(ROOT, 'scripts', 'validate-marketplace.js'));
-    child.stdout.destroy();
-    let errors = '';
-    child.stderr.setEncoding('utf8').on('data', text => { errors += text; });
-    const code = await new Promise(resolve => { child.once('close', resolve); });
-    expect(code, errors).to.equal(0);
+  it('fails build-tokenlist when nobody reads the list it prints, and only then', async () => {
+    for (const [args, code] of [[[], 1], [['--out', path.join(dir, 'list.json')], 0]]) {
+      const script = start(path.join(ROOT, 'scripts', 'build-tokenlist.js'), ...args);
+      script.stdout.destroy();
+      script.stderr.destroy();
+      expect(await new Promise(resolve => { script.once('close', resolve); }), args.join(' ')).to.equal(code);
+    }
   });
 
   it('gives up on a reader that never reads, with the same exit code', async function () {
