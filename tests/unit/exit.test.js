@@ -19,8 +19,9 @@ describe('what a script printed before it exits (#204)', function () {
   let child;
   let closed;
   const start = (...args) => {
-    const env = { ...process.env };
-    for (const name of ['REGISTRY_BASE', 'GITHUB_ACTIONS', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY', 'LOG_FORMAT', 'DEBUG']) delete env[name];
+    // Only what Node itself needs: any other setting (a chain, an RPC, a key, a GitHub file) could change the result.
+    const needed = /^(PATH|SYSTEMROOT|TEMP|TMP|TMPDIR|HOME|USERPROFILE)$/i;
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => needed.test(name)));
     child = spawn(process.execPath, args, { cwd: ROOT, env });
     closed = new Promise(resolve => { child.once('close', resolve); });
     return child;
@@ -114,6 +115,10 @@ globalThis.fetch = async () => new Response(JSON.stringify({ result: ${LONG} }))
     ['lock-vinu-root', 'lock-vinu-root.js', 1, 'stdout', /"\}\n$/, `${chain} ${print}`],
     ['update-vns-oracle, an RPC that answers nonsense', 'update-vns-oracle.js', 1, 'stderr', / the end[^\n]*"\}\n$/, rpc],
     ['check-vns-oracle, an RPC that answers nonsense', 'check-vns-oracle.js', 1, 'stderr', / the end[^\n]*"\}\n$/, rpc],
+    // A folder can't be written to, so the run summary fails as well.
+    ['update-vns-oracle, no run summary either', 'update-vns-oracle.js', 1, 'stderr', /could not write the run summary[^\n]+\n$/, `${rpc} process.env.GITHUB_STEP_SUMMARY = ${JSON.stringify(ROOT)};`],
+    ['check-vns-oracle, no run summary either', 'check-vns-oracle.js', 1, 'stderr', /could not write the run summary[^\n]+\n$/, `${rpc} process.env.GITHUB_STEP_SUMMARY = ${JSON.stringify(ROOT)};`],
+    ['audit-vinuchain-quota, an RPC that never works', 'audit-vinuchain-quota.js', 1, 'stderr', STACK, `require(${JSON.stringify(require.resolve('ethers'))}).JsonRpcProvider.prototype._send = async () => { throw new Error(${LONG}); };`],
     ['bootstrap-vns', 'bootstrap-vns.js', 1, 'stderr', /\nFAILED: .+\n$/, print],
     ['build-marketplace', 'build-marketplace.js', 1, 'stderr', / the end\n$/, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG}); }`)],
   ]) {

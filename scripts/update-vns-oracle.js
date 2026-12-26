@@ -983,7 +983,12 @@ async function verifyOracleForUpdate(provider, signer, oracle, answer, options =
 // Shown on the workflow run's page. Does nothing outside GitHub Actions.
 function writeRunSummary(text) {
   if (!process.env.GITHUB_STEP_SUMMARY) return;
-  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
+  try {
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);
+  } catch (error) {
+    // The log says the same, so this must not change how the run ends.
+    logger.warn('could not write the run summary', { error: errorMessage(error) });
+  }
 }
 
 // Refuse to broadcast a fresh tx if a previously-broadcast tx from the same
@@ -1182,13 +1187,13 @@ async function main() {
 
 if (require.main === module) {
   main().catch((error) => {
+    process.exitCode = 1;
     // Both are public, and an ethers error can quote the full RPC URL.
     const message = hideRpcUrls(error);
     logger.error('oracle update failed', { error: message });
     writeRunSummary(
       `### Oracle update failed\n\n${[message, error?.advice].filter(Boolean).join('\n\n')}`,
     );
-    process.exitCode = 1;
   }).finally(() => {
     // ethers retries an RPC that stopped answering without end, which would keep a
     // finished run alive until its step times out.

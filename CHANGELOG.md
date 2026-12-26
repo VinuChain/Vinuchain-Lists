@@ -197,7 +197,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `audit:check`, `capture:codehashes`), the oracle update and health check, and the build and VNS
   admin scripts when they fail, wait up to 30 seconds for whatever reads their output before they
   exit, so a slow reader no longer loses the last errors. A reader that goes away no longer changes
-  their exit code, except for a token list printed by `build-tokenlist.js`, which still fails (#204).
+  their exit code, except for a token list printed by `build-tokenlist.js`, which still fails.
+  A failed quota audit now ends when its RPC does not answer, and a run summary that can't be
+  written no longer changes how an oracle run ends (#204).
 - A testnet RPC still rate-limited after the retries now fails `validate:onchain` and
   `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
   (issue #167). A rate limit is HTTP 429, or a JSON-RPC error with code -32005 or 429 or a message

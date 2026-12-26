@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { ethers } = require('ethers');
+const { exitWhenPrinted } = require('./utils/exit');
 
 const TESTNET_CHAIN_ID = 206n;
 const TESTNET_RPC = process.env.TESTNET_RPC || 'https://testnet-rpc.vinuchain.org';
@@ -70,7 +71,9 @@ function abisMatch(left, right) {
 }
 
 async function getExplorerContract(implementation) {
-  const response = await fetch(`${EXPLORER_API}/smart-contracts/${implementation}`);
+  const response = await fetch(`${EXPLORER_API}/smart-contracts/${implementation}`, {
+    signal: AbortSignal.timeout(30_000),
+  });
   if (!response.ok) {
     throw new Error(
       `VinuExplorer returned HTTP ${response.status} for ${implementation}`
@@ -194,7 +197,8 @@ async function main() {
 if (require.main === module) {
   main().catch((error) => {
     console.error(error);
-    process.exitCode = 1;
+    // ethers retries an RPC that does not answer without end, which would keep a failed audit alive.
+    exitWhenPrinted(1);
   });
 }
 
