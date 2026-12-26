@@ -1,6 +1,7 @@
 /**
  * Token names in both schemas: printable ASCII with single spaces, so a name cannot copy a listed one
- * with a look-alike letter or an extra space and pass the duplicate-name check (issue #197).
+ * with a look-alike letter from another alphabet or an extra space and pass the duplicate-name check
+ * (issue #197).
  */
 
 const { expect } = require('chai');

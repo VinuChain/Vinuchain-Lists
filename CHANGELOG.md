@@ -215,7 +215,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   #197). The only exception is VIN on mainnet, `VINUHUB` on chain and `VINUHUB (Legacy)` in the registry.
   A token whose `name()` fails on chain or returns nothing is accepted on `symbol()`, with a warning.
 - Token names, in `tokens/` and `registry/external-tokens.json`, must be printable ASCII without leading,
-  trailing or double spaces, so a look-alike letter cannot get a copied name past the duplicate check.
+  trailing or double spaces, so a look-alike letter from another alphabet, or an extra space, cannot
+  get a copied name in `tokens/` past the duplicate check. ASCII look-alikes, such as `l` for `I`,
+  still can.
 - An outage that leaves a row, RPC URL or explorer URL unread is an error when the pull request adds
   or edits it, on every chain. Otherwise a token on another chain that could not be read is still a
   warning, which now says why. What was left unchecked is now a warning annotation on the run, and

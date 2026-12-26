@@ -637,7 +637,7 @@ allTokens.forEach(token => {
 
 **Required JSON Fields:**
 - `symbol` - Uppercase alphanumeric (1-20 characters)
-- `name` - Token name (1-100 characters)
+- `name` - Exactly what the contract's `name()` returns (1-100 printable ASCII characters, without leading, trailing or double spaces)
 - `address` - EIP-55 checksummed Ethereum address (NOT zero address)
 - `decimals` - Integer (0-77, values > 18 show warning)
 - `chainId` - 207 (mainnet) or 206 (testnet)
