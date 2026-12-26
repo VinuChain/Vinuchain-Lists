@@ -275,25 +275,26 @@ async function main() {
 
   await check('the old oracle gets an update, as on the day', () => update(OLD_ORACLE, 'scheduled'));
 
-  const build = ['scripts/vns-redeploy/packet.js', BUYER];
+  const packetFile = path.join(OUT, 'packet.json');
+  const build = ['scripts/vns-redeploy/packet.js', BUYER, packetFile];
   await check('no packet is built with a pool-only price, other limits, or the admin as the test account', async () => {
     await assert.rejects(runScript(build, { VNS_ORACLE_DISABLE_COINGECKO: '1' }, 'no-coingecko.log'), /The start price must come from CoinGecko/);
     await assert.rejects(runScript(build, { VNS_ORACLE_MAX_AGE_SECONDS: '3600' }, 'other-limits.log'), /The oracle limits differ/);
-    await assert.rejects(runScript([build[0], ADMIN], {}, 'admin-test.log'), /must not be the admin/);
+    await assert.rejects(runScript([build[0], ADMIN, packetFile], {}, 'admin-test.log'), /must not be the admin/);
+    assert.equal(fs.existsSync(packetFile), false);
   });
 
-  const packetFile = path.join(OUT, 'packet.json');
   let packet;
   await check('the packet builds and its addresses match the record', async () => {
     // CoinGecko sometimes refuses GitHub's addresses for a while.
     for (let tries = 1; ; tries += 1) {
-      try { await runScript(build, {}, 'packet.json'); break; } catch (error) {
+      try { await runScript(build, {}, 'packet.log'); break; } catch (error) {
         if (tries === 8 || !/must come from CoinGecko/.test(error.message)) throw error;
         console.log('  no price from CoinGecko; trying again in 30 seconds');
         await sleep(30_000);
       }
     }
-    console.log(fs.readFileSync(`${packetFile}.err`, 'utf8').replace(/^/gm, '  '));
+    console.log(fs.readFileSync(path.join(OUT, 'packet.log.err'), 'utf8').replace(/^/gm, '  '));
     packet = JSON.parse(fs.readFileSync(packetFile, 'utf8'));
     assert.equal(packet.steps.length, 13);
     assert.equal(packet.steps[0].nonce, live.admin);
