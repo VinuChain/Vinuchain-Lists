@@ -29,6 +29,11 @@ jobs:
       - name: Checkout code
         # actions/checkout@v7.0.1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # The newest main, also when an old run is run again: runs wait for each
+          # other, so the issue always follows the newest audit.
+          ref: main
+          persist-credentials: false
 
       - name: Setup Node.js
         # actions/setup-node@v7.2.0
@@ -38,16 +43,24 @@ jobs:
           package-manager-cache: false
 
       # No `npm ci`: the audit reads package-lock.json, so nothing from the tree
-      # it checks is installed or run here. Exit 2 means no usable report, such
-      # as a registry outage, so it is tried 3 times.
+      # it checks is installed or run here. No usable report (exit 2, such as a
+      # registry outage) or none within 150 seconds (124, or 137 if it had to be
+      # killed) is tried 3 times, which fits in the step's time limit.
       - name: Audit dependencies
-        timeout-minutes: 12
+        timeout-minutes: 13
         run: |
+          report="$RUNNER_TEMP/audit.txt"
           for try in 1 2 3; do
             code=0
-            npm run --silent audit:check > "$RUNNER_TEMP/audit.txt" 2>&1 || code=$?
-            cat "$RUNNER_TEMP/audit.txt"
-            if [ "$code" != 2 ] || [ "$try" = 3 ]; then exit "$code"; fi
+            timeout -k 5 150 npm run --silent audit:check > "$report" 2>&1 || code=$?
+            case "$code" in 124|137) echo 'The audit did not finish within 150 seconds.' >> "$report" ;; esac
+            # The report quotes text from the registry, so none of it may act as a workflow command.
+            token="$(openssl rand -hex 16)"
+            echo "::stop-commands::$token"
+            cat "$report"
+            printf '\n::%s::\n' "$token"
+            case "$code" in 2|124|137) ;; *) exit "$code" ;; esac
+            if [ "$try" = 3 ]; then exit "$code"; fi
             sleep 120
           done
 
