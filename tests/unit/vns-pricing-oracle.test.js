@@ -202,7 +202,6 @@ describe('reconcileVnsPrice deviation / pool-advisory policy', () => {
     const r = reconcileVnsPrice({
       coingecko: cg, pool: poolFar,
       requirePoolGuard: true, allowSingleSource: true, maxDeviationBps: 500,
-      targetChainId: 206,
     });
     expect(r.usd).to.equal(cg.usd);
     expect(r.source).to.match(/pool advisory/);
@@ -221,16 +220,15 @@ describe('reconcileVnsPrice deviation / pool-advisory policy', () => {
     expect(r.usd).to.equal(cg.usd);
   });
 
-  it('does NOT let a cardinality-1 pool veto CoinGecko, including on mainnet', () => {
+  it('does NOT let a cardinality-1 pool veto CoinGecko', () => {
     // A pool at cardinality 1 returns spot, not a TWAP, so it corroborates
-    // nothing — and letting it veto causes the outage it looks
-    // like it prevents: no update, then StaleAnswer, then rentPrice() reverts and
-    // registration stops chain-wide. The on-chain maxChangeBps/minAnswer/maxAnswer
-    // clamps remain the real manipulation defence.
+    // nothing — and letting it veto causes the outage it looks like it prevents: no
+    // update, then StaleAnswer, then rentPrice() reverts and registration stops
+    // chain-wide. The on-chain maxChangeBps/minAnswer/maxAnswer clamps remain the
+    // real manipulation defence.
     const r = reconcileVnsPrice({
       coingecko: cg, pool: poolFarSpotOnly,
       requirePoolGuard: true, allowSingleSource: false, maxDeviationBps: 500,
-      targetChainId: 207,
     });
     expect(r.usd).to.equal(cg.usd);
     expect(r.source).to.match(/pool advisory/);
@@ -250,7 +248,6 @@ describe('reconcileVnsPrice deviation / pool-advisory policy', () => {
     const r = reconcileVnsPrice({
       coingecko: cg, pool: poolFar,
       requirePoolGuard: false, allowSingleSource: false, maxDeviationBps: 500,
-      targetChainId: 206,
     });
     expect(r.usd).to.equal(cg.usd);
     expect(r.source).to.match(/pool advisory/);
@@ -271,7 +268,6 @@ describe('reconcileVnsPrice deviation / pool-advisory policy', () => {
     const price = reconcileVnsPrice({
       coingecko: cg, pool: poolFarSpotOnly,
       requirePoolGuard: false, allowSingleSource: false, maxDeviationBps: 500,
-      targetChainId: 206,
     });
     const [answer, source] = vinuUsdOracleArgs(price);
     expect(answer).to.equal(30000n);

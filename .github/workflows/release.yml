@@ -53,8 +53,8 @@ concurrency:
   # `release-main-tip`, not the older workflow's `release-main`: re-running a run
   # from before this workflow uses that run's own (older) workflow file, which
   # would otherwise share the group and could replace the tip's pending run.
-  # Such a re-run still follows its own older rules (see
-  # the README's release paragraph).
+  # Such a re-run still follows its own older rules (see the README's release
+  # paragraph).
   group: release-${{ github.event_name == 'push' && github.ref_type == 'branch' && 'main-tip' || github.run_id }}
   cancel-in-progress: false
 
@@ -108,9 +108,9 @@ jobs:
           # registry data under a newer patch version and mark it latest, and
           # skipping instead could leave the tip unreleased, because a re-run
           # can replace the tip's own pending run in this concurrency group.
-          # So a stale run moves to the tip and
-          # compares that with the last release. A failed fetch fails the step,
-          # so nothing is released on a guess.
+          # So a stale run moves to the tip and compares that with the last
+          # release. A failed fetch fails the step, so nothing is released on a
+          # guess.
           git fetch --no-tags --quiet origin refs/heads/main
           MAIN_TIP="$(git rev-parse FETCH_HEAD)"
           HEAD_COMMIT="$(git rev-parse HEAD)"
@@ -645,13 +645,12 @@ jobs:
           # An automatic release must still be the tip of main when it becomes
           # visible: main can move while this run validates and uploads, and a
           # tag or manual run (another concurrency group) can publish newer data
-          # meanwhile. If main moved, fail here: the
-          # cleanup step deletes this run's draft and frees its tag, and the
-          # newer push's run, queued in this group, releases the new tip.
-          # main can still move between this fetch and the PATCH below.
-          # Then this commit is published, and the newer
-          # push's run, queued behind this one in the same group, compares the
-          # new tip with this release and publishes the next version if the
+          # meanwhile. If main moved, fail here: the cleanup step deletes this
+          # run's draft and frees its tag, and the newer push's run, queued in
+          # this group, releases the new tip. main can still move between this
+          # fetch and the PATCH below. Then this commit is published, and the
+          # newer push's run, queued behind this one in the same group, compares
+          # the new tip with this release and publishes the next version if the
           # registry changed, so the latest release never stays older than main.
           if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE}" = "branch" ]; then
             git fetch --no-tags --quiet origin refs/heads/main

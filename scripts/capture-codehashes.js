@@ -128,8 +128,8 @@ function collectTargets(tokensDir, contractsDir) {
  * Whether a failure to resolve a chain's RPC skips that chain instead of failing the run: only a
  * testnet outage, and not with strict testnet. A reachable endpoint answering another chain's ID
  * or a malformed value (`badAnswer`, including one in a fallback list) always fails, as in
- * validate:onchain, and so does one still rate-limited after the
- * retries or refusing with a JSON-RPC error or an HTTP 4xx (issue #167).
+ * validate:onchain, and so does one still rate-limited after the retries or refusing with a
+ * JSON-RPC error or an HTTP 4xx (issue #167).
  */
 function rpcFailureTolerated(chainId, error, strictTestnet) {
   return chainId === TESTNET_CHAIN_ID && !strictTestnet && isOutage(error);

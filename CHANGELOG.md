@@ -337,6 +337,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer include `scripts/` or the VNS hardhat project (`contracts/vns/source`,
   `contracts/vns/abis`).
 - Duplicate contract-name warnings are scoped per chain and generation.
+- The package finds a token's logo by its exact name (`<address>.png`, `.jpg`, `.jpeg` or `.webp`),
+  as the logo check does. Any image whose name started with the address used to match.
+- The release job installs dependencies with `--ignore-scripts`, as the npm publish workflow does.
 - CI and publishing set `package-manager-cache: false` on `actions/setup-node`: the
   `devEngines.packageManager` field would otherwise turn npm caching on, including in the
   publish job. The VNS oracle workflows keep their explicit `cache: 'npm'`.
@@ -408,7 +411,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `contracts/vinuswap/libraries/PoolAddress.sol`. Its pool init code hash is not in any deployed
   VinuSwap contract, so pool addresses worked out from it were wrong. Use `poolInitCodeHash` in
-  `registry/vinuswap.json`.
+  `registry/vinuswap.json`, or `poolInitCodeHashes[generation]` for a legacy factory.
 - Generated VNS build files that nothing reads: 167 `artifacts.d.ts` files, two compiler output
   dumps and an unused `.sol.ignore` contract (34 MB). They are no longer in the release archive;
   the npm package already leaves them out. The artifacts and compiler inputs stay.

@@ -12,6 +12,8 @@
  *                                             pools, the explorers and the tokens on other chains.
  *                                             What each check compares, and which failures are
  *                                             warnings, is in validators/package-validator.js.
+ *                                             RPC methods: eth_chainId, eth_blockNumber,
+ *                                             eth_getCode, eth_getStorageAt, eth_call.
  *
  * ONCHAIN_STRICT_TESTNET=1 makes a testnet outage an error. With REGISTRY_BASE, a folder holding
  * tokens/, contracts/ and registry/ as they were before the change being checked, a row, RPC URL or
@@ -83,7 +85,7 @@ async function main() {
 
 main().catch(e => {
   // Every error found before the failure is printed, then the failure and what was being
-  // checked, so a real mismatch is never hidden behind it (#131 review).
+  // checked, so a real mismatch is never hidden behind it.
   (e.collectedErrors || []).forEach(line => console.error(`FAIL ${line}`));
   console.error(`FATAL${e.checking ? ` while checking ${e.checking}` : ''}: ${e.message}${e.rpcFailure ? `. ${NOT_A_REGISTRY_ERROR}` : ''}`);
   // Say plainly that the run is incomplete: every check after this one, on either chain, was

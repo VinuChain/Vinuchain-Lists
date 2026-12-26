@@ -79,6 +79,11 @@ describe('Logo Validator', () => {
       expect(result.found).to.be.false;
     });
 
+    it('should ignore an image whose name only starts with the address', () => {
+      writeImage(path.join(tempDir, `${testAddress}-dark.png`), PNG);
+      expect(findLogoFile(tempDir, testAddress).found).to.be.false;
+    });
+
     it('should prefer PNG over other formats when multiple exist', () => {
       // PNG is first in ALLOWED_EXTENSIONS, so it should be found first
       writeImage(path.join(tempDir, `${testAddress}.png`), PNG);

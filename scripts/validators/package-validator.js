@@ -571,7 +571,7 @@ async function checkRegistryLive(model, options = {}) {
   const unchecked = options.unchecked || warn; // for a warning about something left unchecked
   const isNew = options.isNew || (() => false);
 
-  // Error reporting has one mechanism (#131 review): every check below pushes into `errors`, and
+  // Error reporting has one mechanism: every check below pushes into `errors`, and
   // `checking` names what is being checked. Any exception that ends the run gets both attached
   // in the one catch at the bottom (`collectedErrors`, `checking`), so the caller prints every
   // error found before it and what it was checking. Malformed data inside a row's EIP-1967 proxy
@@ -592,11 +592,11 @@ async function checkRegistryLive(model, options = {}) {
     if (!mainnet) return [`registry/chains.json has no chain ${MAINNET}`];
     checking = `the RPC for chain ${MAINNET}`;
     const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
-    // Every chain's exported RPCs must answer its own chain ID (a testnet
-    // URL pointing at mainnet, say). Any failure on mainnet is an error; on another chain an
-    // endpoint answering the wrong chain or a malformed value, still rate-limited after the
-    // retries or refusing (a JSON-RPC error or an HTTP 4xx), is an error and an unreachable one a
-    // warning (testnet outages are not registry errors), unless the change being checked adds it.
+    // Every chain's exported RPCs must answer its own chain ID (a testnet URL pointing at
+    // mainnet, say). Any failure on mainnet is an error; on another chain an endpoint answering the
+    // wrong chain or a malformed value, still rate-limited after the retries or refusing (a JSON-RPC
+    // error or an HTTP 4xx), is an error and an unreachable one a warning (testnet outages are not
+    // registry errors), unless the change being checked adds it.
     for (const chain of model.chains) {
       for (const rpc of chain.rpcUrls || []) {
         try {
@@ -647,9 +647,8 @@ async function checkRegistryLive(model, options = {}) {
         const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
         if (!abi || codeFailed) continue;
         // A proxy row's ABI may describe the shell's own functions (admin, upgradeTo) or the
-        // implementation's, so look in both codes. These are the bytes whose hashes
-        // were just checked: fetching them again could analyse an implementation upgraded in
-        // between.
+        // implementation's, so look in both codes. These are the bytes whose hashes were just
+        // checked: fetching them again could analyse an implementation upgraded in between.
         const codes = [result.code];
         if (result.implCode) codes.push(result.implCode);
         const coverage = selectorCoverage(abi, codes);
