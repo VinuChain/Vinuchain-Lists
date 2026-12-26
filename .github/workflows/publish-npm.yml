@@ -91,8 +91,9 @@ jobs:
 
       # The public RPC seems to rate-limit bursts, so retries back off from 3000 ms and the
       # package live check pauses 3000 ms before each contract row and each later
-      # contract read, the settings #116 passed with. A testnet outage is a warning, but an RPC or explorer (either chain's) still rate-limited after the retries, or
-      # refusing (a JSON-RPC error or an HTTP 4xx), fails this run.
+      # contract read, the settings #116 passed with. A testnet outage is a warning, but an RPC
+      # or explorer (either chain's) still rate-limited after the retries, or refusing (a JSON-RPC
+      # error or an HTTP 4xx), fails this run.
       - name: Live checks (every chain's RPCs and explorer, VinuChain mainnet and testnet, tokens on other chains)
         run: |
           npm run validate:onchain

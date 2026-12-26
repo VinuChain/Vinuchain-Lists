@@ -207,9 +207,8 @@ jobs:
     # Run after a failed check too, so the failure comment can be posted (a plain
     # `needs` skips this job when any dependency fails), or after a job hit its time
     # limit. A cancelled run (a newer push superseded it) posts nothing (Codex WH-AI
-    # R37b 8). A fork's
-    # pull_request token is read-only and cannot comment, so fork PRs skip it, and so
-    # do Dependabot's, whose token is read-only too (Neon substitute R8 4).
+    # R37b 8). A fork's pull_request token is read-only and cannot comment, so fork PRs
+    # skip it, and so do Dependabot's, whose token is read-only too (Neon substitute R8 4).
     if: >-
       !cancelled()
       && github.event_name == 'pull_request'

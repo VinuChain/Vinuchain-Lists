@@ -1072,6 +1072,13 @@ describe('on-chain validator', () => {
       }
     }).timeout(60_000);
 
+    it('waits 250 ms before the first retry when no delay is set (review finding V)', () => {
+      const env = { ...process.env };
+      delete env.ONCHAIN_RPC_RETRY_BASE_MS; // tests/helpers/retries.js sets it
+      const run = spawnSync(process.execPath, ['-p', `require(${JSON.stringify(path.join(__dirname, '../../scripts/validators/onchain-validator'))}).DEFAULT_RETRY_BASE_MS`], { env, encoding: 'utf8' });
+      expect(run.stdout.trim(), run.stderr).to.equal('250');
+    }).timeout(60_000);
+
     it('does NOT tolerate a mainnet (207) outage', async () => {
       const mainnetToken = { ...testnetToken, chainId: 207 };
       const fetchImpl = makeFetch({ failChainId: true });

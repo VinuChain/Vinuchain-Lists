@@ -198,11 +198,11 @@ function rpcUrlsForChain(chainId) {
 
 /**
  * Minimal JSON-RPC POST with an abort timeout and bounded backoff retries on a timeout, a dropped
- * connection and the replies `classifyReply` says to retry, each retry logged to stderr. Returns the `result` field or
- * throws. The error is tagged `rpcFailure`, plus `rateLimited` or `refused` when that is what the
- * last answer was, so a caller can tell them from an outage. A failed execution is the contract's
- * answer, so its error has none of these tags. Injectable `fetchImpl` keeps the module
- * unit-testable without a network.
+ * connection and the replies `classifyReply` says to retry, each retry logged to stderr. Returns
+ * the `result` field or throws. The error is tagged `rpcFailure`, plus `rateLimited` or `refused`
+ * when that is what the last answer was, so a caller can tell them from an outage. A failed
+ * execution is the contract's answer, so its error has none of these tags. Injectable `fetchImpl`
+ * keeps the module unit-testable without a network.
  */
 async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
   for (let attempt = 0; ; attempt++) {
