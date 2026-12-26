@@ -15,6 +15,11 @@ describe('what a script printed before it exits (#204)', function () {
   before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'exit-')); });
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
+  // A script that a failed test left running would keep mocha alive too.
+  let child;
+  const start = (...args) => { child = spawn(process.execPath, args, { cwd: ROOT }); return child; };
+  afterEach(() => child.kill('SIGKILL'));
+
   // Runs `args` after the code in `preload`, and starts to read only when the script has printed
   // everything: when it has ended, or waits for its reader (exit.js's empty write, which `done`
   // marks), or after 3 seconds. On Windows a write to a pipe waits for its reader, so nothing was
@@ -29,7 +34,7 @@ process.stdout.write = function (text, ...rest) {
   return write.call(this, text, ...rest);
 };
 ${preload}`);
-    const child = spawn(process.execPath, ['-r', file, ...args], { cwd: ROOT });
+    start('-r', file, ...args);
     const out = { stdout: '', stderr: '' };
     let reading = false;
     const read = () => {
@@ -83,5 +88,31 @@ console.log(${LONG}); console.error(${LONG});
 require(${at('utils/exit.js')}).exitWhenPrinted(3);`);
     const { code, stdout, stderr } = await readLate('', script);
     expect([code, stdout.length, stderr.length]).to.deep.equal([3, 2_000_009, 2_000_009]);
+  });
+
+  // Prints on both outputs after 200 ms, when the reader below has had time to close one.
+  const printer = giveUpMs => start('-e', `setTimeout(() => {
+  process.stdout.write(${LONG}); process.stderr.write(${LONG});
+  require(${at('utils/exit.js')}).exitWhenPrinted(2, ${giveUpMs});
+}, 200);`);
+
+  for (const [gone, other] of [['stdout', 'stderr'], ['stderr', 'stdout']]) {
+    it(`keeps the exit code and the whole ${other} when the reader of ${gone} has gone away`, async () => {
+      printer(20_000);
+      child[gone].destroy();
+      let length = 0;
+      setTimeout(() => child[other].on('data', chunk => { length += chunk.length; }), 700);
+      const code = await new Promise(resolve => { child.once('close', resolve); });
+      expect([code, length]).to.deep.equal([2, 2_000_008]);
+    });
+  }
+
+  it('gives up on a reader that never reads, with the same exit code', async function () {
+    if (process.platform === 'win32') this.skip(); // the write itself waits there
+    printer(300);
+    const code = await new Promise(resolve => { child.once('exit', resolve); });
+    child.stdout.destroy();
+    child.stderr.destroy();
+    expect(code).to.equal(2);
   });
 });
