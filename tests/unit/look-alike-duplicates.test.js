@@ -1,0 +1,116 @@
+/**
+ * The duplicate checks compare look-alike symbols and names as equal (issue #199): l, I and 1, O and 0,
+ * in any case and spacing.
+ */
+'use strict';
+
+const { expect } = require('chai');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { getAddress } = require('ethers');
+
+const { loadRegistry, ROOT } = require('../../scripts/package/load-registry');
+const pv = require('../../scripts/validators/package-validator');
+
+const VINU = '0x00c1E515EA9579856304198EFb15f525A0bb50f6';
+// Read after VINU's folder, so the copy is the token that gets the error.
+const COPY = getAddress('0xffffffffffffffffffffffffffffffffffffffff');
+
+describe('look-alike duplicates (issue #199)', function () {
+  this.timeout(60_000);
+
+  describe('tokens/', () => {
+    // Runs validateTokens on a folder holding VINU and a copy of it with the given changes. A new
+    // process each time, because validate.js keeps what it has seen.
+    const validate = (change, allowlist) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-look-alike-'));
+      try {
+        const source = path.join(ROOT, 'tokens', VINU);
+        fs.cpSync(source, path.join(dir, VINU), { recursive: true });
+        fs.mkdirSync(path.join(dir, COPY));
+        for (const file of fs.readdirSync(source)) fs.copyFileSync(path.join(source, file), path.join(dir, COPY, file.replace(VINU, COPY)));
+        const token = JSON.parse(fs.readFileSync(path.join(source, `${VINU}.json`), 'utf8'));
+        fs.writeFileSync(path.join(dir, COPY, `${COPY}.json`), JSON.stringify({ ...token, address: COPY, ...change }));
+        if (allowlist) fs.writeFileSync(path.join(dir, 'symbol-collisions.allowlist.json'), JSON.stringify(allowlist));
+        const script = `const n = require(${JSON.stringify(path.join(ROOT, 'scripts/validate.js'))}).validateTokens(${JSON.stringify(dir)}); console.log('COUNT ' + n);`;
+        const run = spawnSync(process.execPath, ['-e', script], { cwd: ROOT, encoding: 'utf8' });
+        const output = run.stdout + run.stderr;
+        expect(output).to.match(/COUNT \d/);
+        return { count: Number(/COUNT (\d+)/.exec(output)[1]), output };
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    it('accepts a token whose symbol and name are different', () => {
+      const { count, output } = validate({ symbol: 'OTHER', name: 'Other' });
+      expect(count, output).to.equal(2);
+    });
+
+    for (const [what, name] of [['a small L for the I', 'Vita lnu'], ['a 1 for the I', 'Vita 1nu'], ['no space', 'VitaInu'], ['another case', 'VITA INU']]) {
+      it(`rejects a listed name with ${what}`, () => {
+        const { count, output } = validate({ symbol: 'OTHER', name });
+        expect(count, output).to.equal(1);
+        expect(output).to.include(`Duplicate token name "${name}" on chain 207`).and.include('"Vita Inu"');
+      });
+    }
+
+    it('rejects a listed symbol with a 1 for the I', () => {
+      const { count, output } = validate({ symbol: 'V1NU', name: 'Other' });
+      expect(count, output).to.equal(1);
+      expect(output).to.include('Duplicate token symbol "V1NU" on chain 207').and.include('"VINU"');
+    });
+
+    it('compares O and 0 as equal', () => {
+      const { lookAlikeKey } = require('../../scripts/utils/look-alike');
+      expect(lookAlikeKey('0BSR')).to.equal(lookAlikeKey('OBSR'));
+      expect(lookAlikeKey('VIN')).to.not.equal(lookAlikeKey('VIR'));
+    });
+
+    it('allows only the exact symbol and name on the allowlist', () => {
+      const change = { symbol: 'V1NU', name: 'Vita lnu' };
+      const allowed = validate(change, { symbols: ['207:V1NU'], names: ['207:vita lnu'] });
+      expect(allowed.count, allowed.output).to.equal(2);
+      const original = validate(change, { symbols: ['207:VINU'], names: ['207:vita inu'] });
+      expect(original.count, original.output).to.equal(1);
+    });
+  });
+
+  describe('registry/external-tokens.json', () => {
+    const model = loadRegistry(ROOT);
+    const withCopy = change => {
+      const m = structuredClone(model);
+      const token = m.external.tokens.find(t => t.symbol === 'USDT');
+      m.external.tokens.push({ ...token, address: '0x0000000000000000000000000000000000000001', ...change });
+      return pv.checkDuplicates(m);
+    };
+
+    it('accepts every listed token, and one with a different symbol and name', () => {
+      expect(pv.checkDuplicates(model)).to.deep.equal([]);
+      expect(withCopy({ symbol: 'OTHER', name: 'Other' })).to.deep.equal([]);
+    });
+
+    it('rejects a listed name, a look-alike name and a symbol in another case', () => {
+      for (const name of ['Tether USD', 'tether usd', 'TetherUSD']) {
+        expect(withCopy({ symbol: 'OTHER', name }), name)
+          .to.deep.equal([`external token name ${name} on 56 duplicates external token name Tether USD on 56`]);
+      }
+      expect(withCopy({ symbol: 'usdt', name: 'Other' })).to.deep.equal(['external token symbol usdt on 56 duplicates external token symbol USDT on 56']);
+    });
+
+    it('limits a symbol to printable ASCII without spaces', () => {
+      const Ajv = require('ajv');
+      const read = file => JSON.parse(fs.readFileSync(path.join(ROOT, file), 'utf8'));
+      const check = new Ajv({ allErrors: true, strict: false }).compile(read('schemas/external-tokens.schema.json'));
+      const list = read('registry/external-tokens.json');
+      expect(check(list), JSON.stringify(check.errors)).to.equal(true);
+      for (const symbol of ['US\u0414T', 'US DT', ' USDT', 'USDT\n', 'USDT\u200b']) {
+        expect(check({ ...list, tokens: [{ ...list.tokens[0], symbol }] }), JSON.stringify(symbol)).to.equal(false);
+        expect(check.errors.map(e => `${e.instancePath} ${e.keyword}`)).to.deep.equal(['/tokens/0/symbol pattern']);
+      }
+      expect(check({ ...list, tokens: [{ ...list.tokens[0], symbol: 'USDC.e' }] })).to.equal(true);
+    });
+  });
+});
