@@ -10,17 +10,15 @@ on:
     - cron: '29 6 * * *'
   workflow_dispatch:
 
+# Every run audits the newest main, whichever branch it was started from. So a
+# run that takes the place of a waiting one does the same work.
 concurrency:
-  # Per branch: only one run can wait, so a run on another branch, which the job
-  # below skips, must not take the place of a waiting one on main.
-  group: audit-${{ github.ref }}
+  group: audit
   cancel-in-progress: false
 
 jobs:
   audit:
     name: Audit main's dependencies
-    # A manual run on another branch must not change the issue, which is about main.
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -32,9 +30,10 @@ jobs:
         # actions/checkout@v7.0.1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          # The newest main, also when an old run is run again: runs wait for each
-          # other, so the issue always follows the newest audit.
-          ref: main
+          # Not the branch or commit that the run was started from, which is also
+          # an old one when a run is run again. Runs wait for each other, so the
+          # issue always follows the newest audit.
+          ref: refs/heads/main
           persist-credentials: false
 
       - name: Setup Node.js

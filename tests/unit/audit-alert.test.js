@@ -212,6 +212,30 @@ describe('audit alert (#151)', () => {
     expect(gh.calls()).to.deep.equal([COMMENT, PATCH]);
   });
 
+  it('names the issue that is open now each time it closes an old one, once per issue', async () => {
+    const gh = github();
+    await fail(gh, 'FAIL a');
+    await pass(gh);
+    await fail(gh, 'FAIL b');
+    const reopen = async () => { gh.issues[0].state = 'open'; gh.calls(); return fail(gh, 'FAIL b'); };
+    const pointers = () => gh.comments[8].map(c => /Duplicate of (#\d+)/.exec(c.body)?.[1]).filter(Boolean);
+    await reopen();
+    await reopen();
+    expect(pointers()).to.deep.equal(['#9']);
+
+    // #9 is over, and #10 follows the next outage. Closing #8 fails after the comment.
+    await pass(gh);
+    await fail(gh, 'FAIL b');
+    gh.broken = PATCH;
+    expect(await thrown(reopen())).to.include('502');
+    expect(pointers()).to.deep.equal(['#9', '#10']);
+    gh.broken = null;
+    expect(await reopen()).to.equal('#10 already says this. Closed as duplicates: #8.');
+    expect(gh.calls()).to.deep.equal([PATCH]);
+    expect(pointers()).to.deep.equal(['#9', '#10']);
+    expect(gh.issues.map(i => i.state)).to.deep.equal(['closed', 'closed', undefined]);
+  });
+
   it('stays quiet about a report with Windows line ends', async () => {
     const gh = github();
     await fail(gh, 'FAIL a\r\nFAIL b\r\n');
@@ -236,12 +260,13 @@ describe('audit workflow (#151)', function () {
   const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/audit.yml'), 'utf8').replace(/\r\n/g, '\n');
   const step = name => workflow.split('\n      - name: ').find(s => s.startsWith(`${name}\n`));
 
-  it('runs on main only, on its newest commit, one at a time, with no more rights than it needs', () => {
-    expect(workflow).to.include("\n    if: github.ref == 'refs/heads/main'\n");
-    // Per branch, so a run that the condition above skips cannot replace a waiting one on main.
-    expect(workflow).to.match(/\nconcurrency:\n(  #.*\n)*  group: audit-\$\{\{ github\.ref \}\}\n  cancel-in-progress: false\n/);
+  it('audits the newest main wherever it is started, one run at a time, with no more rights than it needs', () => {
+    // A run from main, Main, another branch or a tag does the same: nothing depends on the ref.
+    expect(workflow).to.not.match(/github\.(ref|sha|head_ref)|GITHUB_(REF|SHA|HEAD_REF)/);
+    expect(workflow.match(/^    if:/gm)).to.equal(null);
+    expect(workflow).to.include('\nconcurrency:\n  group: audit\n  cancel-in-progress: false\n');
     expect(workflow).to.include('\n    permissions:\n      contents: read\n      issues: write\n\n');
-    expect(step('Checkout code')).to.include('\n          ref: main\n          persist-credentials: false\n');
+    expect(step('Checkout code')).to.include('\n          ref: refs/heads/main\n          persist-credentials: false\n');
     expect(step('Audit dependencies')).to.not.include('GH_TOKEN');
     expect(step('Open or update the issue')).to.include('\n        if: failure()\n');
     // With no condition of its own a step runs only when every step before it passed.

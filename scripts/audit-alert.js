@@ -67,7 +67,7 @@ This issue closes by itself after the next audit of \`main\` that passes, whethe
   const current = resultIn(issue.body) === result && issue.body.replace(/\r\n/g, '\n').includes(report);
   if (!told) await api('POST', `/issues/${issue.number}/comments`, { body: `${heading(result)}\nThe audit's result changed:\n\n${report}\n\nRun: ${runUrl}` });
   if (!current) await api('PATCH', `/issues/${issue.number}`, { body });
-  for (const other of others) await close(api, other, 'duplicate', `Duplicate of #${issue.number}, which follows the audit.`, 'not_planned');
+  for (const other of others) await close(api, other, `duplicate:${issue.number}`, `Duplicate of #${issue.number}, which follows the audit.`, 'not_planned');
   return `${told && current ? `#${issue.number} already says this.` : `Updated #${issue.number}.`}${
     others.length ? ` Closed as duplicates: ${others.map(({ number }) => `#${number}`).join(', ')}.` : ''}`;
 }
