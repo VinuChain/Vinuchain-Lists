@@ -42,7 +42,7 @@
         "properties": {
           "chainId": { "$ref": "#/definitions/chainId" },
           "address": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
-          "symbol": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "symbol": { "description": "Printable ASCII without spaces.", "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[!-~]+$" },
           "name": { "description": "Printable ASCII without leading, trailing or double spaces.", "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[!-~]+( [!-~]+)*$" },
           "decimals": { "type": "integer", "minimum": 0, "maximum": 77 },
           "codeHash": { "type": "string", "pattern": "^0x[a-f0-9]{64}$" },
