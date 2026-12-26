@@ -3,6 +3,7 @@
  */
 const { expect } = require('chai');
 const { spawn, spawnSync } = require('child_process');
+const { createHash } = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -191,7 +192,12 @@ const answers = {
   },
 };
 JsonRpcProvider.prototype._send = async function (payload) {
-  if (!this._getConnection().url.includes('target.test')) throw new Error('the price RPC is down');
+  const { url } = this._getConnection();
+  if (url.includes('partial.test')) {
+    return [payload].flat().map(({ id, method }) => (method === 'eth_chainId' ? { id, result: '0xcf' } : { id, error: { code: -32000, message: 'no' } }));
+  }
+  if (url.includes('error-page.test')) throw new Error('server response 500 ' + url + ' ' + 'x'.repeat(5000));
+  if (!url.includes('target.test')) throw new Error('the price RPC is down');
   return [payload].flat().map(({ id, method, params }) => ({ id, result: answers[method](params) }));
 };`);
     });
@@ -205,10 +211,10 @@ JsonRpcProvider.prototype._send = async function (payload) {
     after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
     // `shell` runs first, in the same process that then becomes the script.
-    const start = (args, shell) => {
+    const start = (args, shell, extraEnv) => {
       const needed = /^(PATH|SYSTEMROOT|TEMP|TMP|TMPDIR|HOME|USERPROFILE)$/i;
       const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => needed.test(name)));
-      Object.assign(env, { VNS_ORACLE_RPC_URL: 'https://target.test', VNS_ORACLE_ALLOW_SINGLE_SOURCE: '1' });
+      Object.assign(env, { VNS_ORACLE_RPC_URL: 'https://target.test', VNS_ORACLE_ALLOW_SINGLE_SOURCE: '1' }, extraEnv);
       const node = [process.execPath, '-r', preload, 'scripts/vns-redeploy/packet.js', ...args];
       const [command, ...rest] = shell ? ['sh', '-c', `${shell}; exec "$@"`, 'sh', ...node] : node;
       const child = spawn(command, rest, { cwd: root, env });
@@ -229,6 +235,18 @@ JsonRpcProvider.prototype._send = async function (payload) {
       expect(packet.steps[0].code).to.equal('0x6000');
     });
 
+    for (const [host, reason] of [['partial.test', 'missing revert data'], ['error-page.test', 'server response 500 https://error-page.test xxx']]) {
+      it(`says why the pools gave no price, in short and without the key: ${host}`, async () => {
+        const { code, stderr } = await run([TEST_ACCOUNT, file], '', { VNS_PRICE_RPC_URL: `https://${host}/v2/a-key-of-16-or-more` });
+        expect(code, stderr).to.equal(0);
+        const start = 'No price from the VinuSwap pools, so nothing confirms the one from CoinGecko: ';
+        const line = stderr.split('\n').find((text) => text.startsWith(start + reason));
+        expect(line, stderr).to.have.lengthOf(start.length + 200);
+        expect(stderr).not.to.include('a-key-of-16-or-more');
+        expect(JSON.parse(fs.readFileSync(file, 'utf8')).price.source).to.equal('coingecko');
+      });
+    }
+
     it('fails when the packet can\'t be written', async () => {
       const { code, stderr } = await run([TEST_ACCOUNT, path.dirname(file)]);
       expect(code).to.equal(1);
@@ -245,16 +263,38 @@ JsonRpcProvider.prototype._send = async function (payload) {
         expect(code, stderr).to.equal(1);
         expect(stderr).to.include(error);
         if (!target) expect(fs.statSync(file).size).to.be.within(1, 8 * 1024); // it was cut short
+        expect(stderr.trim().split('\n').pop()).to.equal(target
+          ? 'No new packet was written.'
+          : `No new packet was written. ${file} is NOT a complete packet. Don't use it; build it again.`);
       });
     }
 
-    it('leaves an earlier packet alone when no new one can be built', async () => {
-      fs.writeFileSync(file, 'the packet in use');
+    it('leaves an earlier packet alone when no new one can be built, and says which one it is', async () => {
+      expect((await run([TEST_ACCOUNT, file])).code).to.equal(0);
+      const earlier = fs.readFileSync(file);
       const { code, stderr } = await run([admin, file]);
       expect(code).to.equal(1);
-      expect(stderr).to.include('must not be the admin');
-      expect(fs.readFileSync(file, 'utf8')).to.equal('the packet in use');
+      const hash = createHash('sha256').update(earlier).digest('hex');
+      expect(stderr.trim().split('\n')).to.deep.equal([
+        'The test account must not be the admin or the updater',
+        `No new packet was written. ${file} is from an EARLIER build: ${JSON.parse(earlier).builtAt}, block 7, SHA-256 ${hash}. Use it only if step 1 was already signed from it.`,
+      ]);
+      expect(fs.readFileSync(file).equals(earlier)).to.equal(true);
     });
+
+    for (const [name, content, leftover] of [
+      ['a file that was cut short', '{"builtAt": "2026', (f) => ` ${f} is NOT a complete packet. Don't use it; build it again.`],
+      ['another JSON file', '{"name": "x"}', (f) => ` ${f} is NOT a complete packet. Don't use it; build it again.`],
+      ['no file', null, () => ''],
+    ]) {
+      it(`says what a failed build leaves: ${name}`, async () => {
+        if (content) fs.writeFileSync(file, content);
+        const { code, stderr } = await run([admin, file]);
+        expect(code).to.equal(1);
+        expect(stderr.trim().split('\n').pop()).to.equal(`No new packet was written.${leftover(file)}`);
+        expect(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null).to.equal(content);
+      });
+    }
 
     it('asks for the file name, so that no packet is lost', async () => {
       const { code, stderr } = await run([TEST_ACCOUNT]);

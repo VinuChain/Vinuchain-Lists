@@ -213,7 +213,12 @@ async function buildPacket(account) {
   ]);
   if (pending !== firstNonce) throw new Error(`The admin has ${pending - firstNonce} pending transaction(s); wait for them`);
 
+  console.error('Reading the price. This can take 10 minutes if the price RPC doesn\'t answer');
   const price = await resolveVnsOraclePrice();
+  if (price.poolError) {
+    const reason = price.poolError.replace(/\s+/g, ' ').slice(0, 200); // an ethers error can quote a whole reply
+    console.error(`No price from the VinuSwap pools, so nothing confirms the one from CoinGecko: ${reason}`);
+  }
   assertRecordedLimits(price, deployment);
   const oldAnswer = BigInt(await provider.call({ to: OLD_ORACLE, data: abi.encodeFunctionData('latestStoredAnswer') }));
   assertPlausiblePrice(price, oldAnswer);
@@ -279,9 +284,29 @@ function serve(packetPath) {
   });
 }
 
-function fail(error) {
+function fail(error, leftover) {
   console.error(hideRpcUrl(error.message, RPC_URL)); // an ethers error can quote the URL, which can hold a key
+  if (leftover) console.error(leftover);
   exitWhenPrinted(1);
+}
+
+/** What a failed build leaves at `file`, so that nobody takes an earlier packet for a new one. */
+function describeLeftover(file) {
+  let body;
+  try {
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return 'No new packet was written.';
+    body = fs.readFileSync(file);
+  } catch (error) {
+    return `No new packet was written. The file that is already there can't be read: ${error.message}`;
+  }
+  let packet;
+  try {
+    packet = JSON.parse(body);
+  } catch { /* cut short, or something else */ }
+  if (!packet?.builtAt) return `No new packet was written. ${file} is NOT a complete packet. Don't use it; build it again.`;
+  // Not deleted: after step 1 is signed, it can't be built again.
+  const hash = createHash('sha256').update(body).digest('hex');
+  return `No new packet was written. ${file} is from an EARLIER build: ${packet.builtAt}, block ${packet.block}, SHA-256 ${hash}. Use it only if step 1 was already signed from it.`;
 }
 
 if (require.main === module) {
@@ -300,7 +325,7 @@ if (require.main === module) {
       // Not through stdout: ethers prints there too, and Node ignores a write to a redirected file that is cut short.
       fs.writeFileSync(process.argv[3], `${JSON.stringify(packet, null, 2)}\n`);
       exitWhenPrinted(0); // ethers would go on asking a price RPC that stopped answering
-    }).catch(fail);
+    }).catch((error) => fail(error, describeLeftover(process.argv[3])));
   }
 }
 
