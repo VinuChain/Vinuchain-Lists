@@ -62,6 +62,7 @@
  */
 
 const { EXIT_CODES } = require('./utils/constants');
+const { exitWhenPrinted } = require('./utils/exit');
 const { loadRegistry, ROOT } = require('./package/load-registry');
 const {
   checkRegistry, checkRegistryLive, checkExplorersLive, checkExternalTokensLive, checkSchemas,
@@ -81,11 +82,11 @@ async function main() {
   if (errors.length) {
     errors.forEach(e => console.error(`FAIL ${e}`));
     console.error(`\n${errors.length} off-chain package check(s) failed.`);
-    process.exit(EXIT_CODES.VALIDATION_ERROR);
+    return exitWhenPrinted(EXIT_CODES.VALIDATION_ERROR);
   }
   console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles, explorer API bases, native logo, apps, labels, VinuSwap pools and init code hashes, tokens on other chains).');
 
-  if (!live) return;
+  if (!live) return exitWhenPrinted(EXIT_CODES.SUCCESS);
   console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207) and testnet (206):');
   const liveModel = loadRegistry(ROOT);
   const warn = line => console.warn(`WARN ${line}`);
@@ -109,9 +110,10 @@ async function main() {
   if (liveErrors.length) {
     liveErrors.forEach(e => console.error(`FAIL ${e}`));
     console.error(`\n${liveErrors.length} live package check(s) failed.`);
-    process.exit(EXIT_CODES.VALIDATION_ERROR);
+    return exitWhenPrinted(EXIT_CODES.VALIDATION_ERROR);
   }
   console.log('\nLive package checks passed.');
+  exitWhenPrinted(EXIT_CODES.SUCCESS);
 }
 
 main().catch(e => {
@@ -123,5 +125,5 @@ main().catch(e => {
   // skipped (Opus review of #131, R4 4), and so were the external-chain tokens, which come last.
   if (e.externalTokens) console.error('The external-chain token check did not finish.');
   else if (e.checking) console.error('Every live check after that one did not run, on either chain, and the external-chain tokens were not checked.');
-  process.exit(EXIT_CODES.FATAL_ERROR);
+  exitWhenPrinted(EXIT_CODES.FATAL_ERROR);
 });

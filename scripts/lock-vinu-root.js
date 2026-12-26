@@ -23,6 +23,7 @@ const path = require('node:path');
 const { Contract, JsonRpcProvider } = require('ethers');
 const { rpcOrigin, hideRpcUrl } = require('./utils/rpc-origin');
 const { walletFromKey } = require('./utils/wallet-from-key');
+const { exitWhenPrinted } = require('./utils/exit');
 
 const RPC_URL =
   process.env.VNS_ORACLE_RPC_URL ||
@@ -153,5 +154,5 @@ async function main() {
 
 main().catch((err) => {
   log('error', err.message, { stack: err.stack });
-  process.exit(1);
+  exitWhenPrinted(1);
 });

@@ -22,6 +22,7 @@
 const path = require('path');
 
 const { EXIT_CODES } = require('./utils/constants');
+const { exitWhenPrinted } = require('./utils/exit');
 const { loadTokens, loadContracts, changesSince } = require('./utils/registry-rows');
 const { collectUnchecked } = require('./utils/unchecked');
 const { runOnchainChecks } = require('./validators/onchain-validator');
@@ -56,21 +57,21 @@ async function main() {
 
   if (errors > 0) {
     console.error(`\n❌ On-chain validation failed with ${errors} error(s)\n`);
-    process.exit(EXIT_CODES.VALIDATION_ERROR);
+    return exitWhenPrinted(EXIT_CODES.VALIDATION_ERROR);
   }
   if (warnings > 0) {
     console.warn(`\n⚠️  On-chain validation passed with ${warnings} warning(s)\n`);
-    process.exit(EXIT_CODES.SUCCESS);
+    return exitWhenPrinted(EXIT_CODES.SUCCESS);
   }
   console.log('\n✅ All on-chain checks passed!\n');
-  process.exit(EXIT_CODES.SUCCESS);
+  exitWhenPrinted(EXIT_CODES.SUCCESS);
 }
 
 if (require.main === module) {
   main().catch(e => {
     console.error(`\nFATAL ERROR: ${e.message}`);
     if (e.stack) console.error(e.stack);
-    process.exit(EXIT_CODES.FATAL_ERROR);
+    exitWhenPrinted(EXIT_CODES.FATAL_ERROR);
   });
 }
 

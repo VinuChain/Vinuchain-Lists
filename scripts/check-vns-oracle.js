@@ -12,6 +12,7 @@ const {
   writeRunSummary,
 } = require('./update-vns-oracle');
 const { rpcOrigin } = require('./utils/rpc-origin');
+const { exitWhenPrinted } = require('./utils/exit');
 
 // From the deployment record, so that a redeploy moves the check (and the watch)
 // to the new oracle.
@@ -287,25 +288,25 @@ async function main() {
   if (report.ok) {
     logger.info('oracle health check passed', report);
   } else {
+    process.exitCode = 1;
     logger.error('oracle health check failed', report);
     writeRunSummary(`### The oracle needs attention\n\n${report.errors.join('\n\n')}`);
     if (WATCH && process.env.GITHUB_OUTPUT) {
       fs.appendFileSync(process.env.GITHUB_OUTPUT, `reason=${alertReason(report)}\n`);
     }
-    process.exitCode = 1;
   }
 }
 
 if (require.main === module) {
   main().catch((error) => {
+    process.exitCode = 1;
     const message = error instanceof Error ? error.message : String(error);
     logger.error('oracle health check errored', { error: message });
     writeRunSummary(`### The oracle could not be checked\n\n${message}`);
-    process.exitCode = 1;
   }).finally(() => {
     // As in update-vns-oracle.js: don't let an RPC that stopped answering keep a
     // finished check alive.
-    setTimeout(() => process.exit(), 1000).unref();
+    exitWhenPrinted(process.exitCode);
   });
 }
 

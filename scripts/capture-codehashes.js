@@ -40,6 +40,7 @@ const { keccak256 } = require('ethers');
 
 const { EXIT_CODES, TESTNET_CHAIN_ID } = require('./utils/constants');
 const { safeReadJSON } = require('./utils/safe-json');
+const { exitWhenPrinted } = require('./utils/exit');
 const {
   resolveCheckedRpc,
   isOutage,
@@ -182,7 +183,7 @@ async function main() {
           ? `\n❌ Chain ${chainId} RPC refused the request; nothing was captured: ${e.message}`
           : `\n❌ Chain ${chainId} RPC unreachable and not tolerated: ${e.message}`
       );
-      process.exit(EXIT_CODES.VALIDATION_ERROR);
+      return exitWhenPrinted(EXIT_CODES.VALIDATION_ERROR);
     }
   }
 
@@ -310,17 +311,14 @@ async function main() {
 
   // A conflict on a verified-correct entry is a loud signal: either the code
   // legitimately changed or the address was swapped. Exit non-zero so CI catches it.
-  if (conflicts.length || incomplete) {
-    process.exit(EXIT_CODES.VALIDATION_ERROR);
-  }
-  process.exit(EXIT_CODES.SUCCESS);
+  exitWhenPrinted(conflicts.length || incomplete ? EXIT_CODES.VALIDATION_ERROR : EXIT_CODES.SUCCESS);
 }
 
 if (require.main === module) {
   main().catch(e => {
     console.error(`\nFATAL ERROR: ${e.message}`);
     if (e.stack) console.error(e.stack);
-    process.exit(EXIT_CODES.FATAL_ERROR);
+    exitWhenPrinted(EXIT_CODES.FATAL_ERROR);
   });
 }
 
