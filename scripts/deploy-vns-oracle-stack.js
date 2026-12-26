@@ -7,7 +7,7 @@ const {
   Contract,
   ContractFactory,
   JsonRpcProvider,
-  Wallet,
+  VoidSigner,
   formatEther,
   keccak256,
 } = require('ethers');
@@ -607,9 +607,7 @@ async function main() {
   const info = readJson(INFO_PATH);
   const provider = new JsonRpcProvider(RPC_URL);
   // Before the first RPC call, so that a malformed key stops the run at once.
-  const signer = PRIVATE_KEY
-    ? walletFromKey('The deployer key', PRIVATE_KEY, provider)
-    : Wallet.createRandom();
+  const wallet = PRIVATE_KEY ? walletFromKey('The deployer key', PRIVATE_KEY, provider) : null;
   const targetChainId = await assertChain(provider, EXPECTED_CHAIN_ID, 'target oracle');
   const price = await resolveVnsOraclePrice();
   const answer = toOracleAnswer(price.usd);
@@ -682,11 +680,14 @@ async function main() {
     throw new Error('Set VNS_DEPLOYER_PRIVATE_KEY, VNS_ORACLE_PRIVATE_KEY, or PRIVATE_TEST');
   }
 
+  const baseRegistrar = deployment.contracts.VNSBaseRegistrar.address;
+  // A dry run without a key plans for the owner on chain. A VoidSigner can read but not sign.
+  const signer = wallet
+    || new VoidSigner(await new Contract(baseRegistrar, ABIS.BaseRegistrar, provider).owner(), provider);
   const deployer = await signer.getAddress();
   const balance = PRIVATE_KEY ? await provider.getBalance(deployer) : 0n;
 
   const oldController = deployment.contracts.VNSRegistrarController.address;
-  const baseRegistrar = deployment.contracts.VNSBaseRegistrar.address;
   const nameWrapper = deployment.contracts.NameWrapper.address;
   const reverseRegistrar = deployment.contracts.ReverseRegistrar.address;
   const defaultReverseRegistrar = deployment.contracts.DefaultReverseRegistrar.address;
