@@ -7,7 +7,7 @@
  * advisories (or none at all), 1 another advisory, an accepted one whose affected range changed
  * (a fix may be out), or one the audit no longer reports (a stale record, or an audit that missed
  * the dev dependencies), 2 `npm audit` gave no usable report or counted no dependencies. CI runs
- * it in validate.yml.
+ * it in validate.yml, and every day on main in audit.yml.
  *
  *   npm run audit:check
  */

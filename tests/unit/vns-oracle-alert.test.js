@@ -78,10 +78,21 @@ describe('VNS oracle failure alert (#161)', () => {
       alert({ number: 3, body: MARKER.replace('206', '207') }),
       alert({ number: 4, pull_request: {} }),
       alert({ number: 5 }),
+      alert({ number: 6, body: `<!-- another alert -->\n${MARKER}` }),
     ]);
     expect(await reportSuccess({ api: gh.api, runUrl: 'RUN' })).to.equal('Closed #5.');
     expect(gh.writes).to.deep.equal(['POST /issues/5/comments', 'PATCH /issues/5']);
     expect(await reportSuccess({ api: github([]).api, runUrl: 'RUN' })).to.equal(null);
+  });
+
+  it('finds its issue behind more than 100 newer ones', async () => {
+    const issues = [...Array.from({ length: 100 }, () => alert({ body: 'other' })), alert({ number: 5 })];
+    const gh = github(issues);
+    const api = async (method, url, body) => {
+      const all = await gh.api(method, url, body);
+      return method === 'GET' ? all.slice(100 * (new URL(url, 'https://github.example').searchParams.get('page') - 1)).slice(0, 100) : all;
+    };
+    expect(await reportSuccess({ api, runUrl: 'RUN' })).to.equal('Closed #5.');
   });
 
   it('cannot change the result of the run it reports on', () => {

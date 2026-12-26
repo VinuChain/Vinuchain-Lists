@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is a warning, or an error when every failure is a JSON-RPC error that is not a rate limit, or
   when the pull request adds or edits the unread row; a failed execution such as a revert, an
   invalid opcode or out of gas is an error on that token).
+- A new workflow, `audit.yml`, runs `npm run audit:check` on `main` every day. While it fails, it keeps
+  one issue open with the result, and closes it after the next scheduled or manual run that passes (#151).
 - `@vinu/registry` package: typed, tree-shakeable ESM (`lib/*.mjs` + `.d.mts`) generated
   from the JSON sources by `npm run build`. Exports chain metadata, verified tokens with
   status, the token blacklist, contract addresses per product and generation, `as const`
