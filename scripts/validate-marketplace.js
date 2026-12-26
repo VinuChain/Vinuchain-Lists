@@ -154,8 +154,10 @@ function main() {
     exitWhenPrinted(1);
   } else if (warnings > 0) {
     process.stdout.write(`\nPASSED with ${warnings} warning(s)\n`);
+    exitWhenPrinted(0);
   } else {
     process.stdout.write('\nAll marketplace validations passed.\n');
+    exitWhenPrinted(0);
   }
 }
 

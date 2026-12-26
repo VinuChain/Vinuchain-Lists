@@ -4,8 +4,8 @@
  * errors could lose its last ones (#204). The exit itself stays, so an open socket or timer cannot
  * keep a finished script alive.
  *
- * A reader that has gone away does not change the exit code, and one that takes nothing more is
- * given up on after `giveUpMs`.
+ * A reader that has gone away does not change the exit code. Nobody is waited for longer than
+ * `giveUpMs`: whatever has not been taken by then is dropped, also from a reader still reading.
  *
  * It returns before the process ends: the caller must stop there.
  */

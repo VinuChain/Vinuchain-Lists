@@ -86,7 +86,7 @@ async function main() {
   }
   console.log('Off-chain package checks passed (schemas, checksums, duplicates, ABIs, VinuSwap roles, explorer API bases, native logo, apps, labels, VinuSwap pools and init code hashes, tokens on other chains).');
 
-  if (!live) return;
+  if (!live) return exitWhenPrinted(EXIT_CODES.SUCCESS);
   console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207) and testnet (206):');
   const liveModel = loadRegistry(ROOT);
   const warn = line => console.warn(`WARN ${line}`);
@@ -113,6 +113,7 @@ async function main() {
     return exitWhenPrinted(EXIT_CODES.VALIDATION_ERROR);
   }
   console.log('\nLive package checks passed.');
+  exitWhenPrinted(EXIT_CODES.SUCCESS);
 }
 
 main().catch(e => {

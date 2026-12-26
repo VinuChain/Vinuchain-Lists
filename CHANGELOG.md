@@ -193,9 +193,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The check scripts (`validate`, `validate:onchain`, `validate:package`, `validate:marketplace`,
-  `audit:check`, `capture:codehashes`) no longer lose the end of a long output when whatever reads it
-  is slow: they exit once all of it has been handed over. Exit codes are unchanged (#204).
+- The check and build scripts (`validate`, `validate:onchain`, `validate:package`,
+  `validate:marketplace`, `audit:check`, `capture:codehashes`, `build` and the token list and
+  marketplace builds) wait up to 30 seconds for whatever reads their output before they exit, so a
+  slow reader no longer loses the last errors. Exit codes are unchanged (#204).
 - A testnet RPC still rate-limited after the retries now fails `validate:onchain` and
   `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
   (issue #167). A rate limit is HTTP 429, or a JSON-RPC error with code -32005 or 429 or a message

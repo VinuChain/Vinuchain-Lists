@@ -100,8 +100,8 @@ function loadCollisionAllowlist() {
 
 const collisionAllowlist = loadCollisionAllowlist();
 
-// Stops the validation with the exit code of a failed check, not of a crash.
-const ceiling = message => Object.assign(new Error(message), { exitCode: EXIT_CODES.VALIDATION_ERROR });
+// Stops the validation as a failed check (exit code 1). Any other error is fatal (2).
+class CeilingError extends Error {}
 
 /**
  * Validate all tokens in the repository
@@ -141,7 +141,7 @@ function validateTokens(tokensDir) {
   // tree. If this fires, the registry has grown past its safety ceiling and the
   // bound in scripts/utils/constants.js should be raised deliberately.
   if (tokenDirs.length > MAX_TOKENS) {
-    throw ceiling(
+    throw new CeilingError(
       `Token count ${tokenDirs.length} exceeds the validation safety ceiling ` +
       `(MAX_TOKENS=${MAX_TOKENS}). This is a DoS bound on whole-repo validation, ` +
       'not a per-PR limit; raise MAX_TOKENS in scripts/utils/constants.js if the ' +
@@ -388,7 +388,7 @@ function validateContracts(contractsDir) {
   // DoS bound on whole-repo validation. See the MAX_TOKENS note above — this
   // is a safety ceiling, not a per-PR batch limit.
   if (projectDirs.length > MAX_PROJECTS) {
-    throw ceiling(
+    throw new CeilingError(
       `Project count ${projectDirs.length} exceeds the validation safety ceiling ` +
       `(MAX_PROJECTS=${MAX_PROJECTS}). Raise MAX_PROJECTS in scripts/utils/constants.js ` +
       'if the registry has legitimately grown this large.'
@@ -580,7 +580,7 @@ if (require.main === module) {
     logger.error(`FATAL ERROR: ${e.message}`);
     // The logger strips newlines, so that a value cannot forge a log line.
     e.stack.split('\n').forEach(line => logger.debug(line));
-    exitWhenPrinted(e.exitCode ?? EXIT_CODES.FATAL_ERROR);
+    exitWhenPrinted(e instanceof CeilingError ? EXIT_CODES.VALIDATION_ERROR : EXIT_CODES.FATAL_ERROR);
   }
 }
 

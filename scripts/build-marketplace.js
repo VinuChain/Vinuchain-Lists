@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { safeReadJSON } = require('./utils/safe-json');
+const { exitWhenPrinted } = require('./utils/exit');
 
 const CONTRACTS_DIR = path.join(__dirname, '../contracts');
 
@@ -145,7 +146,7 @@ if (require.main === module) {
     main();
   } catch (e) {
     process.stderr.write(`FATAL: ${e.message}\n`);
-    process.exit(1);
+    exitWhenPrinted(1);
   }
 }
 

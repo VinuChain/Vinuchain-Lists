@@ -17,13 +17,19 @@ describe('what a script printed before it exits (#204)', function () {
 
   // A script that a failed test left running would keep mocha alive too.
   let child;
-  const start = (...args) => { child = spawn(process.execPath, args, { cwd: ROOT }); return child; };
-  afterEach(() => child.kill('SIGKILL'));
+  const start = (...args) => {
+    const env = { ...process.env };
+    for (const name of ['REGISTRY_BASE', 'GITHUB_ACTIONS', 'GITHUB_OUTPUT', 'LOG_FORMAT', 'DEBUG']) delete env[name];
+    child = spawn(process.execPath, args, { cwd: ROOT, env });
+    return child;
+  };
+  let waiting;
+  afterEach(() => { clearInterval(waiting); child.kill('SIGKILL'); });
 
   // Runs `args` after the code in `preload`, and starts to read only when the script has printed
   // everything: when it has ended, or waits for its reader (exit.js's empty write, which `done`
-  // marks), or after 3 seconds. On Windows a write to a pipe waits for its reader, so nothing was
-  // ever lost there, and the reader starts at once.
+  // marks). If neither comes, the reader was not late, and the test fails. On Windows a write to a
+  // pipe waits for its reader, so nothing was ever lost there, and the reader starts at once.
   let files = 0;
   const readLate = (preload, ...args) => new Promise((resolve, reject) => {
     const file = path.join(dir, `${files++}.js`);
@@ -43,8 +49,8 @@ ${preload}`);
       reading = true;
       for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', text => { out[name] += text; });
     };
-    const latest = Date.now() + (process.platform === 'win32' ? 0 : 3000);
-    const waiting = setInterval(() => { if (fs.existsSync(done) || Date.now() >= latest) read(); }, 20);
+    waiting = setInterval(() => { if (process.platform === 'win32' || fs.existsSync(done)) read(); }, 20);
+    setTimeout(() => { if (!reading) reject(new Error('the script neither ended nor waited for its reader')); }, 20_000).unref();
     child.once('exit', read).once('error', reject).once('close', code => resolve({ code, ...out }));
   });
 
@@ -54,29 +60,44 @@ ${preload}`);
     stub(PV, 'checkRegistryLive', 'async () => []'), stub(PV, 'checkExplorersLive', 'async () => []'),
     stub(PV, 'checkExternalTokensLive', external),
   ].join('\n');
-  for (const [name, script, code, preload, ...args] of [
-    ['validate-package', 'validate-package.js', 1, stub(PV, 'checkRegistry', `() => [${LONG}]`)],
-    ['validate-package --live', 'validate-package.js', 1, live(`async () => [${LONG}]`), '--live'],
-    ['validate-package --live, stopped by an exception', 'validate-package.js', 2, live(`async () => { throw new Error(${LONG}); }`), '--live'],
-    ['validate-onchain', 'validate-onchain.js', 1, stub('validators/onchain-validator.js', 'runOnchainChecks', `async () => { console.error(${LONG}); return { errors: 1, warnings: 0, skippedChains: [] }; }`)],
-    ['validate-onchain, warnings only', 'validate-onchain.js', 0, stub('validators/onchain-validator.js', 'runOnchainChecks', `async () => { console.error(${LONG}); return { errors: 0, warnings: 1, skippedChains: [] }; }`)],
-    ['validate-onchain, all good', 'validate-onchain.js', 0, stub('validators/onchain-validator.js', 'runOnchainChecks', `async () => { console.error(${LONG}); return { errors: 0, warnings: 0, skippedChains: [] }; }`)],
-    ['validate-onchain, stopped by an exception', 'validate-onchain.js', 2, stub('validators/onchain-validator.js', 'runOnchainChecks', `async () => { throw new Error(${LONG}); }`)],
-    ['validate', 'validate.js', 1, `${stub(PV, 'checkSchemas', "() => ['bad']")} console.error(${LONG});`],
-    ['validate, no errors', 'validate.js', 0, `console.error(${LONG});`],
-    ['validate, too many tokens', 'validate.js', 1, `${stub('utils/constants.js', 'MAX_TOKENS', '0')} console.error(${LONG});`],
-    ['validate, too many projects', 'validate.js', 1, `${stub('utils/constants.js', 'MAX_PROJECTS', '0')} console.error(${LONG});`],
-    ['validate, stopped by an exception', 'validate.js', 2, `${stub(PV, 'checkSchemas', "() => { throw new Error('boom'); }")} console.error(${LONG});`],
-    ['validate-marketplace', 'validate-marketplace.js', 1, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG.replace('2e6', '2e5')}); }`)],
-    ['validate-marketplace, no contracts folder', 'validate-marketplace.js', 1, `process.stderr.write(${LONG});`, 'no-such-folder'],
-    ['check-audit', 'check-audit.js', 2, `require('child_process').spawnSync = () => ({ error: new Error(${LONG}) });`],
-    ['capture-codehashes, an RPC that refuses', 'capture-codehashes.js', 1, stub('validators/onchain-validator.js', 'resolveCheckedRpc', `async () => { throw Object.assign(new Error(${LONG}), { refused: true }); }`)],
-    ['capture-codehashes, stopped by an exception', 'capture-codehashes.js', 2, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG}); }`)],
+  const onchain = body => stub('validators/onchain-validator.js', 'runOnchainChecks', `async () => { ${body} }`);
+  // On both outputs, so the script's last line is behind it whichever one it goes to.
+  const print = `console.log(${LONG}); console.error(${LONG});`;
+  const counts = (errors, warnings) => onchain(`${print} return { errors: ${errors}, warnings: ${warnings}, skippedChains: [] };`);
+  // The last thing each script prints, at the very end of the output it goes to.
+  const STACK = /\n\s+at .+\n$/;
+  for (const [name, script, code, stream, last, preload, ...args] of [
+    ['validate-package, failed', 'validate-package.js', 1, 'stderr', /\n1 off-chain package check\(s\) failed\.\n$/, stub(PV, 'checkRegistry', `() => [${LONG}]`)],
+    ['validate-package, passed', 'validate-package.js', 0, 'stdout', /Off-chain package checks passed .*\n$/, print],
+    ['validate-package --live, failed', 'validate-package.js', 1, 'stderr', /\n1 live package check\(s\) failed\.\n$/, live(`async () => [${LONG}]`), '--live'],
+    ['validate-package --live, passed', 'validate-package.js', 0, 'stdout', /\nLive package checks passed\.\n$/, live(`async () => { ${print} return []; }`), '--live'],
+    ['validate-package --live, stopped by an exception', 'validate-package.js', 2, 'stderr', /\nThe external-chain token check did not finish\.\n$/, live(`async () => { throw new Error(${LONG}); }`), '--live'],
+    ['validate-onchain, failed', 'validate-onchain.js', 1, 'stderr', /failed with 1 error\(s\)\n\n$/, counts(1, 0)],
+    ['validate-onchain, warnings only', 'validate-onchain.js', 0, 'stderr', /passed with 1 warning\(s\)\n\n$/, counts(0, 1)],
+    ['validate-onchain, passed', 'validate-onchain.js', 0, 'stdout', /All on-chain checks passed!\n\n$/, counts(0, 0)],
+    ['validate-onchain, stopped by an exception', 'validate-onchain.js', 2, 'stderr', STACK, onchain(`throw new Error(${LONG});`)],
+    ['validate, failed', 'validate.js', 1, 'stdout', /Validation failed with \d+ error\(s\)\x1b\[0m\n$/, `${stub(PV, 'checkSchemas', "() => ['bad']")} ${print}`],
+    ['validate, passed', 'validate.js', 0, 'stdout', /(Validation passed with \d+ warning\(s\)|All validations passed!)\x1b\[0m\n$/, print],
+    ['validate, too many tokens', 'validate.js', 1, 'stdout', /Token count \d+ exceeds the validation safety ceiling .*\n$/, `${stub('utils/constants.js', 'MAX_TOKENS', '0')} ${print}`],
+    ['validate, too many projects', 'validate.js', 1, 'stdout', /Project count \d+ exceeds the validation safety ceiling .*\n$/, `${stub('utils/constants.js', 'MAX_PROJECTS', '0')} ${print}`],
+    ['validate, stopped by an exception that names an exit code', 'validate.js', 2, 'stdout', /FATAL ERROR: boom\x1b\[0m\n$/, `${stub(PV, 'checkSchemas', "() => { throw Object.assign(new Error('boom'), { exitCode: 0 }); }")} ${print}`],
+    ['validate-marketplace, failed', 'validate-marketplace.js', 1, 'stderr', /\nFAILED: \d+ error\(s\), 0 warning\(s\)\n$/, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error('x'.repeat(2e5) + ' the end'); }`)],
+    ['validate-marketplace, passed', 'validate-marketplace.js', 0, 'stdout', /\nAll marketplace validations passed\.\n$|\nPASSED with \d+ warning\(s\)\n$/, print],
+    ['validate-marketplace, no contracts folder', 'validate-marketplace.js', 1, 'stderr', /FATAL: contracts directory not found: no-such-folder\n$/, print, 'no-such-folder'],
+    ['check-audit', 'check-audit.js', 2, 'stderr', / the end[^\n]*\n$/, `require('child_process').spawnSync = () => ({ error: new Error(${LONG}) });`],
+    ['capture-codehashes, an RPC that refuses', 'capture-codehashes.js', 1, 'stderr', / the end\n$/, stub('validators/onchain-validator.js', 'resolveCheckedRpc', `async () => { throw Object.assign(new Error(${LONG}), { refused: true }); }`)],
+    ['capture-codehashes, stopped by an exception', 'capture-codehashes.js', 2, 'stderr', STACK, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG}); }`)],
+    ['build-package', 'package/build-package.js', 1, 'stderr', / the end\n$/, stub(PV, 'checkRegistry', `() => ['first', ${LONG}]`)],
+    ['build-tokenlist', 'build-tokenlist.js', 1, 'stderr', / the end\n$/, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG}); }`)],
+    ['build-marketplace', 'build-marketplace.js', 1, 'stderr', / the end\n$/, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG}); }`)],
   ]) {
     it(`${name}: a late reader gets all of it, and exit code ${code}`, async () => {
       const result = await readLate(preload, path.join(ROOT, 'scripts', script), ...args);
-      expect(result.code, result.stderr.slice(-500)).to.equal(code);
-      expect(result.stderr.includes(' the end'), 'the end of the long line').to.equal(true);
+      const text = result[stream];
+      expect(result.code, text.slice(-500)).to.equal(code);
+      expect(text.slice(-1000)).to.match(last);
+      const failed = /\nFAILED: (\d+) error/.exec(result.stderr);
+      expect(result.stderr.split(' the end').length - 1).to.be.at.least(failed ? Number(failed[1]) : 1);
     });
   }
 
@@ -106,6 +127,15 @@ require(${at('utils/exit.js')}).exitWhenPrinted(3);`);
       expect([code, length]).to.deep.equal([2, 2_000_008]);
     });
   }
+
+  it('passes a check whose reader has gone away', async () => {
+    start(path.join(ROOT, 'scripts', 'validate-marketplace.js'));
+    child.stdout.destroy();
+    let errors = '';
+    child.stderr.setEncoding('utf8').on('data', text => { errors += text; });
+    const code = await new Promise(resolve => { child.once('close', resolve); });
+    expect(code, errors).to.equal(0);
+  });
 
   it('gives up on a reader that never reads, with the same exit code', async function () {
     if (process.platform === 'win32') this.skip(); // the write itself waits there
