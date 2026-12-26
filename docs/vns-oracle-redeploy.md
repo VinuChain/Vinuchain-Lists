@@ -10,7 +10,7 @@ The namespace admin `0x9214C638e240eda8D47AAc4A01C57b08C10fcdCd` signs **13 tran
 - [x] #159 is merged, so the price update is scheduled every hour instead of every four.
 - [x] #162 is merged, so a price move of more than 20% no longer stops scheduled updates (#161).
 - [ ] The failure alert is proven end to end. The `VNS_ORACLE_ALERT_ASSIGNEE` repository variable is set. A run of `vns-oracle-update` on `main` with `test_alert` opens an issue assigned to that account, the owner confirms that the notification arrived, and the next successful update closes the issue.
-- [ ] The hourly watch (#164) is merged and has completed a scheduled run, so that somebody is also told when no update runs at all.
+- [x] The hourly watch (#164) is merged and has completed a [scheduled run](https://github.com/VinuChain/Vinuchain-Lists/actions/runs/51865189460), so that somebody is also told when no update runs at all.
 - [ ] The VNS app no longer passes resolver data when it registers a name, and that version is live. Until then, every registration from the site reverts, on the new controller too, because the resolver trusts only the legacy controller (#132).
 - [ ] The VNS app's address change is reviewed and ready. Its maintainers need at least 24 hours' notice of the date.
 - [ ] The [test account](#prepare-the-test-account-owner-before-t) exists and holds at least 2,000 VC on chain 206.
@@ -43,7 +43,7 @@ The total is about 5.32 million gas. At the live gas price of 41 gwei (25 Decemb
 No script or agent needs the private key. `packet.js` builds unsigned transactions, and a local page passes them to the owner's browser wallet one at a time. Run both from a checkout of this pull request's branch, and keep that checkout and `packet.json` until the redeploy is finished: `main` doesn't have these files before the merge, and a rollback removes them again.
 
 ```sh
-node scripts/vns-redeploy/packet.js <test account> > packet.json
+node scripts/vns-redeploy/packet.js <test account> packet.json
 node scripts/vns-redeploy/packet.js --serve packet.json
 ```
 
@@ -85,6 +85,7 @@ This shows that the owner's wallet can handle the page. **Nothing is signed.**
 4. In the wallet, check that the network is chain **206**, the account is the admin address above, and the request deploys a contract, so it names no recipient. Check that the data starts and ends like the data on the page. The address where the new contract is expected is on the page, not in the wallet.
 5. **Press Reject.** The page says that it stopped. Nothing was sent, and the admin's nonce is still 45.
 6. Open `http://127.0.0.1:8129/#test-name`, switch the wallet to the test account and choose **Connect wallet**. The right answer is "Stopped: Steps 1 to 9 of the redeploy come first". If the page says that the wallet is on the admin account, connect the test account to the page in the wallet as well, and check again. Then switch back to the admin account.
+7. Tell the agent that you are done. The agent stops the page (Ctrl+C in its terminal) and you close its tabs, so that nobody signs from this packet at T. A second page can't start while this one runs.
 
 **If you press Confirm by mistake:** sign nothing else, and tell the agent. Step 1 is then on the chain: it created the new oracle, which nothing uses yet, so registrations carry on as before and there is nothing to undo. The addresses stay right too. Keep that `packet.json`, because it can't be built again after step 1. Serve it only from a checkout of the commit it was built from: a later version of the code may refuse it. At T, use the same file instead of building a new one, and sign from step 2. T is then the time step 2 is mined. Until then, send nothing else from the admin account. By then the new oracle's starting price will have expired. That is harmless: the VNS app moves only after the first update, and an expired oracle still accepts one. If the price has moved by more than 20% by then, that first update needs `step_recovery`.
 
@@ -103,7 +104,7 @@ This shows that the owner's wallet can handle the page. **Nothing is signed.**
 | T | Owner | Sign steps 1–4 | The page finds the expected code at each address | **Stop. Nothing uses the new contracts yet**, so there is nothing to undo |
 | T + 10 min | Owner | Sign step 5 | `owner()` on the new oracle is the updater | Stop. If the address is wrong, deploy again: the transfer is one-step and can't be undone by the admin |
 | T + 15 min | Owner | Sign steps 6–9 | `controllers(new)` is true on all four | If a step reverted, find out why and sign it again. If it can't work, [roll back](#rollback) |
-| T + 20 min | Agent | [Fill in the deployment record](#fill-in-the-deployment-record) in the follow-up pull request. Run `npm run validate:package:live` | No `FILL-AFTER-RUN` is left. The On-chain Cross-check runs again and is **green**. The reviewer confirms that nothing else changed. Don't merge before that | Fix the record; the chain needs no change |
+| T + 20 min | Agent | [Fill in the deployment record](#fill-in-the-deployment-record) in the follow-up pull request. Run `npm run validate:package:live` | No `FILL-AFTER-RUN` is left. The On-chain Cross-check runs again and is **green**. The reviewer confirms that nothing else changed. Don't merge before that | If a message says to re-run the check, an RPC didn't answer: run the job again. Otherwise fix the record; the chain needs no change |
 | T + 45 min | Agent, with the owner's OK | [Merge the follow-up pull request](#why-the-merge-comes-before-the-first-update). Then run `vns-oracle-update` by hand on `main`, in `send` mode | The new oracle's `updatedAt()` moves, and `npm run vns:oracle:check` passes | If the run stops because the VinuSwap pools can't be read or don't agree, run it again with `allow_single_source`: scheduled runs on testnet always allow that. If it still fails, [go back to the old oracle](#go-back-to-the-old-oracle). The old controller works all along, because the old oracle's price lasts 24 h after its last update. Then fix the cause, and [merge again](#go-back-to-the-old-oracle) before T + 8 h |
 | T + 1 h | Agent | Merge the VNS app change | The app quotes from the new controller | Revert the VNS app change. The old controller still works |
 | T + 1 h | Owner, with the **test account** | Open `#test-name`, choose the test account in the wallet, and sign the 2 steps. The second one opens a minute after the first and closes after 24 hours; then the page asks for the first one again | The page says that both steps are done. Then switch the wallet back to the admin account | Revert the VNS app change, and find out why. The old controller still works |
@@ -144,6 +145,7 @@ After the merge, everything on `main` works on the new oracle: the hourly update
 
 - **Step 1 was confirmed early by mistake:** the alert can come right after the merge. It says that the price has expired and that registrations don't work. The first part is true, but the old controller still works, and the update by hand fixes the price.
 - **Only the update by hand has arrived:** the alert comes from about T + 6 h 45 min. It is right: no update has come by itself yet. See the decision point.
+- **You went back to the old oracle and merged again after T + 6 h:** the alert can come right after the second merge, because the new oracle has had no update since step 1. Its starting price is still valid until T + 12 h, and the update by hand closes the alert.
 
 The merge also makes a GitHub release that names the new contracts as the current ones. By then that is true: they are on the chain, the new controller is allowed, and the new oracle holds its starting price until T + 12 h. The npm package `@vinu/registry` is published separately, by hand. Don't publish it between the merge and step 13. The old controller stays allowed until step 10. The VNS app keeps its own copy of the addresses, so it moves only with its own change.
 

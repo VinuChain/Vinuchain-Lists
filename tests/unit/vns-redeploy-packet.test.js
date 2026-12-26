@@ -4,6 +4,7 @@
 const { expect } = require('chai');
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { Interface, id } = require('ethers');
 const { factory } = require('../../scripts/deploy-vns-oracle-stack');
@@ -109,7 +110,7 @@ describe('VNS oracle redeploy packet (#129)', () => {
     const key = 'secret-key-0123456789';
     const root = path.join(__dirname, '../..');
     const preloads = ['no-network.js', 'stub-chain.js'].flatMap((file) => ['-r', path.join(root, 'tests/helpers', file)]);
-    const { status, stdout, stderr } = spawnSync(process.execPath, [...preloads, 'scripts/vns-redeploy/packet.js', TEST_ACCOUNT], {
+    const { status, stdout, stderr } = spawnSync(process.execPath, [...preloads, 'scripts/vns-redeploy/packet.js', TEST_ACCOUNT, os.devNull], {
       cwd: root,
       encoding: 'utf8',
       timeout: 50_000,
@@ -126,16 +127,6 @@ describe('VNS oracle redeploy packet (#129)', () => {
     expect(output).to.include('"requestUrl": "https://rpc.example"');
     expect(output).to.not.include(key);
   });
-
-  it('fails when the packet could not be written in full', async () => {
-    const child = spawn(process.execPath, ['-e', `const { printPacket } = require('./scripts/vns-redeploy/packet');
-setTimeout(() => printPacket({ text: 'x'.repeat(2e6) }), 200);`], { cwd: path.join(__dirname, '../..') });
-    let stderr = '';
-    child.stderr.on('data', (text) => { stderr += text; });
-    child.stdout.destroy();
-    expect(await new Promise((resolve) => { child.once('close', resolve); }), stderr).to.equal(1);
-    expect(stderr).to.include('The packet could not be written');
-  }).timeout(30_000);
 
   it('refuses to serve a packet that was changed after it was built', function () {
     this.timeout(20_000); // it builds the packet once for each change
@@ -160,5 +151,124 @@ setTimeout(() => printPacket({ text: 'x'.repeat(2e6) }), 200);`], { cwd: path.jo
       change(changed);
       expect(() => assertUnchanged(changed)).to.throw('The packet file was changed');
     }
+  });
+
+  describe('the command itself, on a chain that is ready for the redeploy', function () {
+    this.timeout(60_000);
+    const root = path.join(__dirname, '../..');
+    let dir;
+    let file;
+    let preload;
+    const running = [];
+    before(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'packet-'));
+      preload = path.join(dir, 'chain.js');
+      // Only the price RPC goes down, after it has passed the script's own check. ethers then reports
+      // that on stdout every second, without end.
+      fs.writeFileSync(preload, `const fs = require('fs');
+const { JsonRpcProvider, keccak256 } = require(${JSON.stringify(require.resolve('ethers'))});
+const CODE = '0x6000';
+const word = (n) => '0x' + n.toString(16).padStart(64, '0');
+const read = fs.readFileSync;
+fs.readFileSync = function (file, ...rest) {
+  const text = read.call(this, file, ...rest);
+  if (!/vns.info\\.json$/.test(String(file))) return text;
+  const info = JSON.parse(text);
+  for (const row of info.contracts) row.codeHash = keccak256(CODE);
+  return JSON.stringify(info);
+};
+globalThis.fetch = async (url, { body } = {}) => {
+  if (!body) return Response.json({ vinuchain: { usd: 0.0002, last_updated_at: Math.floor(Date.now() / 1000) } });
+  return Response.json({ jsonrpc: '2.0', id: 1, result: JSON.parse(body).method === 'eth_chainId' ? '0xcf' : '0x7' });
+};
+const answers = {
+  eth_chainId: () => '0xce', eth_blockNumber: () => '0x7', eth_getTransactionCount: () => '0x2d',
+  eth_getCode: () => '0x', eth_getBalance: () => '0x0',
+  eth_call: ([{ to, data }]) => {
+    if (!to) return CODE;
+    if (data === ${JSON.stringify(id('latestStoredAnswer()').slice(0, 10))}) return word(20000);
+    return word(data.toLowerCase().includes(${JSON.stringify(OLD.slice(2).toLowerCase())}) ? 1 : 0);
+  },
+};
+JsonRpcProvider.prototype._send = async function (payload) {
+  if (!this._getConnection().url.includes('target.test')) throw new Error('the price RPC is down');
+  return [payload].flat().map(({ id, method, params }) => ({ id, result: answers[method](params) }));
+};`);
+    });
+    beforeEach(() => { file = path.join(fs.mkdtempSync(path.join(dir, 'run-')), 'packet.json'); });
+    afterEach(async () => {
+      for (const { child, closed } of running.splice(0)) {
+        child.kill('SIGKILL');
+        await closed;
+      }
+    });
+    after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    // `shell` runs first, in the same process that then becomes the script.
+    const start = (args, shell) => {
+      const needed = /^(PATH|SYSTEMROOT|TEMP|TMP|TMPDIR|HOME|USERPROFILE)$/i;
+      const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => needed.test(name)));
+      Object.assign(env, { VNS_ORACLE_RPC_URL: 'https://target.test', VNS_ORACLE_ALLOW_SINGLE_SOURCE: '1' });
+      const node = [process.execPath, '-r', preload, 'scripts/vns-redeploy/packet.js', ...args];
+      const [command, ...rest] = shell ? ['sh', '-c', `${shell}; exec "$@"`, 'sh', ...node] : node;
+      const child = spawn(command, rest, { cwd: root, env });
+      const run = { child, stdout: '', stderr: '' };
+      for (const name of ['stdout', 'stderr']) child[name].on('data', (text) => { run[name] += text; });
+      run.closed = new Promise((resolve) => { child.once('close', (code) => { run.code = code; resolve(run); }); });
+      running.push(run);
+      return run;
+    };
+    const run = (...args) => start(...args).closed;
+
+    it('writes the whole packet and ends, although the price RPC went down', async () => {
+      const { code, stdout, stderr } = await run([TEST_ACCOUNT, file]);
+      expect(code, stderr).to.equal(0);
+      expect(stdout).to.include('failed to detect network'); // that is what must stay out of the packet
+      const packet = JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect(packet.steps.map(({ nonce }) => nonce)).to.deep.equal(Array.from({ length: 13 }, (_, i) => 45 + i));
+      expect(packet.steps[0].code).to.equal('0x6000');
+    });
+
+    it('fails when the packet can\'t be written', async () => {
+      const { code, stderr } = await run([TEST_ACCOUNT, path.dirname(file)]);
+      expect(code).to.equal(1);
+      expect(stderr).to.match(/EISDIR|EPERM|EACCES/);
+    });
+
+    for (const [name, target, shell, error] of [
+      ['a full disk', '/dev/full', '', 'ENOSPC'],
+      ['a disk with room for only part of it', null, 'ulimit -f 8', 'EFBIG'],
+    ]) {
+      it(`fails on ${name}`, async function () {
+        if (process.platform !== 'linux') this.skip();
+        const { code, stderr } = await run([TEST_ACCOUNT, target ?? file], shell);
+        expect(code, stderr).to.equal(1);
+        expect(stderr).to.include(error);
+        if (!target) expect(fs.statSync(file).size).to.be.within(1, 8 * 1024); // it was cut short
+      });
+    }
+
+    it('leaves an earlier packet alone when no new one can be built', async () => {
+      fs.writeFileSync(file, 'the packet in use');
+      const { code, stderr } = await run([admin, file]);
+      expect(code).to.equal(1);
+      expect(stderr).to.include('must not be the admin');
+      expect(fs.readFileSync(file, 'utf8')).to.equal('the packet in use');
+    });
+
+    it('asks for the file name, so that no packet is lost', async () => {
+      const { code, stderr } = await run([TEST_ACCOUNT]);
+      expect([code, stderr.trim()]).to.deep.equal([1, 'Usage: node scripts/vns-redeploy/packet.js <test account> packet.json, or --serve packet.json']);
+    });
+
+    it('says so when another page is still running', async () => {
+      expect((await run([TEST_ACCOUNT, file])).code).to.equal(0);
+      const first = start(['--serve', file]);
+      // If something else holds the port here, the first one stops for the reason that is tested.
+      await Promise.race([first.closed, new Promise((resolve) => { first.child.stdout.once('data', resolve); })]);
+      const { code, stderr } = await run(['--serve', file]);
+      expect(code).to.equal(1);
+      expect(stderr).to.match(/^listen EADDRINUSE: address already in use 127\.0\.0\.1:8129\s*$/);
+    });
   });
 });

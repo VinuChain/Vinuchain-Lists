@@ -2,7 +2,7 @@
 /**
  * Unsigned transaction packet for the testnet VNS oracle redeploy (issue #129, chain 206).
  *
- *   node scripts/vns-redeploy/packet.js <test account> > packet.json    build it from the live chain
+ *   node scripts/vns-redeploy/packet.js <test account> packet.json    build it from the live chain
  *   node scripts/vns-redeploy/packet.js --serve packet.json    open the signing page
  *
  * Read-only: it never takes a key and never sends. The namespace admin signs each step in
@@ -30,7 +30,7 @@ const PORT = 8129;
 const OLD_CONTROLLER = '0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695';
 const OLD_ORACLE = '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52';
 const TEST_DURATION = 28 * 86400; // the controller's minimum
-const USAGE = 'Usage: node scripts/vns-redeploy/packet.js <test account> > packet.json, or --serve packet.json';
+const USAGE = 'Usage: node scripts/vns-redeploy/packet.js <test account> packet.json, or --serve packet.json';
 // What the updater writes as the source of an update that nobody started by hand (toOracleSourceTag).
 const UNATTENDED_SOURCES = ['coingecko', 'coingecko+v3-spot', 'coingecko+v3-twap', 'coingecko-pool-advisory', 'v3-spot', 'v3-twap'];
 const AnswerUpdated = '0x3a6572ea1297bf24b7675df92b4da4e352b3b5ed22760d3d646122465e1af623';
@@ -272,7 +272,7 @@ function serve(packetPath) {
     return res.writeHead(200, {
       'content-type': file[0], 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'",
     }).end(file[1]);
-  }).listen(PORT, '127.0.0.1', () => {
+  }).on('error', fail).listen(PORT, '127.0.0.1', () => {
     console.log(`Open http://127.0.0.1:${PORT}/ in the browser that has the wallet`);
     console.log(`Test registration: http://127.0.0.1:${PORT}/#test-name  Rollback: http://127.0.0.1:${PORT}/#rollback`);
     console.log(`The page must show SHA-256 ${createHash('sha256').update(body).digest('hex')}`);
@@ -284,13 +284,6 @@ function fail(error) {
   exitWhenPrinted(1);
 }
 
-/** The packet is the result here, so one that was not written in full is a failure. */
-function printPacket(packet) {
-  process.stdout.write(`${JSON.stringify(packet, null, 2)}\n`, (error) => {
-    if (error) fail(new Error(`The packet could not be written: ${error.message}`));
-  });
-}
-
 if (require.main === module) {
   const i = process.argv.indexOf('--serve');
   if (i > 0) {
@@ -300,11 +293,15 @@ if (require.main === module) {
     } catch (error) {
       fail(error);
     }
-  } else if (!process.argv[2]) {
+  } else if (!process.argv[3]) {
     fail(new Error(USAGE));
   } else {
-    buildPacket(process.argv[2]).then(printPacket).catch(fail);
+    buildPacket(process.argv[2]).then((packet) => {
+      // Not through stdout: ethers prints there too, and Node ignores a write to a redirected file that is cut short.
+      fs.writeFileSync(process.argv[3], `${JSON.stringify(packet, null, 2)}\n`);
+      exitWhenPrinted(0); // ethers would go on asking a price RPC that stopped answering
+    }).catch(fail);
   }
 }
 
-module.exports = { assertPlausiblePrice, assertRecordedLimits, assertUnchanged, assemble, printPacket };
+module.exports = { assertPlausiblePrice, assertRecordedLimits, assertUnchanged, assemble };
