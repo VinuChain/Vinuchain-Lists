@@ -62,6 +62,7 @@ jobs:
   release:
     name: Build and publish release artifacts
     runs-on: ubuntu-latest
+    timeout-minutes: 30 # about 6 minutes, most of it the package checks' pauses
 
     steps:
       - name: Checkout code
@@ -307,8 +308,12 @@ jobs:
         if: steps.gate.outputs.proceed == 'true'
         run: npm run validate
 
-      # The public RPC answers HTTP 429 under load: pace requests and back off at the
-      # settings verified on this registry (3000 ms each; the 250 ms defaults hit 429).
+      # The public RPC seems to rate-limit bursts, so retries back off from 3000 ms and the
+      # package checks below pause 3000 ms before each contract row and each later contract
+      # read, the settings #116 passed with. A testnet outage is a
+      # warning, but an RPC or explorer (either chain's) still rate-limited after the retries, or
+      # refusing (a JSON-RPC error or an HTTP 4xx), fails the release: a re-run or the next push to
+      # main releases once it clears.
       # The on-chain cross-check is the AUD-01 defense (substituted-but-
       # checksummed addresses); a release artifact must never ship without it.
       - name: On-chain cross-check

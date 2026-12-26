@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exactly those paths under the site; `validate:package:live` fetches each site,
   `<apiUrl>?module=stats&action=coinsupply` (a bare number) and `<restApiUrl>/stats` (a JSON
   object), each with no redirect, retrying a 429, 5xx or dropped connection first (a testnet
-  outage, 5xx or 429 is a warning). `docs/consumers.md` says which consumer uses which
+  outage or 5xx is a warning). `docs/consumers.md` says which consumer uses which
   base.
 - A native VC logo, `assets/vc.png` (the VinuChain icon listed in ethereum-lists, resized), as
   `nativeCurrency.logoURI` in `registry/chains.json` and `nativeCurrencyLogos` (by chain ID) in
@@ -59,8 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `validate:package:live` checks that every listed RPC answers its chain's ID, then reads each
   token's code hash, `symbol()`, `name()`, `decimals()` and EIP-1967 slot (a proxy needs
   `implCodeHash`), moving to the next RPC when one fails partway (every RPC of a chain failing
-  is a warning, or an error when every failure is a JSON-RPC error that is not a rate limit; a
-  failed execution such as a revert, an invalid opcode or out of gas is an error on that token).
+  is a warning, or an error when every failure is a JSON-RPC error that is not a rate limit, or
+  when the pull request adds or edits the unread row; a failed execution such as a revert, an
+  invalid opcode or out of gas is an error on that token).
 - `@vinu/registry` package: typed, tree-shakeable ESM (`lib/*.mjs` + `.d.mts`) generated
   from the JSON sources by `npm run build`. Exports chain metadata, verified tokens with
   status, the token blacklist, contract addresses per product and generation, `as const`
@@ -82,8 +83,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of each contract row's ABI against the deployed code; the testnet rows run after every mainnet
   check, and when no testnet RPC answers, or one stops answering partway (an RPC failure reading
   any row's code, proxy slot or implementation code), the rows not yet checked are skipped with a
-  warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`), keeping the errors
-  already found; every live check adds to one error list, and malformed data inside a row's
+  warning naming where it stopped (an error with `ONCHAIN_STRICT_TESTNET=1`, or when the RPC is
+  still rate-limited after the retries or refuses), keeping the errors already found; every live
+  check adds to one error list, and malformed data inside a row's
   EIP-1967 proxy check (the slot or the implementation's code), in one read of a listed VinuSwap
   pool, in the code of a labelled account or a blacklisted address, or in an explorer's answer is
   an error on that item and the later ones are still checked (exit 1), as is a null answer for a
@@ -189,6 +191,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A testnet RPC still rate-limited after the retries now fails `validate:onchain` and
+  `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
+  (issue #167). A rate limit is HTTP 429, or a JSON-RPC error with code -32005 or 429 or a message
+  that names a rate limit. A VinuChain RPC that refuses with an HTTP 4xx or any other JSON-RPC error
+  fails both checks as well, unless the error is a failed execution such as a revert, and so does a
+  testnet explorer that still answers 429. The release and npm publish workflows run the same
+  checks, so it holds those back too. A testnet RPC that cannot be reached is still a warning,
+  which now names the entries not checked.
+- A testnet RPC that stops answering partway through `validate:onchain` is now that warning too. It
+  used to be an error on each entry left, which failed a release or an npm publish; now they go ahead.
+- The live checks also retry a timeout, a dropped connection, a JSON-RPC rate limit, any HTTP 5xx, a
+  body that is not JSON and server-side JSON-RPC errors such as -32603, on every chain. They follow
+  a server's `Retry-After` for up to 30 seconds instead of 5, and log each retry to stderr as a
+  `RETRY` line with the method, the server's origin, the reason and the delay.
+  `validate:onchain` stops a chain at its first RPC failure that outlasts them, and says how many
+  entries were not checked. `ONCHAIN_RPC_MAX_RETRIES`, `ONCHAIN_RPC_RETRY_BASE_MS` and
+  `ONCHAIN_RPC_TIMEOUT_MS` must be whole numbers.
+- `validate:onchain` falls back from `symbol()` to `name()` only when `symbol()` fails on chain or
+  returns nothing, always with a warning. A `symbol()` that could not be read used to fall back too,
+  and an empty one did so silently.
+- An outage that leaves a row, RPC URL or explorer URL unread is an error when the pull request adds
+  or edits it, on every chain. Otherwise a token on another chain that could not be read is still a
+  warning, which now says why. What was left unchecked is now a warning annotation on the run, and
+  the pull request comment lists it instead of saying that everything passed.
+- `capture:codehashes` retries like the live checks, and exits 1 when it leaves an entry without a
+  current pin, unless a testnet outage left that entry as it was. It used to exit 0 after a failed
+  read, on mainnet too (issue #167).
 - Contact and website fields use the current vinuchain.org addresses: `hello@vinuchain.org`,
   and websites that answer without a redirect (`https://www.vinuchain.org`,
   `https://www.vinunft.org`, `https://www.vitainu.org`, `https://vinuchain.vinuswap.org`), and

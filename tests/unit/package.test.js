@@ -1203,7 +1203,12 @@ module.exports = fakeFetch;
           expect(run.status, run.stderr).to.equal(2);
           expect(fatal).to.be.greaterThan(0);
           expect(lines.slice(0, fatal).filter(l => l.startsWith('FAIL '))).to.deep.equal(expected.map(e => `FAIL ${e}`));
-          expect(lines[fatal]).to.match(/^FATAL while checking vinuswap fee \d+ tick spacing: .*ECONNRESET/);
+          expect(lines[fatal]).to.match(/^FATAL while checking vinuswap fee \d+ tick spacing: .*ECONNRESET.*not an error in the registry: re-run the check/);
+          // The mainnet probe failing says so too (review finding O).
+          fs.appendFileSync(preload, "\nif (process.env.VINU_FAKE_RPC_INSTALL === '1') globalThis.fetch = async () => { throw new Error('ECONNREFUSED'); };\n");
+          const down = spawnSync(process.execPath, ['-r', preload, path.join(ROOT, 'scripts', 'validate-package.js'), '--live'], { cwd: ROOT, encoding: 'utf8', env });
+          expect(down.status, down.stderr).to.equal(2);
+          expect(down.stderr).to.match(/^FATAL while checking the RPC for chain 207: .*ECONNREFUSED.*not an error in the registry: re-run the check/m);
           expect(lines[fatal + 1]).to.equal('Every live check after that one did not run, on either chain, and the external-chain tokens were not checked.');
         } finally {
           delete require.cache[require.resolve(preload)];
@@ -1216,12 +1221,15 @@ module.exports = fakeFetch;
       const T = '0x8888888888888888888888888888888888888888';
       const U = '0x9999999999999999999999999999999999999999';
       // Answers by URL: the testnet fallback is testnet-rpc.vinuchain.org; any other URL is mainnet.
-      function runBoth(rows, codes, { testnetChainId = '0xce', testnetBlock = () => '0x1', testnetRpcUrls = [], testnetDown = false, testnetFailAt, failMethod = 'eth_getCode', testStorage = {}, extra = {} } = {}) {
+      function runBoth(rows, codes, { testnetChainId = '0xce', testnetBlock = () => '0x1', testnetRpcUrls = [], testnetDown = false, testnetFailAt, failMethod = 'eth_getCode', testnetReply = () => undefined, testStorage = {}, extra = {} } = {}) {
         let testnetBlockCalls = 0;
         const fetchImpl = async (url, init) => {
           const testnet = /testnet/.test(url);
           if (testnet && testnetDown) throw new Error('ECONNREFUSED');
           const { method, params } = JSON.parse(init.body);
+          // A testnet answer other than a 200, or undefined for the usual one.
+          const special = testnet ? testnetReply(method, params, init) : undefined;
+          if (special) return special;
           // The testnet RPC drops partway: it answers until asked for this address's code.
           if (testnet && method === failMethod && params[0].toLowerCase() === testnetFailAt) throw new Error('ECONNRESET');
           let result;
@@ -1306,7 +1314,162 @@ module.exports = fakeFetch;
         expect(errors[0]).to.include(`${M} (chain 207)`).and.include('matches only 1/4');
         expect(errors[1]).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
         expect(warnings).to.have.length(1);
-        expect(warnings[0]).to.match(new RegExp(`^chain 206 check stopped at t/X ${U}; it and the rows after it were not checked: `));
+        expect(warnings[0]).to.match(new RegExp(`^chain 206 check stopped at t/X ${U}; it and the rows after it were not checked \\(2 of 3\\): `));
+      });
+
+      // Issue #167: an RPC that still answers HTTP 429 after the retries is up, so its rows must not
+      // be skipped with only a warning. Retry-After 0 keeps the retries instant.
+      const refuse = (status, statusText) => ({
+        ok: false, status, statusText, text: async () => '',
+        headers: { get: k => (k.toLowerCase() === 'retry-after' ? '0' : null) },
+      });
+      // runBoth with console.warn (stderr) captured; `retries` is its RETRY lines.
+      const runQuiet = async (...args) => {
+        const lines = [];
+        const saved = console.warn;
+        console.warn = line => lines.push(String(line));
+        try {
+          return { ...await runBoth(...args), retries: lines.filter(l => l.startsWith('RETRY ')) };
+        } finally {
+          console.warn = saved;
+        }
+      };
+
+      it('fails when the testnet probe still gets HTTP 429 after the retries (issue #167)', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        const limited = failing => method => (method === failing ? refuse(429, 'Too Many Requests') : undefined);
+        for (const method of ['eth_chainId', 'eth_blockNumber']) {
+          const { errors, warnings } = await runQuiet([testRow(T, test[T])], { test, main: {} }, {
+            testnetReply: limited(method), testnetRpcUrls: ['https://testnet-rpc.vinuchain.org'],
+          });
+          expect(warnings, method).to.deep.equal([]);
+          expect(errors, method).to.have.length(2);
+          expect(errors[0], method).to.equal('chain 206 rpcUrl https://testnet-rpc.vinuchain.org: HTTP 429 Too Many Requests. If the URL is right, this is not an error in the registry: re-run the check.');
+          expect(errors[1], method).to.match(/^chain 206 contract rows not checked: .*HTTP 429 Too Many Requests/);
+        }
+      });
+
+      it('fails when testnet is rate-limited partway, naming the row and keeping errors already found (issue #167)', async () => {
+        const test = { [T]: codeWith(['a']), [U]: codeWith(['a', 'b', 'c', 'd']) };
+        for (const failing of ['eth_getCode', 'eth_getStorageAt']) {
+          const { errors, warnings } = await runQuiet([testRow(T, test[T]), testRow(U, test[U])], { test, main: {} }, {
+            testnetReply: (method, params) => (method === failing && params[0].toLowerCase() === U ? refuse(429, 'Too Many Requests') : undefined),
+          });
+          expect(warnings, failing).to.deep.equal([]);
+          expect(errors, failing).to.have.length(2);
+          expect(errors[0], failing).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
+          expect(errors[1], failing).to.match(new RegExp(`^chain 206 check stopped at t/X ${U}; it and the rows after it were not checked \\(1 of 2\\): HTTP 429`));
+        }
+      });
+
+      it('fails on a testnet JSON-RPC rate limit that outlasts the retries, at the probe or partway', async () => {
+        const limit = () => ({
+          ...refuse(200, 'OK'), ok: true,
+          text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'limit exceeded' } }),
+        });
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']), [U]: codeWith(['a', 'b', 'c', 'd']) };
+        for (const [failing, stopped] of [
+          ['eth_chainId', /^chain 206 contract rows not checked: .*JSON-RPC error -32005/],
+          ['eth_getCode', new RegExp(`^chain 206 check stopped at t/X ${U}; .*JSON-RPC error -32005`)],
+          ['eth_getStorageAt', new RegExp(`^chain 206 check stopped at t/X ${U}; .*JSON-RPC error -32005`)],
+        ]) {
+          const { errors, warnings } = await runQuiet([testRow(T, test[T]), testRow(U, test[U])], { test, main: {} }, {
+            testnetReply: (method, params) => (method === failing && (!params.length || params[0].toLowerCase() === U) ? limit() : undefined),
+          });
+          expect(warnings, failing).to.deep.equal([]);
+          expect(errors, failing).to.have.length(1);
+          expect(errors[0], failing).to.match(stopped);
+        }
+      });
+
+      it('fails when the testnet RPC refuses with a JSON-RPC error under any code, at the probe or partway', async () => {
+        const refusal = () => ({
+          ...refuse(200, 'OK'), ok: true,
+          text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32029, message: 'access denied' } }),
+        });
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        for (const [failing, expected] of [['eth_chainId', 2], ['eth_getCode', 1], ['eth_getStorageAt', 1]]) {
+          const { errors, warnings } = await runQuiet([testRow(T, test[T])], { test, main: {} }, {
+            testnetReply: method => (method === failing ? refusal() : undefined),
+            testnetRpcUrls: ['https://testnet-rpc.vinuchain.org'],
+          });
+          expect(warnings, failing).to.deep.equal([]);
+          expect(errors, failing).to.have.length(expected);
+          for (const line of errors) expect(line, failing).to.include('JSON-RPC error -32029').and.include('not an error in the registry: re-run the check');
+        }
+      });
+
+      it('fails on a testnet HTTP 403, without a retry, and warns on a lasting 500 or HTML page (review finding B)', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        for (const [reply, failed, retried] of [
+          [refuse(403, 'Forbidden'), true, 0],
+          [refuse(500, 'Internal Server Error'), false, 3],
+          [{ ...refuse(200, 'OK'), ok: true, text: async () => '<html></html>' }, false, 3],
+        ]) {
+          for (const failing of ['eth_chainId', 'eth_getCode']) {
+            const { errors, warnings, retries } = await runQuiet([testRow(T, test[T])], { test, main: {} }, {
+              testnetReply: method => (method === failing ? reply : undefined),
+            });
+            const what = `${reply.status} ${failing}`;
+            expect([errors.length, warnings.length], what).to.deep.equal(failed ? [1, 0] : [0, 1]);
+            expect([...errors, ...warnings][0], what).to.include('not checked');
+            expect(retries, what).to.have.length(retried);
+          }
+        }
+      });
+
+      it('checks every testnet row after one dropped connection (review finding L)', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']), [U]: codeWith(['a']) };
+        let drops = 0;
+        const { errors, warnings, retries } = await runQuiet([testRow(T, test[T]), testRow(U, test[U])], { test, main: {} }, {
+          testnetReply: method => { if (method === 'eth_getCode' && drops++ === 0) throw new Error('ECONNRESET'); },
+        });
+        expect(warnings).to.deep.equal([]);
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.include(U).and.include('matches only 1/4');
+        expect(retries).to.have.length(1);
+      });
+
+      it('fails when an outage leaves unread a testnet row or RPC URL the change being checked adds (review finding N)', async () => {
+        const url = 'https://testnet-new.invalid';
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']), [U]: codeWith(['a', 'b', 'c', 'd']) };
+        const rows = [testRow(T, test[T]), testRow(U, test[U])];
+        const unread = 'chain 206: this change adds or edits t/X, which could not be read, and nothing else checks such a row on chain: re-run the check';
+        const run = (isNew, extra) => runBoth(rows, { test, main: {} }, { testnetRpcUrls: [url], extra: { isNew }, ...extra });
+        const down = await run(key => key === `206 t/X ${U}`, { testnetDown: true });
+        expect(down.errors).to.deep.equal([unread]);
+        expect(down.warnings).to.have.length(2);
+        const partway = await run(key => key === `206 t/X ${U}`, { testnetFailAt: U });
+        expect(partway.errors).to.deep.equal([unread]);
+        // T was read before the outage.
+        expect((await run(key => key === `206 t/X ${T}`, { testnetFailAt: U })).errors).to.deep.equal([]);
+        const newUrl = await run(key => key === `206 ${url} `, { testnetDown: true });
+        expect(newUrl.errors).to.have.length(1);
+        expect(newUrl.errors[0]).to.include(`chain 206 rpcUrl ${url}: `).and.include('ECONNREFUSED');
+      });
+
+      it('still warns on a testnet timeout, and on a 503 that outlasts the retries', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        const timesOut = (method, params, init) => new Promise((resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+        });
+        for (const [what, testnetReply] of [['timeout', timesOut], ['503', () => refuse(503, 'Service Unavailable')]]) {
+          const { errors, warnings } = await runQuiet([testRow(T, test[T])], { test, main: {} }, { testnetReply, extra: { timeoutMs: 20 } });
+          expect(errors, what).to.deep.equal([]);
+          expect(warnings, what).to.have.length(1);
+          expect(warnings[0], what).to.match(/^chain 206 contract rows not checked: /);
+        }
+      });
+
+      it('passes after one testnet HTTP 429, and logs the retry', async () => {
+        const test = { [T]: codeWith(['a', 'b', 'c', 'd']) };
+        let limited = 0;
+        const { errors, warnings, retries } = await runQuiet([testRow(T, test[T])], { test, main: {} }, {
+          testnetReply: method => (method === 'eth_getCode' && ++limited === 1 ? refuse(429, 'Too Many Requests') : undefined),
+        });
+        expect(errors).to.deep.equal([]);
+        expect(warnings).to.deep.equal([]);
+        expect(retries).to.deep.equal(['RETRY 1/3 eth_getCode at https://testnet-rpc.vinuchain.org: HTTP 429, waiting 0 ms']);
       });
 
       it('makes a testnet outage an error with strictTestnet or ONCHAIN_STRICT_TESTNET=1 (Opus review of #131, finding 11)', async () => {
@@ -1340,7 +1503,7 @@ module.exports = fakeFetch;
           for (const strictTestnet of [false, true]) {
             const what = `${failMethod} ${at} strict=${strictTestnet}`;
             const { errors, warnings } = await runBoth(rows, { test, main: {} }, { testnetFailAt: at.toLowerCase(), failMethod, testStorage, extra: { strictTestnet } });
-            const stop = new RegExp(`^chain 206 check stopped at t/X ${P}; it and the rows after it were not checked: `);
+            const stop = new RegExp(`^chain 206 check stopped at t/X ${P}; it and the rows after it were not checked \\(2 of 3\\): `);
             expect(errors[0], what).to.include(`${T} (chain 206)`).and.include('matches only 1/4');
             if (strictTestnet) {
               expect(errors, what).to.have.length(2);
