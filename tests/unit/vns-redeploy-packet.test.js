@@ -2,7 +2,7 @@
  * scripts/vns-redeploy/packet.js (#129): the unsigned steps the namespace admin signs.
  */
 const { expect } = require('chai');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { Interface, id } = require('ethers');
@@ -126,6 +126,16 @@ describe('VNS oracle redeploy packet (#129)', () => {
     expect(output).to.include('"requestUrl": "https://rpc.example"');
     expect(output).to.not.include(key);
   });
+
+  it('fails when the packet could not be written in full', async () => {
+    const child = spawn(process.execPath, ['-e', `const { printPacket } = require('./scripts/vns-redeploy/packet');
+setTimeout(() => printPacket({ text: 'x'.repeat(2e6) }), 200);`], { cwd: path.join(__dirname, '../..') });
+    let stderr = '';
+    child.stderr.on('data', (text) => { stderr += text; });
+    child.stdout.destroy();
+    expect(await new Promise((resolve) => { child.once('close', resolve); }), stderr).to.equal(1);
+    expect(stderr).to.include('The packet could not be written');
+  }).timeout(30_000);
 
   it('refuses to serve a packet that was changed after it was built', function () {
     this.timeout(20_000); // it builds the packet once for each change
