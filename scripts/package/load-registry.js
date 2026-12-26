@@ -23,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { safeReadJSON } = require('../utils/safe-json');
+const { findLogoFile } = require('../validators/logo-validator');
 
 const ROOT = path.join(__dirname, '..', '..');
 const CURRENT = 'current';
@@ -31,14 +32,6 @@ function coingeckoIdFromUrl(url) {
   if (typeof url !== 'string') return undefined;
   const m = /^https:\/\/(?:www\.)?coingecko\.com\/(?:[a-z]{2}\/)?coins\/([a-z0-9-]+)\/?$/.exec(url);
   return m ? m[1] : undefined;
-}
-
-function findLogoFile(tokensDir, address) {
-  const dir = path.join(tokensDir, address);
-  const logo = fs
-    .readdirSync(dir)
-    .find(f => f.startsWith(address) && /\.(png|jpg|jpeg|webp)$/i.test(f));
-  return logo ? `tokens/${address}/${logo}` : undefined;
 }
 
 function loadTokens(root) {
@@ -57,8 +50,8 @@ function loadTokens(root) {
         status: 'verified',
       };
       if (t.logoURI) token.logoURI = t.logoURI;
-      const logoPath = findLogoFile(tokensDir, d);
-      if (logoPath) token.logoPath = logoPath;
+      const logo = findLogoFile(path.join(tokensDir, d), d);
+      if (logo.found) token.logoPath = `tokens/${d}/${d}${logo.extension}`;
       const coingeckoId = coingeckoIdFromUrl(t.coingecko);
       if (coingeckoId) token.coingeckoId = coingeckoId;
       if (t.project) token.project = t.project;
@@ -106,17 +99,7 @@ function loadProjects(root) {
 }
 
 function loadChains(root) {
-  const { chains } = safeReadJSON(path.join(root, 'registry', 'chains.json'));
-  return chains.map(c => ({
-    id: c.id,
-    key: c.key,
-    name: c.name,
-    testnet: c.testnet,
-    nativeCurrency: c.nativeCurrency,
-    rpcUrls: c.rpcUrls,
-    blockExplorers: c.blockExplorers,
-    contracts: c.contracts,
-  }));
+  return safeReadJSON(path.join(root, 'registry', 'chains.json')).chains;
 }
 
 function loadExternal(root) {
@@ -205,4 +188,4 @@ function legacyGeneration(timestampSeconds) {
   return `legacy-${new Date(t * 1000).toISOString().slice(0, 7)}`;
 }
 
-module.exports = { loadRegistry, coingeckoIdFromUrl, feeLabel, legacyGeneration, ROOT, CURRENT };
+module.exports = { loadRegistry, coingeckoIdFromUrl, legacyGeneration, ROOT, CURRENT };

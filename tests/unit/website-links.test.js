@@ -10,7 +10,7 @@ const { expect } = require('chai');
 const { ROOT } = require('../../scripts/package/load-registry');
 
 // git grep over tracked files, '' when nothing matches. The default scope is every tracked file
-// except this file, the changelog, which may record past addresses as history, and the
+// except this one, which holds the patterns, the changelog, which may record past addresses, and the
 // ethereum-lists entries, which are unchanged upstream copies.
 const DEFAULT_PATHS = ['.', ':!CHANGELOG.md', ':!tests/unit/website-links.test.js', ':!tests/data/ethereum-lists/*.json'];
 const grep = (pattern, { ignoreCase = true, paths = DEFAULT_PATHS } = {}) => {

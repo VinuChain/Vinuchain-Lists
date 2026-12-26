@@ -58,13 +58,11 @@ const Ajv = require('ajv');
 const addFormats = require('ajv-formats');
 const { getAddress, Fragment, id: keccakId, AbiCoder, keccak256, getCreate2Address } = require('ethers');
 
+const { MAINNET_CHAIN_ID: MAINNET, TESTNET_CHAIN_ID: TESTNET } = require('../utils/constants');
 const { safeReadJSON } = require('../utils/safe-json');
 const { validateURL, validateURLs } = require('../utils/url-validator');
 const { CURRENT } = require('../package/load-registry');
 const { rowKey } = require('../utils/registry-rows');
-
-const MAINNET = 207;
-const TESTNET = 206;
 
 const SOURCES = [
   ['registry/chains.json', 'schemas/chains.schema.json'],
@@ -554,8 +552,6 @@ function checkRegistry(model, root) {
   ];
 }
 
-// --- live ---------------------------------------------------------------
-
 // Ends an error about a listed URL that failed: the URL itself may be what is wrong.
 const CHECK_THE_URL = '. If the URL is right, this is not an error in the registry: re-run the check.';
 
@@ -575,19 +571,18 @@ async function checkRegistryLive(model, options = {}) {
   const unchecked = options.unchecked || warn; // for a warning about something left unchecked
   const isNew = options.isNew || (() => false);
 
-  // Error reporting has one mechanism (#131 review): every check below pushes into `errors`, and
-  // `checking` names what is being checked. Any exception that ends the run gets both attached
-  // in the one catch at the bottom (`collectedErrors`, `checking`), so the caller prints every
-  // error found before it and what it was checking. Malformed data inside a row's EIP-1967 proxy
-  // check (its slot or its implementation's code), in one read of a listed VinuSwap pool, or in the
-  // code of a labelled account or a blacklisted address is an error on that item, and the run goes
-  // on (exit 1). So is a null answer for a row's own code, which counts as no code. (Explorers are
-  // checked separately, in checkExplorersLive.) An exception that stops the run (a failed mainnet
-  // read, or malformed data anywhere else: a code answer at a row's own address that is neither
-  // null nor valid, a chain head, an ABI that does not parse, an undecodable fee-tier answer, an
-  // undecodable Multicall3 answer or completeness getPool answer) reaches that catch (the CLI exits
-  // 2). A listed RPC failing its probe is caught below and recorded, not an exception that stops
-  // the run.
+  // Error reporting has one mechanism: every check below pushes into `errors`, and `checking` names
+  // what is being checked. Any exception that ends the run gets both attached in the one catch at
+  // the bottom (`collectedErrors`, `checking`), so the caller prints every error found before it
+  // and what it was checking. Malformed data inside a row's EIP-1967 proxy check (its slot or its
+  // implementation's code), in one read of a listed VinuSwap pool, or in the code of a labelled
+  // account or a blacklisted address is an error on that item, and the run goes on (exit 1). So is
+  // a null answer for a row's own code, which counts as no code. (Explorers are checked separately,
+  // in checkExplorersLive.) An exception that stops the run (a failed mainnet read, or malformed
+  // data anywhere else: a code answer at a row's own address that is neither null nor valid, a
+  // chain head, an ABI that does not parse, an undecodable fee-tier answer, an undecodable
+  // Multicall3 answer or completeness getPool answer) reaches that catch (the CLI exits 2). A
+  // listed RPC failing its probe is caught below and recorded, not an exception that stops the run.
   const errors = [];
   let checking = 'the live checks';
 
@@ -596,11 +591,11 @@ async function checkRegistryLive(model, options = {}) {
     if (!mainnet) return [`registry/chains.json has no chain ${MAINNET}`];
     checking = `the RPC for chain ${MAINNET}`;
     const url = await onchain.resolveCheckedRpc(MAINNET, fetchImpl, timeoutMs);
-    // Every chain's exported RPCs must answer its own chain ID (Neon substitute R1 2: a testnet
-    // URL pointing at mainnet). Any failure on mainnet is an error; on another chain an
-    // endpoint answering the wrong chain or a malformed value, still rate-limited after the
-    // retries or refusing (a JSON-RPC error or an HTTP 4xx), is an error and an unreachable one a
-    // warning (testnet outages are not registry errors), unless the change being checked adds it.
+    // Every chain's exported RPCs must answer its own chain ID (a testnet URL pointing at
+    // mainnet, say). Any failure on mainnet is an error; on another chain an endpoint answering the
+    // wrong chain or a malformed value, still rate-limited after the retries or refusing (a JSON-RPC
+    // error or an HTTP 4xx), is an error and an unreachable one a warning (testnet outages are not
+    // registry errors), unless the change being checked adds it.
     for (const chain of model.chains) {
       for (const rpc of chain.rpcUrls || []) {
         try {
@@ -651,9 +646,8 @@ async function checkRegistryLive(model, options = {}) {
         const abi = slug === 'chains' ? undefined : model.abis[slug] && model.abis[slug][contract.artifact];
         if (!abi || codeFailed) continue;
         // A proxy row's ABI may describe the shell's own functions (admin, upgradeTo) or the
-        // implementation's, so look in both codes. These are the bytes whose hashes
-        // were just checked: fetching them again could analyse an implementation upgraded in
-        // between (Neon substitute R4 1).
+        // implementation's, so look in both codes. These are the bytes whose hashes were just
+        // checked: fetching them again could analyse an implementation upgraded in between.
         const codes = [result.code];
         if (result.implCode) codes.push(result.implCode);
         const coverage = selectorCoverage(abi, codes);
@@ -845,7 +839,7 @@ async function checkRegistryLive(model, options = {}) {
     const testnet = model.chains.find(c => c.id === TESTNET);
     const testnetRows = Object.values(model.projects).some(p => p.contracts.some(c => c.chainId === TESTNET));
     // As for mainnet above: rows on a chain the registry has no metadata for cannot be checked,
-    // which must not read as a pass (Codex review of #131, 6).
+    // which must not read as a pass.
     if (!testnet && testnetRows) errors.push(`registry/chains.json has no chain ${TESTNET}, but contract rows are on it`);
     if (testnet) {
       const outage = (line, e, rows) => {
@@ -1154,7 +1148,7 @@ async function checkExternalTokensLive(model, options = {}) {
       if (read.error) { errors.push(`${label}: ${read.error}`); continue; }
       if (!read.code) { errors.push(`${label}: no code at the address`); continue; }
       const before = errors.length;
-      const hash = keccak256Hex(read.code);
+      const hash = keccak256(read.code);
       if (hash !== t.codeHash) errors.push(`${label}: code hash ${hash}, registry says ${t.codeHash}`);
       let symbol;
       let name;
@@ -1171,7 +1165,7 @@ async function checkExternalTokensLive(model, options = {}) {
       if (name !== t.name) errors.push(`${label}: name() is ${JSON.stringify(name)}, registry says ${JSON.stringify(t.name)}`);
       if (decimals !== t.decimals) errors.push(`${label}: decimals() is ${decimals}, registry says ${t.decimals}`);
       if (read.impl) {
-        const implHash = read.implCode && read.implCode !== '0x' ? keccak256Hex(read.implCode) : null;
+        const implHash = read.implCode && read.implCode !== '0x' ? keccak256(read.implCode) : null;
         if (!t.implCodeHash) errors.push(`${label}: is an EIP-1967 proxy (implementation ${read.impl}); pin its code as implCodeHash`);
         else if (implHash !== t.implCodeHash) errors.push(`${label}: implementation ${read.impl} code hash ${implHash}, registry says ${t.implCodeHash}`);
       } else if (t.implCodeHash) {
@@ -1182,8 +1176,6 @@ async function checkExternalTokensLive(model, options = {}) {
   }
   return errors;
 }
-
-const keccak256Hex = code => require('ethers').keccak256(code);
 
 module.exports = {
   checkRegistry,
@@ -1200,7 +1192,6 @@ module.exports = {
   checkDuplicates,
   checkAbis,
   checkVinuswap,
-  exportedAddresses,
   selectorCoverage,
   classifyCoverage,
   pushedSelectors,

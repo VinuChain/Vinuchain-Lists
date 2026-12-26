@@ -11,25 +11,17 @@ const {
   sleep,
   writeRunSummary,
 } = require('./update-vns-oracle');
+const { RPC_URLS_BY_CHAIN_ID, TESTNET_CHAIN_ID } = require('./utils/constants');
 const { rpcOrigin } = require('./utils/rpc-origin');
 
 // From the deployment record, so that a redeploy moves the check (and the watch)
 // to the new oracle.
 const DEFAULT_TESTNET_ORACLE =
   require('../contracts/vns/deployment-testnet.json').oracleStack.newUsdOracle;
-const TESTNET_CHAIN_ID = 206;
 
 // Used by vns-oracle-watch.yml: also fail once half of the price's lifetime has
 // passed without an update, while there is time left to act.
 const WATCH = process.argv.includes('--watch');
-
-// Public RPC used when no VNS_ORACLE_RPC_URL(S) / VINUCHAIN_RPC_URL is set, so
-// VNS_ORACLE_CHAIN_ID=207 alone reaches mainnet instead of failing the
-// chain-ID guard against the testnet endpoint.
-const DEFAULT_RPC_BY_CHAIN = Object.freeze({
-  206: 'https://testnet-rpc.vinuchain.org',
-  207: 'https://rpc.vinuchain.org',
-});
 
 const ORACLE_HEALTH_ABI = [
   'function latestAnswer() view returns (int256)',
@@ -105,8 +97,7 @@ function evaluateOracleHealth({
     );
   }
   if (
-    recordedMaxAgeSeconds !== null &&
-    recordedMaxAgeSeconds !== undefined &&
+    recordedMaxAgeSeconds != null &&
     BigInt(maxAge) !== BigInt(recordedMaxAgeSeconds)
   ) {
     warnings.push(
@@ -138,7 +129,10 @@ function evaluateOracleHealth({
 
 function resolveCheckConfig(env = process.env) {
   const expectedChainId = Number(env.VNS_ORACLE_CHAIN_ID || TESTNET_CHAIN_ID);
-  const defaultRpc = DEFAULT_RPC_BY_CHAIN[expectedChainId];
+  // Public RPC used when no VNS_ORACLE_RPC_URL(S) / VINUCHAIN_RPC_URL is set, so
+  // VNS_ORACLE_CHAIN_ID=207 alone reaches mainnet instead of failing the
+  // chain-ID guard against the testnet endpoint.
+  const defaultRpc = RPC_URLS_BY_CHAIN_ID[expectedChainId];
   if (!defaultRpc) {
     throw new Error(
       `VNS_ORACLE_CHAIN_ID=${expectedChainId} is not a supported oracle network (206 or 207)`,
@@ -207,7 +201,7 @@ async function checkOracleHealth(attempt = 0) {
     // cannot make latestAnswer() and latestStoredAnswer() disagree.
     const overrides = { blockTag: blockNumber };
     const code = await provider.getCode(oracleAddress, blockNumber);
-    if (!code || code === '0x') {
+    if (code === '0x') {
       throw new Error(
         `no contract code at ${oracleAddress} on chain ${chainId}; ` +
           'is VinuUsdOracle deployed there and VNS_USD_ORACLE_ADDRESS correct?',
@@ -310,11 +304,9 @@ if (require.main === module) {
 }
 
 module.exports = {
-  DEFAULT_RPC_BY_CHAIN,
   DEFAULT_TESTNET_ORACLE,
   ORACLE_HEALTH_ABI,
   alertReason,
-  checkOracleHealth,
   checkWithRetries,
   describeConfirmedRevert,
   evaluateOracleHealth,

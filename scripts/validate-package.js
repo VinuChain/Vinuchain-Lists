@@ -7,47 +7,17 @@
  *                                             VinuSwap roles, explorer API bases, native logo, apps,
  *                                             labels, VinuSwap pools (CREATE2), pool init code
  *                                             hashes and tokens on other chains
- *   node scripts/validate-package.js --live   also checks live, read-only: probes every listed RPC
- *                                             of every chain for that chain's eth_chainId (a
- *                                             mainnet failure, a wrong chain or a malformed answer
- *                                             is an error, an unreachable testnet RPC a warning);
- *                                             on mainnet (207), then testnet (206), checks each
- *                                             contract row's code, pinned code hashes and EIP-1967
- *                                             implementations, and compares its ABI's selectors
- *                                             with the 4-byte constants the deployed code pushes, a
- *                                             linear scan (any missing selector is an error). Reads
- *                                             each listed VinuSwap pool and its factory's getPool
- *                                             through Multicall3, and warns about any pool of two
- *                                             registry tokens at a recorded fee tier that is
- *                                             neither listed nor blacklisted. A testnet outage, at
- *                                             the start or partway, skips the rows not yet checked
- *                                             with a warning (an error with
- *                                             ONCHAIN_STRICT_TESTNET=1, or when the RPC is still
- *                                             rate-limited after the retries or refuses with a
- *                                             JSON-RPC error or an HTTP 4xx). RPC methods:
- *                                             eth_chainId, eth_blockNumber, eth_getCode,
- *                                             eth_getStorageAt, eth_call. A labelled mainnet account must have no
- *                                             code. Then fetches each chain's explorer site,
- *                                             `<apiUrl>?module=stats&action=coinsupply` and
- *                                             `<restApiUrl>/stats`: each must answer 200 with no
- *                                             redirect, after retrying a 429, a 5xx or a dropped
- *                                             connection (a testnet outage or 5xx is a
- *                                             warning). Last, reads each external-chain token
- *                                             (registry/external-tokens.json) on its chain's RPCs
- *                                             (each must answer that chain's ID; a wrong chain is
- *                                             an error, an unreachable RPC a warning, and an RPC
- *                                             failing partway hands over to the next): code hash,
- *                                             symbol, name, decimals and EIP-1967 slot. A failed
- *                                             execution, such as a revert, invalid opcode or out
- *                                             of gas, is an error on that token. Every RPC of a
- *                                             chain failing or rate-limiting is a warning that
- *                                             says which, or an error when every failure is a
- *                                             JSON-RPC error that is not a rate limit. With
- *                                             REGISTRY_BASE, a folder holding tokens/, contracts/
- *                                             and registry/ as they were before the change being
- *                                             checked, a row, RPC URL or explorer URL the change
- *                                             adds or edits that an outage leaves unread is an
- *                                             error on every chain.
+ *   node scripts/validate-package.js --live   also checks live, read-only: every listed RPC, the
+ *                                             mainnet then testnet contract rows, the VinuSwap
+ *                                             pools, the explorers and the tokens on other chains.
+ *                                             What each check compares, and which failures are
+ *                                             warnings, is in validators/package-validator.js.
+ *                                             RPC methods: eth_chainId, eth_blockNumber,
+ *                                             eth_getCode, eth_getStorageAt, eth_call.
+ *
+ * ONCHAIN_STRICT_TESTNET=1 makes a testnet outage an error. With REGISTRY_BASE, a folder holding
+ * tokens/, contracts/ and registry/ as they were before the change being checked, a row, RPC URL or
+ * explorer URL the change adds or edits that an outage leaves unread is an error on every chain.
  *
  * Override the RPCs with VINUCHAIN_MAINNET_RPC_URL and VINUCHAIN_TESTNET_RPC_URL
  * (comma-separated fallbacks), as for validate:onchain. Exit codes: 0 pass, 1 check failed, 2 fatal.
@@ -76,7 +46,7 @@ async function main() {
   // Schemas first: the loader assumes schema-valid JSON.
   const schemaErrors = checkSchemas(ROOT);
   const model = schemaErrors.length ? null : loadRegistry(ROOT);
-  // Chain keys that would break the generated package (Neon substitute R9 3) fail here too, not only in the build.
+  // Chain keys that would break the generated package fail here too, not only in the build.
   const errors = schemaErrors.length ? schemaErrors : [...checkRegistry(model, ROOT), ...bindingProblems(model)];
   if (errors.length) {
     errors.forEach(e => console.error(`FAIL ${e}`));
@@ -87,16 +57,15 @@ async function main() {
 
   if (!live) return;
   console.log('\nLive checks (read-only): every chain\'s RPCs, then VinuChain mainnet (207) and testnet (206):');
-  const liveModel = loadRegistry(ROOT);
   const warn = line => console.warn(`WARN ${line}`);
   const collect = collectUnchecked();
   const report = { log: line => console.log(line), warn, unchecked: line => { warn(line); collect(line); }, isNew: changesSince(process.env.REGISTRY_BASE, ROOT) };
-  const liveErrors = await checkRegistryLive(liveModel, report);
+  const liveErrors = await checkRegistryLive(model, report);
   console.log('\nExplorers (read-only): each site, its coinsupply and its REST API stats:');
-  liveErrors.push(...await checkExplorersLive(liveModel, report));
+  liveErrors.push(...await checkExplorersLive(model, report));
   console.log('\nExternal-chain tokens (read-only): code hash, symbol, name, decimals and EIP-1967 slot:');
   try {
-    liveErrors.push(...await checkExternalTokensLive(liveModel, report));
+    liveErrors.push(...await checkExternalTokensLive(model, report));
   } catch (e) {
     // Keep what the VinuChain checks found (they finished): printed before the failure.
     if (e && typeof e === 'object') {
@@ -116,11 +85,11 @@ async function main() {
 
 main().catch(e => {
   // Every error found before the failure is printed, then the failure and what was being
-  // checked, so a real mismatch is never hidden behind it (#131 review).
+  // checked, so a real mismatch is never hidden behind it.
   (e.collectedErrors || []).forEach(line => console.error(`FAIL ${line}`));
   console.error(`FATAL${e.checking ? ` while checking ${e.checking}` : ''}: ${e.message}${e.rpcFailure ? `. ${NOT_A_REGISTRY_ERROR}` : ''}`);
   // Say plainly that the run is incomplete: every check after this one, on either chain, was
-  // skipped (Opus review of #131, R4 4), and so were the external-chain tokens, which come last.
+  // skipped, and so were the external-chain tokens, which come last.
   if (e.externalTokens) console.error('The external-chain token check did not finish.');
   else if (e.checking) console.error('Every live check after that one did not run, on either chain, and the external-chain tokens were not checked.');
   process.exit(EXIT_CODES.FATAL_ERROR);

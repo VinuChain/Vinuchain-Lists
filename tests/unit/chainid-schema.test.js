@@ -104,7 +104,7 @@ describe('chainId schema enforcement', () => {
       expect(validateContract(project)).to.be.false;
     });
 
-    it('accepts only real calendar months in a legacy generation (Codex WH-AI round-6 F4)', () => {
+    it('accepts only real calendar months in a legacy generation', () => {
       const withGeneration = generation => ({
         ...baseContract,
         contracts: [{ ...baseContract.contracts[0], generation }],
@@ -125,40 +125,6 @@ describe('chainId schema enforcement', () => {
       for (const ok of [1, 14616227]) expect(validateContract(withBlock(ok)), String(ok)).to.be.true;
       for (const bad of [0, -1, 1.5, '14616227', '0xdf0763', null, true]) {
         expect(validateContract(withBlock(bad)), JSON.stringify(bad)).to.be.false;
-      }
-    });
-  });
-
-  describe('real registry entries', () => {
-    it('every token JSON carries a valid chainId', () => {
-      const tokensDir = path.join(__dirname, '../../tokens');
-      const dirs = fs.readdirSync(tokensDir).filter(d => d.startsWith('0x'));
-      expect(dirs.length).to.be.greaterThan(0);
-      for (const dir of dirs) {
-        const token = JSON.parse(
-          fs.readFileSync(path.join(tokensDir, dir, `${dir}.json`), 'utf8')
-        );
-        expect([206, 207], `token ${dir}`).to.include(token.chainId);
-      }
-    });
-
-    it('every contract entry carries a valid chainId', () => {
-      const contractsDir = path.join(__dirname, '../../contracts');
-      const projects = fs.readdirSync(contractsDir).filter(p => {
-        try {
-          return fs.statSync(path.join(contractsDir, p, 'info.json')).isFile();
-        } catch {
-          return false;
-        }
-      });
-      expect(projects.length).to.be.greaterThan(0);
-      for (const project of projects) {
-        const info = JSON.parse(
-          fs.readFileSync(path.join(contractsDir, project, 'info.json'), 'utf8')
-        );
-        for (const contract of info.contracts) {
-          expect([206, 207], `${project}/${contract.name}`).to.include(contract.chainId);
-        }
       }
     });
   });
