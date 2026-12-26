@@ -66,6 +66,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { ethers } = require('ethers');
+const { exitWhenPrinted } = require('./utils/exit');
 
 const ROOT = path.join(__dirname, '..');
 const ARTIFACTS = path.join(ROOT, 'contracts/vns/source/artifacts/contracts');
@@ -635,7 +636,7 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch((e) => { console.error('FAILED:', e.message); process.exit(1); });
+  main().catch((e) => { console.error('FAILED:', e.message); exitWhenPrinted(1); });
 }
 
 module.exports = { arg, checkArgv, requireGateways, requireMetadataUri, requireInitialAnswer, ignoredFlags, gatewayMismatch, State, sendOnce, LOCAL_BATCH_GATEWAY };

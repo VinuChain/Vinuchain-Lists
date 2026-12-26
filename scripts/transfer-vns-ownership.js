@@ -40,6 +40,7 @@ const { stdin: input, stdout: output } = require('node:process');
 const { Contract, JsonRpcProvider, isAddress, ZeroAddress } = require('ethers');
 const { rpcOrigin, hideRpcUrl } = require('./utils/rpc-origin');
 const { walletFromKey } = require('./utils/wallet-from-key');
+const { exitWhenPrinted } = require('./utils/exit');
 
 const RPC_URL =
   process.env.VNS_ORACLE_RPC_URL ||
@@ -286,16 +287,16 @@ async function main() {
     process.stderr.write(
       `${ANSI.red}${failed.length} contract(s) failed or were skipped — review JSON output${ANSI.reset}\n`,
     );
-    process.exit(2);
+    return exitWhenPrinted(2);
   }
   const has = (...statuses) => results.some((r) => statuses.includes(r.status));
   if (!has('ok', 'dry-run:ok') && (has('skip:owner-mismatch') || !has('skip:already-owned'))) {
     process.stderr.write(`${ANSI.red}no contract belongs to ${EXPECTED_CURRENT_OWNER}, so nothing was moved${ANSI.reset}\n`);
-    process.exit(2);
+    exitWhenPrinted(2);
   }
 }
 
 main().catch((err) => {
   log('error', err.message, { stack: err.stack });
-  process.exit(1);
+  exitWhenPrinted(1);
 });

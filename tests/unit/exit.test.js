@@ -17,14 +17,21 @@ describe('what a script printed before it exits (#204)', function () {
 
   // A script that a failed test left running would keep mocha alive too.
   let child;
+  let closed;
   const start = (...args) => {
     const env = { ...process.env };
     for (const name of ['REGISTRY_BASE', 'GITHUB_ACTIONS', 'GITHUB_OUTPUT', 'LOG_FORMAT', 'DEBUG']) delete env[name];
     child = spawn(process.execPath, args, { cwd: ROOT, env });
+    closed = new Promise(resolve => { child.once('close', resolve); });
     return child;
   };
-  let waiting;
-  afterEach(() => { clearInterval(waiting); child.kill('SIGKILL'); });
+  afterEach(async () => {
+    child.kill('SIGKILL');
+    // It closes only once nothing is left to read.
+    child.stdout.destroy();
+    child.stderr.destroy();
+    await closed;
+  });
 
   // Runs `args` after the code in `preload`, and starts to read only when the script has printed
   // everything: when it has ended, or waits for its reader (exit.js's empty write, which `done`
@@ -40,18 +47,22 @@ process.stdout.write = function (text, ...rest) {
   return write.call(this, text, ...rest);
 };
 ${preload}`);
-    start('-r', file, ...args);
+    const script = start('-r', file, ...args);
     const out = { stdout: '', stderr: '' };
     let reading = false;
     const read = () => {
       clearInterval(waiting);
       if (reading) return;
       reading = true;
-      for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', text => { out[name] += text; });
+      for (const name of ['stdout', 'stderr']) script[name].setEncoding('utf8').on('data', text => { out[name] += text; });
     };
-    waiting = setInterval(() => { if (process.platform === 'win32' || fs.existsSync(done)) read(); }, 20);
-    setTimeout(() => { if (!reading) reject(new Error('the script neither ended nor waited for its reader')); }, 20_000).unref();
-    child.once('exit', read).once('error', reject).once('close', code => resolve({ code, ...out }));
+    const waiting = setInterval(() => { if (process.platform === 'win32' || fs.existsSync(done)) read(); }, 20);
+    setTimeout(() => {
+      clearInterval(waiting);
+      if (!reading) reject(new Error('the script neither ended nor waited for its reader'));
+      reading = true;
+    }, 20_000).unref();
+    script.once('exit', read).once('error', reject).once('close', code => resolve({ code, ...out }));
   });
 
   const stub = (file, name, body) => `require(${at(file)}).${name} = ${body};`;
@@ -64,6 +75,11 @@ ${preload}`);
   // On both outputs, so the script's last line is behind it whichever one it goes to.
   const print = `console.log(${LONG}); console.error(${LONG});`;
   const counts = (errors, warnings) => onchain(`${print} return { errors: ${errors}, warnings: ${warnings}, skippedChains: [] };`);
+  // A chain that refuses every call, and no network.
+  const chain = `process.env.STUB_CALLS = '{}';
+process.env.VNS_ORACLE_CHAIN_ID = '206';
+process.env.EXPECTED_CURRENT_OWNER = '0x${'aa'.repeat(20)}';
+for (const file of ['no-network', 'stub-chain']) require(${JSON.stringify(path.join(ROOT, 'tests/helpers/'))} + file);`;
   // The last thing each script prints, at the very end of the output it goes to.
   const STACK = /\n\s+at .+\n$/;
   for (const [name, script, code, stream, last, preload, ...args] of [
@@ -89,6 +105,10 @@ ${preload}`);
     ['capture-codehashes, stopped by an exception', 'capture-codehashes.js', 2, 'stderr', STACK, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG}); }`)],
     ['build-package', 'package/build-package.js', 1, 'stderr', / the end\n$/, stub(PV, 'checkRegistry', `() => ['first', ${LONG}]`)],
     ['build-tokenlist', 'build-tokenlist.js', 1, 'stderr', / the end\n$/, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG}); }`)],
+    ['transfer-vns-ownership, an unreadable owner', 'transfer-vns-ownership.js', 2, 'stderr', /1 contract\(s\) failed or were skipped .*\n$/, `${chain} ${print}`, `--new-owner=0x${'11'.repeat(20)}`, '--targets=Root'],
+    ['transfer-vns-ownership, refused', 'transfer-vns-ownership.js', 1, 'stdout', /"\}\n$/, print, '--nope'],
+    ['lock-vinu-root', 'lock-vinu-root.js', 1, 'stdout', /"\}\n$/, `${chain} ${print}`],
+    ['bootstrap-vns', 'bootstrap-vns.js', 1, 'stderr', /\nFAILED: .+\n$/, print],
     ['build-marketplace', 'build-marketplace.js', 1, 'stderr', / the end\n$/, stub('utils/safe-json.js', 'safeReadJSON', `() => { throw new Error(${LONG}); }`)],
   ]) {
     it(`${name}: a late reader gets all of it, and exit code ${code}`, async () => {
