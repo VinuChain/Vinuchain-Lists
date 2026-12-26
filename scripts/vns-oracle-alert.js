@@ -9,6 +9,8 @@
 // - Later failures add a comment only for a new reason or after 12 quiet hours,
 //   but each one tries again to assign a person if nobody is assigned yet.
 // - The next successful update closes the issue, so every outage gets its own.
+// - What people were told is read from the issue and its comments, so a run that
+//   failed partway is finished by the next one without telling anyone twice.
 //
 // Only issues opened by the workflow itself are ever touched. Uses no
 // dependencies, so it also works when `npm ci` is what failed.
@@ -20,8 +22,9 @@ const LABEL = 'oracle-cron-failure';
 const MARKER = '<!-- vns-oracle-alert chain=206 -->';
 const REMINDER_MS = 12 * 60 * 60 * 1000;
 
-// Fixed sentences, because the issue's text is also how a later run knows which
-// reasons a person has already been told about.
+// Fixed sentences, because the text of the issue and its comments is also how a
+// later run knows what a person has already been told.
+const RECOVERED = 'Updates work again';
 const REASONS = {
   failed: 'An update of the testnet VC/USD oracle failed.',
   overdue: 'No update of the testnet VC/USD price has arrived for half of the time that it stays valid.',
@@ -49,6 +52,23 @@ async function openAlerts(api, marker) {
   );
 }
 
+// The workflows' own comments on an issue, oldest first.
+async function botComments(api, { number }) {
+  const comments = await allPages(api, `/issues/${number}/comments?`);
+  return comments.filter((comment) => comment.user?.login === BOT);
+}
+
+const isRecovery = ({ body }) => body.startsWith(RECOVERED);
+
+// Whether a person knows about this reason. An issue that is still open after its
+// recovery comment, because closing it failed, counts from that comment.
+async function wasTold(api, issue, text) {
+  const comments = await botComments(api, issue);
+  const recovery = comments.findLastIndex(isRecovery);
+  const since = recovery < 0 ? [issue, ...comments] : comments.slice(recovery + 1);
+  return since.some(({ body }) => body.includes(text));
+}
+
 // Returns why nobody was assigned, or null.
 async function assign(api, issue, login) {
   if (issue.assignees?.length) return null;
@@ -67,10 +87,9 @@ async function reportFailure({ api, assignee, runUrl, reason = 'failed', now = D
   const text = REASONS[reason];
   let [issue] = await openAlerts(api, MARKER);
   let done = 'is already open for this outage';
-  const isNew = issue && !issue.body.includes(text);
+  const isNew = issue && !(await wasTold(api, issue, text));
   if (isNew || (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS)) {
     await api('POST', `/issues/${issue.number}/comments`, { body: `${text} Latest run: ${runUrl}` });
-    if (isNew) await api('PATCH', `/issues/${issue.number}`, { body: `${issue.body}\n\n**Later:** ${text}` });
     done = isNew ? 'got a new reason' : 'got a reminder';
   } else if (!issue) {
     issue = await api('POST', '/issues', {
@@ -94,9 +113,12 @@ This issue closes by itself after the next successful update.`,
 
 async function reportSuccess({ api, runUrl }) {
   const open = await openAlerts(api, MARKER);
-  for (const { number } of open) {
-    await api('POST', `/issues/${number}/comments`, { body: `Updates work again: ${runUrl}` });
-    await api('PATCH', `/issues/${number}`, { state: 'closed', state_reason: 'completed' });
+  for (const issue of open) {
+    const last = (await botComments(api, issue)).at(-1);
+    if (!last || !isRecovery(last)) {
+      await api('POST', `/issues/${issue.number}/comments`, { body: `${RECOVERED}: ${runUrl}` });
+    }
+    await api('PATCH', `/issues/${issue.number}`, { state: 'closed', state_reason: 'completed' });
   }
   return open.length ? `Closed ${open.map(({ number }) => `#${number}`).join(', ')}.` : null;
 }
@@ -137,5 +159,5 @@ async function main() {
 if (require.main === module) main();
 
 module.exports = {
-  BOT, MARKER, REASONS, allPages, githubApi, openAlerts, reportFailure, reportSuccess, startsWithMarker,
+  BOT, MARKER, REASONS, botComments, githubApi, openAlerts, reportFailure, reportSuccess, startsWithMarker,
 };

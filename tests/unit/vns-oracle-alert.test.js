@@ -10,19 +10,22 @@ const alert = (extra) => ({
   number: 7, user: BOT, body: `${MARKER}\n${REASONS.failed}`, assignees: [], updated_at: hoursAgo(1), ...extra,
 });
 
-// A GitHub that can assign only `assignable`, and records every write.
-function github(issues, { assignable = 'someone', assignFails = false } = {}) {
-  const writes = [];
-  const api = async (method, url, body) => {
-    if (method === 'GET') return issues;
-    writes.push(`${method} ${url}`);
+// A GitHub that can assign only `assignable`, keeps comments, refuses the write
+// `gh.broken`, and records every write.
+function github(issues, { comments = [], assignable = 'someone', assignFails = false } = {}) {
+  const gh = { writes: [], comments };
+  gh.api = async (method, url, body) => {
+    if (method === 'GET') return url.includes('/comments?') ? comments : issues;
+    gh.writes.push(`${method} ${url}`);
+    if (gh.broken === `${method} ${url}`) throw new Error('GitHub answered 502');
+    if (url.endsWith('/comments')) comments.push({ user: BOT, ...body });
     if (url.endsWith('/assignees')) {
       if (assignFails) throw new Error('GitHub answered 422');
       return { assignees: body.assignees.filter((l) => l === assignable).map((login) => ({ login })) };
     }
     return method === 'POST' && url === '/issues' ? { number: 8, assignees: [] } : {};
   };
-  return { api, writes };
+  return gh;
 }
 const fail = (gh, assignee) => reportFailure({ api: gh.api, assignee, runUrl: 'RUN', now: NOW });
 
@@ -61,14 +64,47 @@ describe('VNS oracle failure alert (#161)', () => {
   });
 
   it('tells a person at once when the reason is new, and only once (#164)', async () => {
-    const writes = async (body) => {
-      const gh = github([alert({ body, assignees: [{ login: 'someone' }] })]);
-      await reportFailure({ api: gh.api, runUrl: 'RUN', reason: 'expired', now: NOW });
+    const body = `${MARKER}\n${REASONS.unreadable}`;
+    const writes = async (issue, comments) => {
+      const gh = github([alert({ body, assignees: [{ login: 'someone' }], ...issue })], { comments });
+      for (let run = 0; run < 2; run++) {
+        await reportFailure({ api: gh.api, runUrl: 'RUN', reason: 'expired', now: NOW });
+      }
       return gh.writes;
     };
-    const told = `${MARKER}\n${REASONS.unreadable}`;
-    expect(await writes(told)).to.deep.equal(['POST /issues/7/comments', 'PATCH /issues/7']);
-    expect(await writes(`${told}\n\n**Later:** ${REASONS.expired}`)).to.deep.equal([]);
+    expect(await writes()).to.deep.equal(['POST /issues/7/comments']);
+    // A person's comment that quotes the reason is not the workflow telling them.
+    expect(await writes({}, [{ user: { login: 'someone' }, body: REASONS.expired }]))
+      .to.deep.equal(['POST /issues/7/comments']);
+    // An issue from before #202 lists later reasons in its own text.
+    expect(await writes({ body: `${body}\n\n**Later:** ${REASONS.expired}` })).to.deep.equal([]);
+  });
+
+  it('finishes a recovery whose close failed without repeating the comment (#202)', async () => {
+    const gh = github([alert()]);
+    const succeed = () => reportSuccess({ api: gh.api, runUrl: 'RUN' });
+    gh.broken = 'PATCH /issues/7';
+    for (let run = 0; run < 2; run++) {
+      expect(await succeed().catch((error) => error.message)).to.equal('GitHub answered 502');
+    }
+    gh.broken = null;
+    expect(await succeed()).to.equal('Closed #7.');
+    expect(gh.writes).to.deep.equal(['POST /issues/7/comments', ...Array(3).fill('PATCH /issues/7')]);
+  });
+
+  it('tells a person when updates fail again before the issue could be closed (#202)', async () => {
+    const gh = github([alert({ assignees: [{ login: 'someone' }] })]);
+    gh.broken = 'PATCH /issues/7';
+    const succeed = () => reportSuccess({ api: gh.api, runUrl: 'RUN' }).catch(() => {});
+    for (let outage = 0; outage < 2; outage++) {
+      await succeed();
+      expect(await fail(gh)).to.match(/#7 got a new reason/);
+      expect(await fail(gh)).to.match(/#7 is already open/);
+    }
+    expect(gh.comments.map(({ body }) => body)).to.deep.equal([
+      'Updates work again: RUN', `${REASONS.failed} Latest run: RUN`,
+      'Updates work again: RUN', `${REASONS.failed} Latest run: RUN`,
+    ]);
   });
 
   it('closes only the issues the workflow opened for testnet', async () => {

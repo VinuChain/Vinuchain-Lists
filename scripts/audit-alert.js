@@ -15,7 +15,7 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
-const { BOT, allPages, githubApi, openAlerts, startsWithMarker } = require('./vns-oracle-alert');
+const { botComments, githubApi, openAlerts, startsWithMarker } = require('./vns-oracle-alert');
 
 const MARKER = '<!-- audit-alert -->';
 // GitHub refuses a body of more than 65,536 characters.
@@ -26,8 +26,7 @@ const resultIn = text => /^<!-- result: (\S+) -->$/.exec(text.split(/\r?\n/, 2)[
 
 /** The result that people were told last: in the newest comment, or in the issue if it has none. */
 async function lastTold(api, issue) {
-  const comments = await allPages(api, `/issues/${issue.number}/comments?`);
-  const own = comments.filter(comment => comment.user?.login === BOT && startsWithMarker(comment.body, MARKER));
+  const own = (await botComments(api, issue)).filter(comment => startsWithMarker(comment.body, MARKER));
   return resultIn((own.at(-1) ?? issue).body);
 }
 
