@@ -1,7 +1,9 @@
 name: Trigger start delay (temporary)
 
-# Measures how fast an issue edit starts a run (#158). It reads and changes
-# nothing, and is removed after the measurement.
+# Measures how fast an issue edit starts a run (#158). It reads only event
+# metadata, changes nothing, and is removed after the measurement.
+# The run's name carries the edit's time, to the second. The measurement's edits
+# are an hour apart; two runs with one time count as ambiguous, never as a pass.
 run-name: Edit ${{ github.event.issue.updated_at }}
 
 on:
