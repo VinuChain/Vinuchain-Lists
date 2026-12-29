@@ -13,7 +13,7 @@
 //   failed partway is finished by the next one without telling anyone twice.
 // - The updater and the watch can run at the same time, so an issue that one closes while the
 //   other reports a failure on it is opened again: by that run or, if a request fails then, by the
-//   next one.
+//   next one. So a report that arrives after a later success also opens it, until the update after.
 //
 // Only issues opened by the workflow itself are ever touched. Uses no
 // dependencies, so it also works when `npm ci` is what failed.
