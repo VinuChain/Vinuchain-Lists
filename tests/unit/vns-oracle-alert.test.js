@@ -10,33 +10,49 @@ const alert = (extra) => ({
   number: 7, user: BOT, body: `${MARKER}\n${REASONS.failed}`, assignees: [], updated_at: hoursAgo(1), ...extra,
 });
 
-// A GitHub that can assign only `assignable`, keeps each issue's comments and state, serves
-// lists in pages of 100, refuses the write `gh.broken`, and records every write. `gh.before`
-// runs another alert run just before one request, to interleave the two workflows.
+// A GitHub that can assign only `assignable`, keeps each issue's comments, state and closer,
+// serves lists in pages of 100, refuses the request `gh.broken`, and records every write.
+// `gh.before` runs another alert run just before one request, to interleave the two workflows.
+// `gh.fault` fails the request with that index: before it takes effect, or only its answer.
 function github(issues, { comments = [], assignable = 'someone', assignFails = false } = {}) {
-  const gh = { writes: [], comments: comments.map((comment) => ({ on: 7, ...comment })), state: {}, before: {} };
-  gh.api = async (method, url, body) => {
+  const gh = {
+    writes: [], comments: comments.map((comment) => ({ on: 7, ...comment })), state: {}, closer: {}, before: {}, requests: 0,
+  };
+  const handle = async (method, url, body) => {
     const request = `${method} ${url.split('?')[0]}`;
     const other = gh.before[request];
     delete gh.before[request];
     await other?.();
     const [, number, list] = /^\/issues\/(\d+)(\/comments)?/.exec(url) ?? [];
+    if (method !== 'GET') gh.writes.push(`${method} ${url}`);
+    if (gh.broken === `${method} ${url}`) throw new Error('GitHub answered 502');
     if (method === 'GET') {
-      if (number && !list) return { number: Number(number), state: gh.state[number] ?? 'open' };
+      const state = (n) => gh.state[n] ?? 'open';
+      if (number && !list) return { number: Number(number), state: state(number), closed_by: gh.closer[number] };
+      const query = new URL(url, 'https://github.example').searchParams;
+      // Newest first, like GitHub.
       const all = list ? gh.comments.filter(({ on }) => on === Number(number))
-        : issues.filter((issue) => (gh.state[issue.number] ?? 'open') === 'open');
-      const page = Number(new URL(url, 'https://github.example').searchParams.get('page'));
+        : issues.filter((issue) => state(issue.number) === query.get('state')).sort((a, b) => b.number - a.number);
+      const page = Number(query.get('page') ?? 1);
       return all.slice(100 * (page - 1), 100 * page);
     }
-    gh.writes.push(`${method} ${url}`);
-    if (gh.broken === `${method} ${url}`) throw new Error('GitHub answered 502');
     if (list) gh.comments.push({ on: Number(number), user: BOT, ...body });
-    if (method === 'PATCH') gh.state[number] = body.state;
+    if (method === 'PATCH') {
+      gh.state[number] = body.state;
+      gh.closer[number] = body.state === 'closed' ? BOT : null;
+    }
     if (url.endsWith('/assignees')) {
       if (assignFails) throw new Error('GitHub answered 422');
       return { assignees: body.assignees.filter((l) => l === assignable).map((login) => ({ login })) };
     }
     return method === 'POST' && url === '/issues' ? { number: 8, assignees: [] } : {};
+  };
+  gh.api = async (method, url, body) => {
+    const fault = gh.fault?.at === gh.requests++ ? gh.fault : null;
+    if (fault && !fault.applied) throw new Error('GitHub answered 502');
+    const answer = await handle(method, url, body);
+    if (fault) throw new Error('GitHub answered 502');
+    return answer;
   };
   return gh;
 }
@@ -174,7 +190,7 @@ describe('VNS oracle failure alert (#161)', () => {
     const gh = github([assigned(), alert({ number: 9 })]);
     await succeed(gh);
     expect(gh.writes).to.deep.equal([
-      'POST /issues/7/comments', 'PATCH /issues/7', 'POST /issues/9/comments', 'PATCH /issues/9',
+      'POST /issues/9/comments', 'PATCH /issues/9', 'POST /issues/7/comments', 'PATCH /issues/7',
     ]);
   });
 
@@ -201,6 +217,76 @@ describe('VNS oracle failure alert (#161)', () => {
     early.before['GET /issues/7'] = () => succeed(early);
     await expire(early);
     expect(early.state[7]).to.equal('closed');
+    // Both the issue it closed and the one it had to open again are named.
+    const two = github([assigned(), alert({ number: 9 })]);
+    two.before['PATCH /issues/7'] = () => expire(two);
+    two.before['PATCH /issues/9'] = async () => {};
+    expect(await succeed(two)).to.match(/Reopened #/).and.match(/Closed #/);
+  });
+
+  it('finishes on the next run what a failed request left closed (#202)', async () => {
+    const expire = (gh) => reportFailure({ api: gh.api, runUrl: 'RUN', reason: 'expired', now: NOW });
+    // Each pair interleaves the two workflows; every request of the pair fails once, in both ways.
+    const pairs = [
+      [succeed, expire, 'PATCH /issues/7'],
+      [expire, succeed, 'POST /issues/7/comments'],
+      [expire, succeed, 'GET /issues/7'],
+    ];
+    const run = async (first, second, request, fault) => {
+      const gh = github([assigned()]);
+      gh.fault = fault;
+      gh.before[request] = () => second(gh).catch(() => {});
+      await first(gh).catch(() => {});
+      gh.fault = null;
+      gh.before = {};
+      return gh;
+    };
+    let leftBehind = 0;
+    for (const [first, second, request] of pairs) {
+      const { requests } = await run(first, second, request);
+      for (const applied of [false, true]) {
+        for (let at = 0; at < requests; at++) {
+          for (const next of [succeed, expire]) {
+            const gh = await run(first, second, request, { at, applied });
+            const last = () => gh.comments.at(-1)?.body;
+            if (gh.state[7] === 'closed' && last()?.startsWith(REASONS.expired)) leftBehind++;
+            await next(gh);
+            const told = gh.writes.includes('POST /issues');
+            const where = `${request}, request ${at}, applied ${applied}, then ${next === succeed ? 'success' : 'failure'}`;
+            if (next === succeed) {
+              expect(gh.state[7] === 'closed' && last()?.startsWith(REASONS.expired), where).to.not.equal(true);
+            } else {
+              expect(gh.state[7] !== 'closed' || told || !last()?.startsWith(REASONS.expired), where).to.equal(true);
+            }
+          }
+        }
+      }
+    }
+    expect(leftBehind).to.be.greaterThan(0);
+  });
+
+  it('leaves an issue that a person closed, or an older one, closed', async () => {
+    const failure = bot(`${REASONS.failed} Latest run: RUN`);
+    const byPerson = github([assigned()], { comments: [failure] });
+    byPerson.state[7] = 'closed';
+    byPerson.closer[7] = { login: 'someone' };
+    expect(await succeed(byPerson)).to.equal(null);
+    expect(await fail(byPerson, 'someone')).to.match(/#8 was opened/);
+    expect(byPerson.writes).to.deep.equal(['POST /issues', 'POST /issues/8/assignees']);
+
+    const older = github([assigned(), alert({ number: 9 })], { comments: [failure] });
+    for (const number of [7, 9]) Object.assign(older.state, { [number]: 'closed' });
+    for (const number of [7, 9]) older.closer[number] = BOT;
+    expect(await succeed(older)).to.equal(null);
+    expect(older.writes).to.deep.equal([]);
+  });
+
+  it('assigns a person and says so when it cannot check the issue after its comment', async () => {
+    const gh = github([alert()]);
+    gh.broken = 'GET /issues/7';
+    expect(await fail(gh, 'someone')).to.equal('Issue #7 is already open for this outage. A person is assigned to it.');
+    const text = await reportFailure({ api: gh.api, assignee: 'someone', runUrl: 'RUN', reason: 'expired', now: NOW });
+    expect(text).to.match(/got a new reason\. A person is assigned to it\. \*\*It may have been closed meanwhile:\*\*/);
   });
 
   it('cannot change the result of the run it reports on', () => {

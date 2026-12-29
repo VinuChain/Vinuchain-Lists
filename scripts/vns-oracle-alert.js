@@ -12,7 +12,8 @@
 // - What people were told is read from the issue and its comments, so a run that
 //   failed partway is finished by the next one without telling anyone twice.
 // - The updater and the watch can run at the same time, so an issue that one closes while the
-//   other reports a failure on it is opened again.
+//   other reports a failure on it is opened again: by that run or, if a request fails then, by the
+//   next one.
 //
 // Only issues opened by the workflow itself are ever touched. Uses no
 // dependencies, so it also works when `npm ci` is what failed.
@@ -47,11 +48,12 @@ async function allPages(api, path) {
 // The marker counts only as the first line: another alert may quote text that contains it.
 const startsWithMarker = (body, marker) => body?.split(/\r?\n/, 1)[0] === marker;
 
+const isAlert = (marker) => (issue) =>
+  !issue.pull_request && issue.user?.login === BOT && startsWithMarker(issue.body, marker);
+
 async function openAlerts(api, marker) {
   const issues = await allPages(api, `/issues?state=open&creator=${encodeURIComponent(BOT)}&`);
-  return issues.filter(
-    (issue) => !issue.pull_request && issue.user?.login === BOT && startsWithMarker(issue.body, marker),
-  );
+  return issues.filter(isAlert(marker));
 }
 
 // The workflows' own comments on an issue, oldest first.
@@ -66,13 +68,29 @@ const isFailure = ({ body }) => Object.values(REASONS).some((reason) => body?.st
 // The comments that this script wrote: other workflows comment as the same bot.
 const alertComments = async (api, issue) => (await botComments(api, issue)).filter((c) => isRecovery(c) || isFailure(c));
 
-// Opens the issue again if a failure is the last thing said on it. Each side calls this after
-// its own write, so in any order one of them sees the other's.
-async function reopenIfFailureIsLast(api, issue) {
+async function failureIsLast(api, issue) {
   const last = (await alertComments(api, issue)).at(-1);
-  if (!last || !isFailure(last)) return false;
-  await api('PATCH', `/issues/${issue.number}`, { state: 'open' });
+  return Boolean(last) && isFailure(last);
+}
+
+const reopen = (api, { number }) => api('PATCH', `/issues/${number}`, { state: 'open' });
+
+// Opens the issue again if a failure is the last thing said on it. Each side calls this after
+// its own write, so if their requests succeed, one of them sees the other's in any order.
+async function reopenIfFailureIsLast(api, issue) {
+  if (!(await failureIsLast(api, issue))) return false;
+  await reopen(api, issue);
   return true;
+}
+
+// The newest closed alert, if a request failed before it could be opened again: the workflow
+// closed it, yet a failure is the last thing said on it. One that a person closed stays closed.
+async function leftClosed(api) {
+  const closed = await api('GET', `/issues?state=closed&creator=${encodeURIComponent(BOT)}&labels=${LABEL}&per_page=100`);
+  const newest = closed.find(isAlert(MARKER));
+  if (!newest || !(await failureIsLast(api, newest))) return null;
+  const { closed_by: closer } = await api('GET', `/issues/${newest.number}`);
+  return closer?.login === BOT ? newest : null;
 }
 
 // Whether a person knows about this reason. An issue that is still open after its
@@ -101,12 +119,17 @@ async function assign(api, issue, login) {
 async function reportFailure({ api, assignee, runUrl, reason = 'failed', now = Date.now() }) {
   const text = REASONS[reason];
   let [issue] = await openAlerts(api, MARKER);
+  if (!issue) {
+    issue = await leftClosed(api);
+    if (issue) await reopen(api, issue);
+  }
   let done = 'is already open for this outage';
+  let commented = false;
   const isNew = issue && !(await wasTold(api, issue, text));
   if (isNew || (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS)) {
     await api('POST', `/issues/${issue.number}/comments`, { body: `${text} Latest run: ${runUrl}` });
     done = isNew ? 'got a new reason' : 'got a reminder';
-    if ((await api('GET', `/issues/${issue.number}`)).state === 'closed') await reopenIfFailureIsLast(api, issue);
+    commented = true;
   } else if (!issue) {
     issue = await api('POST', '/issues', {
       title: 'Testnet VNS price oracle needs attention',
@@ -122,13 +145,26 @@ This issue closes by itself after the next successful update.`,
     done = 'was opened';
   }
   const problem = await assign(api, issue, assignee);
+  let unchecked = '';
+  if (commented) {
+    try {
+      if ((await api('GET', `/issues/${issue.number}`)).state === 'closed') await reopenIfFailureIsLast(api, issue);
+    } catch (error) {
+      unchecked = ` **It may have been closed meanwhile:** ${error.message}. If so, the next run opens it again.`;
+    }
+  }
   return `Issue #${issue.number} ${done}.${
     problem ? ` **Nobody was assigned:** ${problem}.` : ' A person is assigned to it.'
-  }`;
+  }${unchecked}`;
 }
 
 async function reportSuccess({ api, runUrl }) {
   const open = await openAlerts(api, MARKER);
+  if (!open.length) {
+    const left = await leftClosed(api);
+    if (left) open.push(left);
+  }
+  const closed = [];
   const reopened = [];
   for (const issue of open) {
     const last = (await alertComments(api, issue)).at(-1);
@@ -136,11 +172,14 @@ async function reportSuccess({ api, runUrl }) {
       await api('POST', `/issues/${issue.number}/comments`, { body: `${RECOVERED}: ${runUrl}` });
     }
     await api('PATCH', `/issues/${issue.number}`, { state: 'closed', state_reason: 'completed' });
-    if (await reopenIfFailureIsLast(api, issue)) reopened.push(issue);
+    ((await reopenIfFailureIsLast(api, issue)) ? reopened : closed).push(issue);
   }
   const list = (issues) => issues.map(({ number }) => `#${number}`).join(', ');
-  if (reopened.length) return `Reopened ${list(reopened)}: a failure was reported while it was closing.`;
-  return open.length ? `Closed ${list(open)}.` : null;
+  const text = [
+    closed.length && `Closed ${list(closed)}.`,
+    reopened.length && `Reopened ${list(reopened)}: a failure was reported while it was closing.`,
+  ].filter(Boolean).join(' ');
+  return text || null;
 }
 
 function githubApi({ GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN }) {
