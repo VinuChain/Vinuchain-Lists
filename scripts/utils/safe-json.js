@@ -1,20 +1,14 @@
-/**
- * Safe JSON parsing utilities
- */
-
 const fs = require('fs');
 const path = require('path');
 const { MAX_FILE_SIZE, EXIT_CODES } = require('./constants');
 
 /**
- * Safely parse JSON with protection against prototype pollution
- * @param {string} text - JSON string to parse
- * @returns {Object} Parsed object with dangerous keys removed
- * @throws {SyntaxError} If JSON is invalid
+ * @param {string} text
+ * @returns {Object} Parsed data with prototype pollution keys removed.
+ * @throws {SyntaxError} If the JSON is invalid.
  */
 function safeParse(text) {
   return JSON.parse(text, (key, value) => {
-    // Block prototype pollution keys
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       return undefined;
     }
@@ -23,11 +17,10 @@ function safeParse(text) {
 }
 
 /**
- * Safely read and parse JSON file with size limits
- * @param {string} filePath - Path to JSON file
- * @param {number} maxSize - Maximum file size in bytes (default from constants)
- * @returns {Object} Parsed JSON object
- * @throws {Error} If file too large, missing, or invalid JSON
+ * @param {string} filePath
+ * @param {number} maxSize - Byte limit, defaulting to MAX_FILE_SIZE.
+ * @returns {Object}
+ * @throws {Error} If reading or parsing fails or the file exceeds maxSize.
  */
 function safeReadJSON(filePath, maxSize = MAX_FILE_SIZE) {
   if (!fs.existsSync(filePath)) {
@@ -43,7 +36,6 @@ function safeReadJSON(filePath, maxSize = MAX_FILE_SIZE) {
 
   const content = fs.readFileSync(filePath, 'utf8');
 
-  // Parse safely with prototype pollution protection
   try {
     return safeParse(content);
   } catch (e) {
@@ -55,11 +47,10 @@ function safeReadJSON(filePath, maxSize = MAX_FILE_SIZE) {
 }
 
 /**
- * Load schema file with comprehensive error handling
- * @param {string} schemaPath - Path to schema file
- * @param {string} schemaName - Human-readable schema name for errors
- * @returns {Object} Parsed schema object
- * @throws {Error} Fatal error if schema cannot be loaded
+ * Prints the error and exits if the schema cannot be loaded.
+ * @param {string} schemaPath
+ * @param {string} schemaName - Label for error messages.
+ * @returns {Object}
  */
 function loadSchema(schemaPath, schemaName) {
   try {
@@ -72,7 +63,6 @@ function loadSchema(schemaPath, schemaName) {
 
     return schema;
   } catch (e) {
-    // Fatal error - cannot continue without schemas
     console.error(`\x1b[31mFATAL: Failed to load ${schemaName}\x1b[0m`);
     console.error(`Path: ${schemaPath}`);
     console.error(`Error: ${e.message}`);
@@ -81,14 +71,11 @@ function loadSchema(schemaPath, schemaName) {
 }
 
 /**
- * Sanitize string for safe terminal output
- * Prevents terminal escape code injection
- * @param {string} str - String to sanitize
- * @returns {string} Sanitized string
+ * @param {string} str
+ * @returns {string} Text without ANSI color codes or control characters.
  */
 function sanitizeForTerminal(str) {
   if (typeof str !== 'string') return String(str);
-  // Remove ANSI escape codes (e.g., \x1b[31m) and control characters
   return str
     .replace(/\x1b\[[0-9;]*m/g, '') // Remove ANSI color codes
     .replace(/[\x00-\x1F\x7F-\x9F]/g, ''); // Remove other control characters

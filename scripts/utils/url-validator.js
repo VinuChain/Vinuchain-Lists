@@ -1,7 +1,3 @@
-/**
- * URL validation utilities with SSRF protection
- */
-
 const net = require('net');
 const {
   MAX_URL_LENGTH,
@@ -10,9 +6,9 @@ const {
 } = require('./constants');
 
 /**
- * Validate URL format (basic check)
- * @param {string} urlString - URL to validate
- * @returns {{valid: boolean, error?: string}} Validation result
+ * Use validateURL for host and port checks.
+ * @param {string} urlString
+ * @returns {{valid: boolean, error?: string}}
  */
 function validateURLFormat(urlString) {
   if (typeof urlString !== 'string') {
@@ -42,9 +38,9 @@ function validateURLFormat(urlString) {
 }
 
 /**
- * Check if hostname is blocked for SSRF protection: any IP address, or a local or metadata name
- * @param {string} hostname - Hostname to check
- * @returns {boolean} True if hostname is blocked
+ * Blocks IP addresses and the listed local and metadata hosts.
+ * @param {string} hostname
+ * @returns {boolean}
  */
 function isBlockedHost(hostname) {
   // URL.hostname keeps the brackets on IPv6 and any trailing dots
@@ -54,10 +50,9 @@ function isBlockedHost(hostname) {
 }
 
 /**
- * Validate URL with SSRF protection
- * @param {string} urlString - URL to validate
- * @param {string} fieldName - Field name for error messages
- * @returns {{valid: boolean, error?: string}} Validation result
+ * @param {string} urlString
+ * @param {string} fieldName - Label for error messages.
+ * @returns {{valid: boolean, error?: string}}
  */
 function validateURL(urlString, fieldName = 'URL') {
   const formatCheck = validateURLFormat(urlString);
@@ -95,10 +90,9 @@ function validateURL(urlString, fieldName = 'URL') {
 }
 
 /**
- * Validate multiple URLs in an object
- * @param {Object} obj - Object containing URL fields
- * @param {string[]} urlFields - Array of field names that should contain URLs
- * @returns {{valid: boolean, errors: string[]}} Validation result with all errors
+ * @param {Object} obj
+ * @param {string[]} urlFields - Fields to check when their values are present.
+ * @returns {{valid: boolean, errors: string[]}}
  */
 function validateURLs(obj, urlFields) {
   const errors = [];
@@ -106,7 +100,6 @@ function validateURLs(obj, urlFields) {
   for (const field of urlFields) {
     const value = obj[field];
 
-    // Skip if field is not present (it may be optional)
     if (value === undefined || value === null) {
       continue;
     }

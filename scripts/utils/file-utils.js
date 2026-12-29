@@ -1,15 +1,10 @@
-/**
- * Safe file operation utilities
- */
-
 const fs = require('fs');
 const path = require('path');
 const { SAFE_CONTRACT_NAME_PATTERN } = require('./constants');
 
 /**
- * Validate filename is safe (no path traversal)
- * @param {string} filename - Filename to validate
- * @returns {{valid: boolean, error?: string}} Validation result
+ * @param {string} filename - A single path component.
+ * @returns {{valid: boolean, error?: string}}
  */
 function validateSafeFilename(filename) {
   if (typeof filename !== 'string') {
@@ -32,9 +27,8 @@ function validateSafeFilename(filename) {
 }
 
 /**
- * Validate contract name for safety
- * @param {string} contractName - Contract name to validate
- * @returns {{valid: boolean, error?: string}} Validation result
+ * @param {string} contractName
+ * @returns {{valid: boolean, error?: string}}
  */
 function validateContractName(contractName) {
   if (typeof contractName !== 'string') {
@@ -52,10 +46,10 @@ function validateContractName(contractName) {
 }
 
 /**
- * Join parts to a base directory; validateSafeFilename keeps every part inside it
- * @param {string} baseDir - Base directory path, not empty
- * @param {...string} parts - Path parts to join
- * @returns {{valid: boolean, path?: string, error?: string}} Validation result
+ * Each part must pass validateSafeFilename to stay inside the base directory.
+ * @param {string} baseDir - Nonempty base directory.
+ * @param {...string} parts
+ * @returns {{valid: boolean, path?: string, error?: string}}
  */
 function safePathJoin(baseDir, ...parts) {
   for (const part of parts) {
@@ -75,10 +69,9 @@ function readError(e, target, kind) {
 }
 
 /**
- * Safely read file with existence check in single operation
- * Avoids TOCTOU race condition
- * @param {string} filePath - Path to read
- * @returns {{success: boolean, content?: string, error?: string}} Read result
+ * Read directly to avoid a race between an existence check and the read.
+ * @param {string} filePath
+ * @returns {{success: boolean, content?: string, error?: string}}
  */
 function safeReadFile(filePath) {
   try {
@@ -90,9 +83,8 @@ function safeReadFile(filePath) {
 }
 
 /**
- * Get directory entries with error handling
- * @param {string} dirPath - Directory to read
- * @returns {{success: boolean, entries?: string[], error?: string}} Read result
+ * @param {string} dirPath
+ * @returns {{success: boolean, entries?: string[], error?: string}}
  */
 function safeReadDir(dirPath) {
   try {
@@ -104,9 +96,8 @@ function safeReadDir(dirPath) {
 }
 
 /**
- * Check if path is a directory
- * @param {string} dirPath - Path to check
- * @returns {boolean} True if path is a directory
+ * @param {string} dirPath
+ * @returns {boolean} False if the path is inaccessible or is not a directory.
  */
 function isDirectory(dirPath) {
   try {
