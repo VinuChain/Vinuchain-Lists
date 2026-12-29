@@ -12,9 +12,9 @@
 // - What people were told is read from the issue and its comments, so a run that
 //   failed partway is finished by the next one without telling anyone twice.
 // - The updater and the watch can run at the same time, so an issue that one closes while the
-//   other reports a failure on it is opened again. If a request fails at that moment, a run in the
-//   next two days finishes it. So a report that arrives after a later success also opens it, until
-//   the update after. An issue that a person closed stays closed.
+//   other reports a failure on it is opened again. If a request fails at that moment, a later run
+//   finishes it, as long as one comes within two days. So a report that arrives after a later
+//   success also opens it, until the update after. An issue that a person closed stays closed.
 //
 // Only issues opened by the workflow itself are ever touched. Uses no
 // dependencies, so it also works when `npm ci` is what failed.
@@ -123,11 +123,14 @@ async function assign(api, issue, login) {
 async function reportFailure({ api, assignee, runUrl, reason = 'failed', now = Date.now() }) {
   const text = REASONS[reason];
   let [issue] = await openAlerts(api, MARKER);
+  let done = 'is already open for this outage';
   if (!issue) {
     [issue] = await leftClosed(api, now);
-    if (issue) await reopen(api, issue);
+    if (issue) {
+      await reopen(api, issue);
+      done = 'was opened again, because an earlier run could not finish';
+    }
   }
-  let done = 'is already open for this outage';
   let commented = false;
   const isNew = issue && !(await wasTold(api, issue, text));
   if (isNew || (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS)) {
@@ -154,7 +157,7 @@ This issue closes by itself after the next successful update.`,
     try {
       if (await isLeftClosed(api, issue)) await reopen(api, issue);
     } catch (error) {
-      unchecked = ` **It may have been closed meanwhile:** ${error.message}. If so, a later run finishes it.`;
+      unchecked = ` **It could not be checked for a close meanwhile:** ${error.message}. A later run finishes it.`;
     }
   }
   return `Issue #${issue.number} ${done}.${
@@ -163,8 +166,7 @@ This issue closes by itself after the next successful update.`,
 }
 
 async function reportSuccess({ api, runUrl, now = Date.now() }) {
-  const open = await openAlerts(api, MARKER);
-  if (!open.length) open.push(...(await leftClosed(api, now)));
+  const open = [...(await openAlerts(api, MARKER)), ...(await leftClosed(api, now))];
   const closed = [];
   const reopened = [];
   for (const issue of open) {

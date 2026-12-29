@@ -44,8 +44,10 @@ function github(issues, { comments = [], assignable = 'someone', assignFails = f
     }
     if (list) gh.comments.push({ on: Number(number), user: BOT, ...body });
     if (method === 'PATCH') {
+      // Closing a closed issue again leaves who closed it.
+      if (body.state === 'open') gh.closer[number] = null;
+      else if (gh.state[number] !== 'closed') gh.closer[number] = BOT;
       gh.state[number] = body.state;
-      gh.closer[number] = body.state === 'closed' ? BOT : null;
     }
     if (url.endsWith('/assignees')) {
       if (assignFails) throw new Error('GitHub answered 422');
@@ -317,6 +319,17 @@ describe('VNS oracle failure alert (#161)', () => {
     expect(gh.writes).to.deep.equal(['POST /issues/7/comments', 'PATCH /issues/7']);
   });
 
+  it('says that it opened again what an earlier run left closed', async () => {
+    const gh = closedBy(github([assigned()], { comments: [failure] }), BOT, 7);
+    expect(await fail(gh, 'someone')).to.match(/#7 was opened again, because an earlier run could not finish/);
+    expect(gh.writes).to.deep.equal(['PATCH /issues/7']);
+  });
+
+  it('closes an older unfinished issue in the same run as the open one', async () => {
+    const gh = closedBy(github([assigned(), alert({ number: 9 })], { comments: [failure] }), BOT, 7);
+    expect(await succeed(gh)).to.equal('Closed #9, #7.');
+  });
+
   it('does not take another comment that only starts the same way for its own', async () => {
     const gh = github([assigned()], { comments: [bot('Updates work again: pending verification')] });
     await succeed(gh);
@@ -328,7 +341,7 @@ describe('VNS oracle failure alert (#161)', () => {
     gh.broken = 'GET /issues/7';
     expect(await fail(gh, 'someone')).to.equal('Issue #7 is already open for this outage. A person is assigned to it.');
     const text = await reportFailure({ api: gh.api, assignee: 'someone', runUrl: RUN, reason: 'expired', now: NOW });
-    expect(text).to.match(/got a new reason\. A person is assigned to it\. \*\*It may have been closed meanwhile:\*\*/);
+    expect(text).to.match(/got a new reason\. A person is assigned to it\. \*\*It could not be checked for a close meanwhile:\*\*/);
   });
 
   it('cannot change the result of the run it reports on', () => {
