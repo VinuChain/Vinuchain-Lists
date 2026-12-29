@@ -11,6 +11,8 @@
 // - The next successful update closes the issue, so every outage gets its own.
 // - What people were told is read from the issue and its comments, so a run that
 //   failed partway is finished by the next one without telling anyone twice.
+// - The updater and the watch can run at the same time, so an issue that one closes while the
+//   other reports a failure on it is opened again.
 //
 // Only issues opened by the workflow itself are ever touched. Uses no
 // dependencies, so it also works when `npm ci` is what failed.
@@ -58,12 +60,25 @@ async function botComments(api, { number }) {
   return comments.filter((comment) => comment.user?.login === BOT);
 }
 
-const isRecovery = ({ body }) => body.startsWith(RECOVERED);
+const isRecovery = ({ body }) => body?.startsWith(`${RECOVERED}: `);
+const isFailure = ({ body }) => Object.values(REASONS).some((reason) => body?.startsWith(`${reason} Latest run: `));
+
+// The comments that this script wrote: other workflows comment as the same bot.
+const alertComments = async (api, issue) => (await botComments(api, issue)).filter((c) => isRecovery(c) || isFailure(c));
+
+// Opens the issue again if a failure is the last thing said on it. Each side calls this after
+// its own write, so in any order one of them sees the other's.
+async function reopenIfFailureIsLast(api, issue) {
+  const last = (await alertComments(api, issue)).at(-1);
+  if (!last || !isFailure(last)) return false;
+  await api('PATCH', `/issues/${issue.number}`, { state: 'open' });
+  return true;
+}
 
 // Whether a person knows about this reason. An issue that is still open after its
 // recovery comment, because closing it failed, counts from that comment.
 async function wasTold(api, issue, text) {
-  const comments = await botComments(api, issue);
+  const comments = await alertComments(api, issue);
   const recovery = comments.findLastIndex(isRecovery);
   const since = recovery < 0 ? [issue, ...comments] : comments.slice(recovery + 1);
   return since.some(({ body }) => body.includes(text));
@@ -91,6 +106,7 @@ async function reportFailure({ api, assignee, runUrl, reason = 'failed', now = D
   if (isNew || (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS)) {
     await api('POST', `/issues/${issue.number}/comments`, { body: `${text} Latest run: ${runUrl}` });
     done = isNew ? 'got a new reason' : 'got a reminder';
+    if ((await api('GET', `/issues/${issue.number}`)).state === 'closed') await reopenIfFailureIsLast(api, issue);
   } else if (!issue) {
     issue = await api('POST', '/issues', {
       title: 'Testnet VNS price oracle needs attention',
@@ -113,14 +129,18 @@ This issue closes by itself after the next successful update.`,
 
 async function reportSuccess({ api, runUrl }) {
   const open = await openAlerts(api, MARKER);
+  const reopened = [];
   for (const issue of open) {
-    const last = (await botComments(api, issue)).at(-1);
+    const last = (await alertComments(api, issue)).at(-1);
     if (!last || !isRecovery(last)) {
       await api('POST', `/issues/${issue.number}/comments`, { body: `${RECOVERED}: ${runUrl}` });
     }
     await api('PATCH', `/issues/${issue.number}`, { state: 'closed', state_reason: 'completed' });
+    if (await reopenIfFailureIsLast(api, issue)) reopened.push(issue);
   }
-  return open.length ? `Closed ${open.map(({ number }) => `#${number}`).join(', ')}.` : null;
+  const list = (issues) => issues.map(({ number }) => `#${number}`).join(', ');
+  if (reopened.length) return `Reopened ${list(reopened)}: a failure was reported while it was closing.`;
+  return open.length ? `Closed ${list(open)}.` : null;
 }
 
 function githubApi({ GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN }) {
@@ -159,5 +179,5 @@ async function main() {
 if (require.main === module) main();
 
 module.exports = {
-  BOT, MARKER, REASONS, botComments, githubApi, openAlerts, reportFailure, reportSuccess, startsWithMarker,
+  MARKER, REASONS, botComments, githubApi, openAlerts, reportFailure, reportSuccess, startsWithMarker,
 };

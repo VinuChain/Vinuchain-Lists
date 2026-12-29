@@ -10,15 +10,28 @@ const alert = (extra) => ({
   number: 7, user: BOT, body: `${MARKER}\n${REASONS.failed}`, assignees: [], updated_at: hoursAgo(1), ...extra,
 });
 
-// A GitHub that can assign only `assignable`, keeps comments, refuses the write
-// `gh.broken`, and records every write.
+// A GitHub that can assign only `assignable`, keeps each issue's comments and state, serves
+// lists in pages of 100, refuses the write `gh.broken`, and records every write. `gh.before`
+// runs another alert run just before one request, to interleave the two workflows.
 function github(issues, { comments = [], assignable = 'someone', assignFails = false } = {}) {
-  const gh = { writes: [], comments };
+  const gh = { writes: [], comments: comments.map((comment) => ({ on: 7, ...comment })), state: {}, before: {} };
   gh.api = async (method, url, body) => {
-    if (method === 'GET') return url.includes('/comments?') ? comments : issues;
+    const request = `${method} ${url.split('?')[0]}`;
+    const other = gh.before[request];
+    delete gh.before[request];
+    await other?.();
+    const [, number, list] = /^\/issues\/(\d+)(\/comments)?/.exec(url) ?? [];
+    if (method === 'GET') {
+      if (number && !list) return { number: Number(number), state: gh.state[number] ?? 'open' };
+      const all = list ? gh.comments.filter(({ on }) => on === Number(number))
+        : issues.filter((issue) => (gh.state[issue.number] ?? 'open') === 'open');
+      const page = Number(new URL(url, 'https://github.example').searchParams.get('page'));
+      return all.slice(100 * (page - 1), 100 * page);
+    }
     gh.writes.push(`${method} ${url}`);
     if (gh.broken === `${method} ${url}`) throw new Error('GitHub answered 502');
-    if (url.endsWith('/comments')) comments.push({ user: BOT, ...body });
+    if (list) gh.comments.push({ on: Number(number), user: BOT, ...body });
+    if (method === 'PATCH') gh.state[number] = body.state;
     if (url.endsWith('/assignees')) {
       if (assignFails) throw new Error('GitHub answered 422');
       return { assignees: body.assignees.filter((l) => l === assignable).map((login) => ({ login })) };
@@ -124,11 +137,70 @@ describe('VNS oracle failure alert (#161)', () => {
   it('finds its issue behind more than 100 newer ones', async () => {
     const issues = [...Array.from({ length: 100 }, () => alert({ body: 'other' })), alert({ number: 5 })];
     const gh = github(issues);
-    const api = async (method, url, body) => {
-      const all = await gh.api(method, url, body);
-      return method === 'GET' ? all.slice(100 * (new URL(url, 'https://github.example').searchParams.get('page') - 1)).slice(0, 100) : all;
-    };
-    expect(await reportSuccess({ api, runUrl: 'RUN' })).to.equal('Closed #5.');
+    expect(await reportSuccess({ api: gh.api, runUrl: 'RUN' })).to.equal('Closed #5.');
+  });
+
+  const succeed = (gh) => reportSuccess({ api: gh.api, runUrl: 'RUN' });
+  const person = (body) => ({ user: { login: 'someone' }, body });
+  const bot = (body) => ({ user: BOT, body });
+  const recovered = bot('Updates work again: RUN');
+  const assigned = () => alert({ assignees: [{ login: 'someone' }] });
+
+  it('reads only its own comments, not a person\'s or another workflow\'s (#202)', async () => {
+    const others = [
+      bot(null), bot(`Note: ${REASONS.expired}`), bot(REASONS.expired), bot('Updates work again soon'),
+      person('Updates work again: RUN'), person(`${REASONS.expired} Latest run: RUN`),
+    ];
+    // None of them tells a person about the reason.
+    const expired = github([assigned()], { comments: others });
+    expect(await reportFailure({ api: expired.api, runUrl: 'RUN', reason: 'expired', now: NOW })).to.match(/got a new reason/);
+    // None of them counts as the recovery comment.
+    const open = github([assigned()], { comments: others });
+    await succeed(open);
+    expect(open.writes).to.deep.equal(['POST /issues/7/comments', 'PATCH /issues/7']);
+    // And none that follows the recovery comment hides it.
+    const closing = github([assigned()], { comments: [recovered, ...others.filter(({ body }) => body !== 'Updates work again: RUN')] });
+    await succeed(closing);
+    expect(closing.writes).to.deep.equal(['PATCH /issues/7']);
+  });
+
+  it('reads every page of comments', async () => {
+    const gh = github([assigned()], { comments: [...Array.from({ length: 100 }, () => person('+1')), recovered] });
+    await succeed(gh);
+    expect(gh.writes).to.deep.equal(['PATCH /issues/7']);
+  });
+
+  it('keeps the comments of two open issues apart', async () => {
+    const gh = github([assigned(), alert({ number: 9 })]);
+    await succeed(gh);
+    expect(gh.writes).to.deep.equal([
+      'POST /issues/7/comments', 'PATCH /issues/7', 'POST /issues/9/comments', 'PATCH /issues/9',
+    ]);
+  });
+
+  // The watch and the updater run in separate concurrency groups.
+  it('does not leave a failure as the last word on a closed issue (#202)', async () => {
+    const expire = (gh) => reportFailure({ api: gh.api, runUrl: 'RUN', reason: 'expired', now: NOW });
+    // The watch reports between the recovery comment and the close.
+    for (const comments of [[], [recovered]]) {
+      const gh = github([assigned()], { comments });
+      gh.before['PATCH /issues/7'] = () => expire(gh);
+      expect(await succeed(gh)).to.equal('Reopened #7: a failure was reported while it was closing.');
+      expect(gh.state[7]).to.equal('open');
+      // The next successful update closes it.
+      expect(await succeed(gh)).to.equal('Closed #7.');
+      expect(gh.state[7]).to.equal('closed');
+    }
+    // The issue closes between the watch's read and its comment.
+    const late = github([assigned()]);
+    late.before['POST /issues/7/comments'] = () => succeed(late);
+    await expire(late);
+    expect(late.state[7]).to.equal('open');
+    // A failure that the recovery comment follows stays closed.
+    const early = github([assigned()]);
+    early.before['GET /issues/7'] = () => succeed(early);
+    await expire(early);
+    expect(early.state[7]).to.equal('closed');
   });
 
   it('cannot change the result of the run it reports on', () => {
