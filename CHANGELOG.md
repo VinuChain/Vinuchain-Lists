@@ -204,7 +204,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   if updates fail again before the issue could be closed. It reads what people were told from its
   comments, so a later reason is now only a comment, not also a line in the issue's text (#202).
   It counts only the comments the alert wrote, and opens the issue again when one workflow closed it
-  while the other was reporting a failure on it: by that run or, if a request fails, the next one.
+  while the other was reporting a failure on it. If a request fails at that moment, a later run
+  finishes the job. An issue that a person closed stays closed.
 - A testnet RPC still rate-limited after the retries now fails `validate:onchain` and
   `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
   (issue #167). A rate limit is HTTP 429, or a JSON-RPC error with code -32005 or 429 or a message
