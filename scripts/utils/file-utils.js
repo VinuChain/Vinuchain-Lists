@@ -46,7 +46,7 @@ function validateContractName(contractName) {
 }
 
 /**
- * Each part must pass validateSafeFilename to stay inside the base directory.
+ * Rejects any part that fails validateSafeFilename before joining it to baseDir.
  * @param {string} baseDir - Nonempty base directory.
  * @param {...string} parts
  * @returns {{valid: boolean, path?: string, error?: string}}
@@ -97,7 +97,7 @@ function safeReadDir(dirPath) {
 
 /**
  * @param {string} dirPath
- * @returns {boolean} False if the path is inaccessible or is not a directory.
+ * @returns {boolean} False if statSync fails or the path is not a directory.
  */
 function isDirectory(dirPath) {
   try {

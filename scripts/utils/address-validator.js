@@ -3,7 +3,7 @@ const { ADDRESS_PATTERN } = require('./constants');
 
 /**
  * @param {string} address
- * @returns {boolean} Whether the address has 0x followed by 40 hex digits.
+ * @returns {boolean} True for exactly 0x followed by 40 hex digits.
  */
 function isValidAddressFormat(address) {
   if (typeof address !== 'string') return false;
@@ -84,7 +84,7 @@ function validateAddressMatchesDirectory(address, dirName) {
 /**
  * @param {string} address
  * @param {string} dirName
- * @param {string} context - Label for checksum errors.
+ * @param {string} context - Label for errors from validateEIP55Checksum.
  * @returns {{valid: boolean, checksummed?: string, error?: string}}
  */
 function validateTokenAddress(address, dirName, context) {

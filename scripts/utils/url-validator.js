@@ -6,7 +6,7 @@ const {
 } = require('./constants');
 
 /**
- * Use validateURL for host and port checks.
+ * Checks the format only. validateURL also parses the URL and checks credentials, host and port.
  * @param {string} urlString
  * @returns {{valid: boolean, error?: string}}
  */
@@ -38,7 +38,7 @@ function validateURLFormat(urlString) {
 }
 
 /**
- * Blocks IP addresses and the listed local and metadata hosts.
+ * Blocks IP addresses, listed local and metadata hosts, and their subdomains.
  * @param {string} hostname
  * @returns {boolean}
  */

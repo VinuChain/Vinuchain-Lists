@@ -4,7 +4,7 @@ const { MAX_FILE_SIZE, EXIT_CODES } = require('./constants');
 
 /**
  * @param {string} text
- * @returns {Object} Parsed data with prototype pollution keys removed.
+ * @returns {Object} Any JSON value, including primitives and null, with prototype pollution keys removed.
  * @throws {SyntaxError} If the JSON is invalid.
  */
 function safeParse(text) {
@@ -19,7 +19,7 @@ function safeParse(text) {
 /**
  * @param {string} filePath
  * @param {number} maxSize - Byte limit, defaulting to MAX_FILE_SIZE.
- * @returns {Object}
+ * @returns {Object} The value from safeParse, including primitives and null.
  * @throws {Error} If reading or parsing fails or the file exceeds maxSize.
  */
 function safeReadJSON(filePath, maxSize = MAX_FILE_SIZE) {
