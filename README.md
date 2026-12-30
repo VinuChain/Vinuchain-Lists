@@ -774,7 +774,8 @@ npm run validate:marketplace
 ## Requirements
 
 For development, use Node.js 24 with npm to match the [validation workflow](.github/workflows/validate.yml).
-The [published package](package.json) declares Node.js 20 or later for consumers.
+The [manifest](package.json) lists Node.js 22.13.0 and npm 9.0.0 as the minimum development versions.
+The published package declares Node.js 20 or later for consumers.
 
 ## Dependencies
 
