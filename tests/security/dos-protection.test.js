@@ -1,22 +1,11 @@
 const { expect } = require('chai');
+const { MAX_TOKENS, MAX_PROJECTS, MAX_CONTRACTS_PER_PROJECT } = require('../../scripts/utils/constants');
 
-describe('DoS Protection Security Tests', () => {
-  describe('Rate Limiting', () => {
-    const { MAX_TOKENS, MAX_PROJECTS, MAX_CONTRACTS_PER_PROJECT } = require('../../scripts/utils/constants');
-
-    it('should have token rate limit defined', () => {
-      expect(MAX_TOKENS).to.be.a('number');
-      expect(MAX_TOKENS).to.be.greaterThan(0);
+describe('Registry validation limits', () => {
+  const limits = { MAX_TOKENS, MAX_PROJECTS, MAX_CONTRACTS_PER_PROJECT };
+  for (const [name, limit] of Object.entries(limits)) {
+    it(name + ' is a positive number', () => {
+      expect(limit).to.be.a('number').and.greaterThan(0);
     });
-
-    it('should have project rate limit defined', () => {
-      expect(MAX_PROJECTS).to.be.a('number');
-      expect(MAX_PROJECTS).to.be.greaterThan(0);
-    });
-
-    it('should have contracts per project limit defined', () => {
-      expect(MAX_CONTRACTS_PER_PROJECT).to.be.a('number');
-      expect(MAX_CONTRACTS_PER_PROJECT).to.be.greaterThan(0);
-    });
-  });
+  }
 });

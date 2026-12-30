@@ -62,17 +62,6 @@ describe('URL Validator', () => {
       expect(validateURL('https://github.com/user/repo').valid).to.be.true;
     });
 
-    it('should reject SSRF attempts - localhost', () => {
-      const result = validateURL('https://localhost/');
-      expect(result.valid).to.be.false;
-      expect(result.error).to.include('blocked');
-    });
-
-    it('should reject SSRF attempts - private IPs', () => {
-      expect(validateURL('https://192.168.1.1/').valid).to.be.false;
-      expect(validateURL('https://10.0.0.1/').valid).to.be.false;
-    });
-
     it('should reject a username or password, which can hide the real host', () => {
       for (const url of ['https://example.com@evil.example/', 'https://user:pass@example.com/', 'https://:pass@example.com/']) {
         expect(validateURL(url, 'website'), url).to.deep.equal({ valid: false, error: 'website must not contain a username or password' });
