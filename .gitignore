@@ -4,7 +4,7 @@ dist/
 out/
 
 # Node modules
-node_modules/
+node_modules
 npm-debug.log*
 
 # IDE files
@@ -56,7 +56,6 @@ contracts/vns/source/cache/
 contracts/vns/source/generated/
 contracts/vns/source/artifacts/**/artifacts.d.ts
 contracts/vns/source/artifacts/build-info/*.output.json
-node_modules
 
 # @vinu/registry build output (generated from the JSON sources; never committed)
 lib/
