@@ -254,15 +254,19 @@ describe('VNS oracle failure alert (#161)', () => {
   it('closes the other alerts when one cannot be closed, and names both', async () => {
     const gh = github([assigned(), alert({ number: 9 })]);
     gh.broken = 'GET /issues/9';
-    expect(await succeed(gh).catch((error) => error.message))
+    // It must still fail, so that the step shows that something is left.
+    expect(await succeed(gh).then(() => 'resolved', (error) => error.message))
       .to.equal('Closed #7. Could not finish #9: GitHub answered 502.');
     expect(gh.state[7]).to.equal('closed');
   });
 
   it('says again that updates work after a person\'s comment on a recovered alert', async () => {
-    const gh = github([assigned()], { comments: [failure, recovered, person('still broken')] });
-    await succeed(gh);
-    expect(gh.writes).to.deep.equal(['POST /issues/7/comments', 'PATCH /issues/7']);
+    // Also when the person's comment has the same text as the workflow's.
+    for (const body of ['still broken', `Updates work again: ${RUN}`]) {
+      const gh = github([assigned()], { comments: [failure, recovered, person(body)] });
+      await succeed(gh);
+      expect(gh.writes, body).to.deep.equal(['POST /issues/7/comments', 'PATCH /issues/7']);
+    }
   });
 
   it('does not take another comment that only starts or ends the same way for its own', async () => {
