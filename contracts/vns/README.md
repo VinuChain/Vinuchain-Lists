@@ -219,7 +219,10 @@ empty or the account can't be assigned, the issue is still opened and the run's
 summary says that nobody was assigned. While updates keep failing, the issue
 gets a comment only for a new reason or after 12 quiet hours, and each failed
 run tries again to assign someone if nobody is. The next successful update
-closes it. The assignee's name is public. Choose an account with write access or
+closes it, also one that you opened again yourself, without a new comment. The
+alert opens an issue again by itself when a failure was reported while the
+workflow was closing it; that report can be older than the success, and then the
+update after closes it. The assignee's name is public. Choose an account with write access or
 a member of the organization; GitHub may not be able to assign others. A failed
 manual dry run opens no issue.
 
