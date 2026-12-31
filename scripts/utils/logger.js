@@ -1,10 +1,7 @@
-/**
- * Structured logging utility
- */
-
 const { COLORS, LOG_LEVELS } = require('./constants');
 const { sanitizeForTerminal } = require('./safe-json');
 
+// Only error(), warn() and info() contribute to the validation summary.
 let errorCount = 0;
 let warningCount = 0;
 let infoCount = 0;
@@ -21,10 +18,9 @@ const STYLES = {
 };
 
 /**
- * Base logging function
- * @param {string} level - Log level
- * @param {string} message - Log message
- * @param {Object} fields - Extra fields for JSON output
+ * @param {string} level
+ * @param {string} message
+ * @param {Object} fields - Extra fields for JSON output.
  */
 function log(level, message, fields = {}) {
   const sanitizedMessage = sanitizeForTerminal(message);
@@ -43,55 +39,37 @@ function log(level, message, fields = {}) {
   }
 }
 
-/**
- * Log error message and increment counter
- * @param {string} message - Error message
- */
+/** @param {string} message */
 function error(message) {
   log(LOG_LEVELS.ERROR, message);
   errorCount++;
 }
 
-/**
- * Log warning message and increment counter
- * @param {string} message - Warning message
- */
+/** @param {string} message */
 function warn(message) {
   log(LOG_LEVELS.WARN, message);
   warningCount++;
 }
 
-/**
- * Log info message and increment counter
- * @param {string} message - Info message
- */
+/** @param {string} message */
 function info(message) {
   log(LOG_LEVELS.INFO, message);
   infoCount++;
 }
 
-/**
- * Log success message
- * @param {string} message - Success message
- */
+/** @param {string} message */
 function success(message) {
   log(LOG_LEVELS.SUCCESS, message);
 }
 
-/**
- * Log debug message
- * @param {string} message - Debug message
- */
+/** @param {string} message */
 function debug(message) {
   if (process.env.DEBUG) {
     log(LOG_LEVELS.DEBUG, message);
   }
 }
 
-/**
- * Log section header
- * @param {string} title - Section title
- */
+/** @param {string} title */
 function section(title) {
   const sanitized = sanitizeForTerminal(title);
   if (logFormat === 'json') {
@@ -103,9 +81,6 @@ function section(title) {
   }
 }
 
-/**
- * Log validation summary
- */
 function summary() {
   section('Validation Summary');
 
@@ -126,10 +101,7 @@ function summary() {
   }
 }
 
-/**
- * Get current counters
- * @returns {{errors: number, warnings: number}} Counters
- */
+/** @returns {{errors: number, warnings: number}} */
 function getCounters() {
   return {
     errors: errorCount,

@@ -33,20 +33,16 @@
  * some contract has another owner. So name the --targets when you repeat a run.
  */
 
-const fs = require('node:fs');
-const path = require('node:path');
 const readline = require('node:readline/promises');
 const { stdin: input, stdout: output } = require('node:process');
 const { Contract, JsonRpcProvider, isAddress, ZeroAddress } = require('ethers');
-const { rpcOrigin, hideRpcUrl } = require('./utils/rpc-origin');
+const { rpcOrigin } = require('./utils/rpc-origin');
+const {
+  RPC_URL, EXPECTED_CHAIN_ID, readDeployment, checkRpcChain, log,
+} = require('./utils/vns-ownership');
 const { walletFromKey } = require('./utils/wallet-from-key');
 const { exitWhenPrinted } = require('./utils/exit');
 
-const RPC_URL =
-  process.env.VNS_ORACLE_RPC_URL ||
-  process.env.VINUCHAIN_RPC_URL ||
-  'https://testnet-rpc.vinuchain.org';
-const EXPECTED_CHAIN_ID = Number(process.env.VNS_ORACLE_CHAIN_ID || 206);
 const PRIVATE_KEY = process.env.VNS_ORACLE_PRIVATE_KEY;
 const EXPECTED_CURRENT_OWNER = (process.env.EXPECTED_CURRENT_OWNER || '').toLowerCase();
 const SHOULD_SEND = process.argv.includes('--send');
@@ -70,14 +66,6 @@ const TARGETS_FILTER = (() => {
   if (process.env.TARGETS) return process.env.TARGETS.split(',').map((s) => s.trim()).filter(Boolean);
   return null;
 })();
-
-const DEPLOYMENT_PATH = path.join(
-  __dirname,
-  '..',
-  'contracts',
-  'vns',
-  `deployment-${EXPECTED_CHAIN_ID === 207 ? 'mainnet' : 'testnet'}.json`,
-);
 
 // VNS contracts that expose `owner() / transferOwnership()`, so a failed owner()
 // read is always an error. We deliberately skip Legacy*/Previous* / ENSRegistry
@@ -104,17 +92,10 @@ const OWNABLE_ABI = [
 ];
 
 const ANSI = {
-  red: '[31m',
-  reset: '[0m',
-  bold: '[1m',
+  red: '\x1b[31m',
+  reset: '\x1b[0m',
+  bold: '\x1b[1m',
 };
-
-// An RPC URL can hold a key, and ethers repeats it in its errors.
-function log(level, msg, extra) {
-  const payload = { ts: new Date().toISOString(), level, msg, ...(extra || {}) };
-  const hide = (key, value) => (typeof value === 'string' ? hideRpcUrl(value, RPC_URL) : value);
-  process.stdout.write(JSON.stringify(payload, hide) + '\n');
-}
 
 function bigBanner() {
   process.stderr.write(
@@ -159,12 +140,7 @@ async function main() {
   const effectiveTargets = TARGETS_FILTER || TARGETS;
   if (effectiveTargets.length === 0) throw new Error('--targets names no contract');
 
-  const deployment = JSON.parse(fs.readFileSync(DEPLOYMENT_PATH, 'utf8'));
-  if (deployment.chainId !== EXPECTED_CHAIN_ID) {
-    throw new Error(
-      `deployment chainId ${deployment.chainId} != expected ${EXPECTED_CHAIN_ID}`,
-    );
-  }
+  const deployment = readDeployment();
 
   // No cache: ethers would repeat an owner() answer or a nonce for 250 ms.
   const provider = new JsonRpcProvider(RPC_URL, undefined, { cacheTimeout: -1 });
@@ -174,12 +150,7 @@ async function main() {
   if (!isAddress(EXPECTED_CURRENT_OWNER)) {
     throw new Error('EXPECTED_CURRENT_OWNER must be the address that owns the contracts now');
   }
-  const network = await provider.getNetwork();
-  if (Number(network.chainId) !== EXPECTED_CHAIN_ID) {
-    throw new Error(
-      `RPC chainId ${network.chainId} != expected ${EXPECTED_CHAIN_ID}`,
-    );
-  }
+  await checkRpcChain(provider);
 
   log('info', 'context', {
     chainId: EXPECTED_CHAIN_ID,
