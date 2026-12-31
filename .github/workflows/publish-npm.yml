@@ -64,7 +64,8 @@ jobs:
         # actions/checkout@v7.0.1 — pinned by commit SHA, so a hijacked tag cannot run code here.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Setup Node.js
+      - &setup-node
+        name: Setup Node.js
         # actions/setup-node@v7.2.0 — pinned by commit SHA (see above).
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -74,11 +75,11 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Use the publish job's npm
-        # The same exact version as the publish job, so the dry run packs what it would.
-        run: npm install -g npm@11.21.3 && npm --version
+        run: &install-npm npm install -g npm@11.21.3 && npm --version
 
-      - name: Install dependencies
-        # No dependency install scripts, as in the publish job (the build needs none).
+      - &install-dependencies
+        name: Install dependencies
+        # Skip dependency scripts in both jobs. npm publish still runs the package's prepack build.
         run: npm ci --ignore-scripts
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
@@ -102,7 +103,8 @@ jobs:
           ONCHAIN_RPC_RETRY_BASE_MS: '3000'
           PACKAGE_LIVE_PACE_MS: '3000'
 
-      - name: Set version
+      - &set-version
+        name: Set version
         env:
           VERSION: ${{ inputs.version }}
         run: |
@@ -142,44 +144,14 @@ jobs:
         # actions/checkout@v7.0.1 — pinned by commit SHA, so a hijacked tag cannot run code here.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Setup Node.js
-        # actions/setup-node@v7.2.0 — pinned by commit SHA (see above).
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: '24'
-          # package.json's devEngines would turn npm caching on by default; it stays off.
-          package-manager-cache: false
-          registry-url: 'https://registry.npmjs.org'
+      - *setup-node
 
       - name: Use npm with trusted publishing
-        # Trusted publishing needs npm 11.5.1 or later; pinned to an exact version.
-        run: npm install -g npm@11.21.3 && npm --version
+        run: *install-npm
 
-      - name: Install dependencies
-        # No dependency install scripts run in the job that holds the OIDC token and the
-        # secret; npm publish still runs the package's own prepack build.
-        run: npm ci --ignore-scripts
-        env:
-          VINU_REGISTRY_SKIP_PREPARE: '1'
+      - *install-dependencies
 
-      - name: Set version
-        env:
-          VERSION: ${{ inputs.version }}
-        # The same script as the check job's.
-        run: |
-          set -euo pipefail
-          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "::error::version must be semver without a leading v, got '${VERSION}'"
-            exit 1
-          fi
-          npm version "${VERSION}" --no-git-tag-version --allow-same-version
-          # npm refuses to publish a prerelease without an explicit dist-tag. Stable
-          # versions pass no --tag, so npm's own guard stops an older version from
-          # becoming `latest`.
-          case "${VERSION}" in
-            *-*) echo "NPM_TAG_ARGS=--tag next" >> "$GITHUB_ENV" ;;
-            *)   echo "NPM_TAG_ARGS=" >> "$GITHUB_ENV" ;;
-          esac
+      - *set-version
 
       # Publish only @vinu/registry: whatever manifest reaches main and whatever the credential
       # allows, a different package name stops here.
