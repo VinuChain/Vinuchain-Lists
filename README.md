@@ -534,6 +534,9 @@ package, copy its `logoPath` file at build time as described in the
 See the [project structure](#project-structure) for source and ABI filenames.
 Multiple deployments can share the same files.
 
+An address can appear only once per chain, except that a `token` contract can use the address of
+its registered token.
+
 **Contract Name Rules:**
 - `name` and `artifact` must be PascalCase (e.g., `Factory`, `TokenRouter`), alphanumeric only
 - The `.sol` file must declare a contract, abstract contract, interface or library named after
@@ -785,9 +788,9 @@ The published package declares Node.js 20 or later for consumers.
 versioned with the root [lockfile](package-lock.json).
 
 Run `npm run audit:check` for the current result. The [advisory record](scripts/accepted-advisories.json)
-lists accepted ranges, the tools that use them and the conditions for removing each exception.
+lists each accepted range, the reason it was accepted, the tools that use the package and the
+conditions for removing the exception.
 [The dependency tests](tests/unit/dev-advisories.test.js) check those assumptions against the lockfile.
-The rationale for the Hardhat exception is in [#123](https://github.com/VinuChain/Vinuchain-Lists/issues/123).
 
 ---
 

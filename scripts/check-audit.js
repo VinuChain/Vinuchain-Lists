@@ -66,7 +66,7 @@ function rangeChanges(report, accepted) {
     const now = seen.get(a.id) && seen.get(a.id).get(a.package);
     const then = [].concat(a.range);
     return !now || text(now) === text(then) ? []
-      : [`FAIL the affected range of ${a.id} (${a.package}) is now ${text(now)}, accepted with ${text(then)}: a fix may be out, so check it again (${a.issue}), then take the fix and drop the record, or update its range and fixedIn and the README evidence`];
+      : [`FAIL the affected range of ${a.id} (${a.package}) is now ${text(now)}, accepted with ${text(then)}: a fix may be out, so check it again (${a.issue}), then take the fix and drop the record, or update its range, fixedIn and reason`];
   });
 }
 
