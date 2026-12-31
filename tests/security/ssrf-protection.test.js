@@ -37,7 +37,7 @@ describe('SSRF Protection Security Tests', () => {
     const blockedHosts = [
       'localhost', 'localhost.', 'localhost..', 'app.localhost', 'metadata', 'metadata.google.internal.',
       '127.0.0.1', '127.0.0.1.', '127.0.0.1..', '0x7f.1', '2130706433', '0.0.0.0', '10.0.0.1', '172.16.0.1',
-      '192.168.0.1', '100.100.100.200', '8.8.8.8',
+      '192.168.0.1', '192.168.1.1', '100.100.100.200', '8.8.8.8',
       '[::]', '[::1]', '[::ffff:169.254.169.254]', '[fe80::1]', '[fd00::1]', '[64:ff9b::a9fe:a9fe]', '[2606:4700::1111]',
     ];
 
@@ -45,7 +45,7 @@ describe('SSRF Protection Security Tests', () => {
       it(`should block ${host}`, () => {
         const result = validateURL(`https://${host}/`);
         expect(result.valid).to.be.false;
-        expect(result.error).to.include('SSRF');
+        expect(result.error).to.include('blocked').and.include('SSRF');
       });
     });
 

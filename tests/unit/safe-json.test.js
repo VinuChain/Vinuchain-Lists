@@ -50,7 +50,6 @@ describe('Safe JSON Parser', () => {
       largeFile = path.join(testDir, 'large.json');
       fs.writeFileSync(validFile, JSON.stringify({ test: 'data' }));
 
-      // Large file (over 100KB)
       fs.writeFileSync(largeFile, JSON.stringify({ data: 'x'.repeat(101 * 1024) }));
     });
 

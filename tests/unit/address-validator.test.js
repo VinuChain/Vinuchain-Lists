@@ -75,16 +75,13 @@ describe('Address Validator', () => {
 
   describe('validateAddressDirectory', () => {
     it('should accept valid address directory', () => {
-      const result = validateAddressDirectory(
-        '0x00c1E515EA9579856304198EFb15f525A0bb50f6',
-        process.cwd()
-      );
+      const result = validateAddressDirectory('0x00c1E515EA9579856304198EFb15f525A0bb50f6');
       expect(result.valid).to.be.true;
     });
 
     it('should reject anything that is not an address', () => {
       for (const name of ['../../../etc/passwd', '0x123/test', '0x123\\test', 'not-an-address']) {
-        const result = validateAddressDirectory(name, process.cwd());
+        const result = validateAddressDirectory(name);
         expect(result.valid, name).to.be.false;
         expect(result.error).to.include('Invalid address format');
       }
