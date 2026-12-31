@@ -822,22 +822,6 @@ npm run test:integration # Integration tests
 npm run test:verbose
 ```
 
-### Module Documentation
-
-All modules are fully documented with JSDoc:
-
-```javascript
-/**
- * Validate EIP-55 checksum for VinuChain address
- * @param {string} address - Address to validate
- * @param {string} context - Context for error messages
- * @returns {{valid: boolean, checksummed?: string, error?: string}} Validation result
- */
-function validateEIP55Checksum(address, context = 'address') {
-  // Implementation with comprehensive error handling
-}
-```
-
 ---
 
 ## Advanced Usage

@@ -1,14 +1,9 @@
-/**
- * Ethereum address validation utilities
- */
-
 const { getAddress } = require('ethers');
 const { ADDRESS_PATTERN } = require('./constants');
 
 /**
- * Validate Ethereum address format (basic check)
- * @param {string} address - Address to validate
- * @returns {boolean} True if format is valid (0x + 40 hex chars)
+ * @param {string} address
+ * @returns {boolean} True for exactly 0x followed by 40 hex digits.
  */
 function isValidAddressFormat(address) {
   if (typeof address !== 'string') return false;
@@ -16,10 +11,9 @@ function isValidAddressFormat(address) {
 }
 
 /**
- * Validate EIP-55 checksum for Ethereum address
- * @param {string} address - Address to validate
- * @param {string} context - Context for error messages (e.g., token name)
- * @returns {{valid: boolean, checksummed?: string, error?: string}} Validation result
+ * @param {string} address
+ * @param {string} context - Label for error messages, such as a token name.
+ * @returns {{valid: boolean, checksummed?: string, error?: string}}
  */
 function validateEIP55Checksum(address, context = 'address') {
   if (!isValidAddressFormat(address)) {
@@ -57,9 +51,9 @@ function validateEIP55Checksum(address, context = 'address') {
 }
 
 /**
- * Validate directory name is an Ethereum address, which also rules out path traversal
- * @param {string} dirName - Directory name to validate
- * @returns {{valid: boolean, error?: string}} Validation result
+ * Requiring a hex address also rules out path traversal.
+ * @param {string} dirName
+ * @returns {{valid: boolean, error?: string}}
  */
 function validateAddressDirectory(dirName) {
   if (!isValidAddressFormat(dirName)) {
@@ -73,10 +67,9 @@ function validateAddressDirectory(dirName) {
 }
 
 /**
- * Validate address matches expected directory name
- * @param {string} address - Address from JSON file
- * @param {string} dirName - Directory name
- * @returns {{valid: boolean, error?: string}} Validation result
+ * @param {string} address - Address from the JSON file.
+ * @param {string} dirName
+ * @returns {{valid: boolean, error?: string}}
  */
 function validateAddressMatchesDirectory(address, dirName) {
   if (address !== dirName) {
@@ -89,11 +82,10 @@ function validateAddressMatchesDirectory(address, dirName) {
 }
 
 /**
- * Full address validation pipeline
- * @param {string} address - Address to validate
- * @param {string} dirName - Directory name
- * @param {string} context - Context for errors
- * @returns {{valid: boolean, checksummed?: string, error?: string}} Validation result
+ * @param {string} address
+ * @param {string} dirName
+ * @param {string} context - Label for errors from validateEIP55Checksum.
+ * @returns {{valid: boolean, checksummed?: string, error?: string}}
  */
 function validateTokenAddress(address, dirName, context) {
   const dirValidation = validateAddressDirectory(dirName);
