@@ -60,3 +60,6 @@ node_modules
 
 # @vinu/registry build output (generated from the JSON sources; never committed)
 lib/
+
+# Copies the VNS oracle deploy script makes before it changes these files
+contracts/vns/*.bak.*
