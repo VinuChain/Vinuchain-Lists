@@ -101,11 +101,6 @@ body:
     validations:
       required: true
 
-  - type: markdown
-    attributes:
-      value: |
-        ### Networks
-
   - type: dropdown
     id: networks
     attributes:

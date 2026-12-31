@@ -69,6 +69,7 @@
     "contracts",
     "!contracts/vns/source",
     "!contracts/vns/abis",
+    "!contracts/vns/*.bak.*",
     "!contracts/vinuchain/SFC.sol",
     "!contracts/vinuchain/NodeDriver.sol",
     "!contracts/vinuchain/NodeDriverAuth.sol",
