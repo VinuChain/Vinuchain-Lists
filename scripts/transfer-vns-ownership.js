@@ -54,6 +54,12 @@ const NEW_OWNER = (() => {
   return process.env.NEW_OWNER;
 })();
 
+// Optional comma-separated subset of TARGETS to transfer. Operators use
+// this when splitting ownership across role-scoped EOAs in multiple runs
+// (e.g. `--targets=VinuUsdOracle` for the oracle-updater role, then another
+// run for the namespace-admin role, which also keeps
+// ExponentialPremiumPriceOracle: its owner can set any rent price).
+// When unset the script transfers EVERY contract in TARGETS to NEW_OWNER.
 const TARGETS_FILTER = (() => {
   const flag = process.argv.find((a) => a.startsWith('--targets='));
   if (flag) return flag.slice('--targets='.length).split(',').map((s) => s.trim()).filter(Boolean);
