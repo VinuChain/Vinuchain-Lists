@@ -13,8 +13,11 @@ on:
     - cron: '57 * * * *'
   workflow_dispatch:
 
+# Shared with the updater's alert job. The whole run is in it, so that the price is read after any
+# alert that the updater was writing, not before.
 concurrency:
-  group: vns-oracle-watch
+  group: vns-oracle-alert
+  queue: max
   cancel-in-progress: false
 
 jobs:

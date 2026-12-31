@@ -202,11 +202,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written no longer changes how an oracle run ends (#204).
 - The testnet oracle alert no longer repeats a comment when its next write to GitHub fails, and says so
   if updates fail again before the issue could be closed. It reads what people were told from its
-  comments, so a later reason is now only a comment, not also a line in the issue's text (#202).
-  It counts only the comments the alert wrote, and opens the issue again when one workflow closed it
-  while the other was reporting a failure on it, so a late report can also reopen it until the next
-  successful update. If a request also fails at that moment, the issue can stay closed and the next
-  failed run opens a new one. An issue that a person closed stays closed.
+  comments, so a later reason is now only a comment, not also a line in the issue's text, and it counts
+  only the comments the alert wrote (#202). The updater's alert is now a job of its own that shares a
+  concurrency group with the watch, so the two never write to the alert at once.
 - A testnet RPC still rate-limited after the retries now fails `validate:onchain` and
   `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
   (issue #167). A rate limit is HTTP 429, or a JSON-RPC error with code -32005 or 429 or a message

@@ -49,7 +49,6 @@ jobs:
     environment: vns-oracle-prod
     permissions:
       contents: read
-      issues: write
 
     env:
       VNS_USD_ORACLE_ADDRESS: '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52'
@@ -116,7 +115,7 @@ jobs:
           cache: 'npm'
 
       # From setup-node on, every step has its own timeout, and together they stay
-      # below the job's, because a job timeout would skip the alert.
+      # below the job's, because a job that times out raises no alert.
       - name: Install dependencies
         timeout-minutes: 5
         run: npm ci
@@ -143,12 +142,33 @@ jobs:
           VNS_ORACLE_STEP_RECOVERY: ${{ github.event_name == 'workflow_dispatch' && inputs.step_recovery == true && '1' || '0' }}
         run: npm run vns:oracle:update
 
-      # continue-on-error: a problem with the alert must not change the result of
-      # the run. The script reports it in the run summary, except when the checkout
-      # failed, because the script is then missing too. A failed manual dry run
-      # alerts nobody: no update was due, and the person who started it sees it.
+  # A job of its own, so that it shares a concurrency group with the watch: two runs that write to
+  # the alert at once could tell people twice or leave the issue saying the wrong thing.
+  # continue-on-error: a problem with the alert must not change the result of the run. The script
+  # reports it in the run summary, except when the checkout failed. A failed manual dry run alerts
+  # nobody: no update was due, and the person who started it sees it.
+  alert:
+    name: Tell a person
+    needs: update
+    if: always() && (github.event_name == 'schedule' || inputs.mode == 'send' || inputs.test_alert == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    concurrency:
+      group: vns-oracle-alert
+      # By default a newer run would replace one that waits, and its report would be lost.
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout code
+        # actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
       - name: Alert a person after a failure
-        if: failure() && (github.event_name == 'schedule' || inputs.mode == 'send' || inputs.test_alert == true)
+        if: needs.update.result == 'failure'
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -157,7 +177,7 @@ jobs:
         run: node scripts/vns-oracle-alert.js failure
 
       - name: Close the alert after a successful update
-        if: success() && (github.event_name == 'schedule' || inputs.mode == 'send')
+        if: needs.update.result == 'success'
         continue-on-error: true
         timeout-minutes: 2
         env:

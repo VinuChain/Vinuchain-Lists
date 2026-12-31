@@ -217,14 +217,18 @@ repository and assigns it to the account in the repository variable
 `VNS_ORACLE_ALERT_ASSIGNEE`, which GitHub then notifies. If the variable is
 empty or the account can't be assigned, the issue is still opened and the run's
 summary says that nobody was assigned. While updates keep failing, the issue
-gets a comment only for a new reason or after 12 quiet hours, and each failed
-run tries again to assign someone if nobody is. The next successful update
-closes it, also one that you opened again yourself, without a new comment. The
-alert opens an issue again by itself when a failure was reported while the
-workflow was closing it; that report can be older than the success, and then the
-update after closes it. The assignee's name is public. Choose an account with write access or
-a member of the organization; GitHub may not be able to assign others. A failed
-manual dry run opens no issue.
+gets a comment only for a new reason, the first time they fail again after a
+recovery comment, or after 12 quiet hours, and each failed run tries again to
+assign someone if nobody is. The next successful update comments that updates
+work again and closes it. If closing fails, a later run closes it without
+repeating the comment, unless a person has commented since. So an issue that you
+reopen is closed again by the next successful update, without a comment if
+nothing was written after the last "Updates work again". An issue that you
+closed stays closed. The updater's alert and the watch run one at a time
+(concurrency group `vns-oracle-alert`), so an alert can show a few minutes late.
+The assignee's name is public. Choose an account with write access or a member
+of the organization; GitHub may not be able to assign others. A failed manual
+dry run opens no issue.
 
 **When no update runs at all.** GitHub can skip scheduled runs, and then nothing
 fails. `.github/workflows/vns-oracle-watch.yml` is scheduled every hour and

@@ -11,13 +11,13 @@ const alert = (extra) => ({
   number: 7, user: BOT, body: `${MARKER}\n${REASONS.failed}`, assignees: [], updated_at: hoursAgo(1), ...extra,
 });
 
-// A GitHub that can assign only `assignable`, keeps each issue's comments, state and closer,
-// serves lists in pages of 100, refuses the request `gh.broken`, and records every write.
-// `gh.before` runs another alert run just before one request, to interleave the two workflows.
+// A GitHub that can assign only `assignable`, keeps each issue's comments and state, serves lists
+// in pages of 100, refuses the request `gh.broken`, and records every write.
+// `gh.before` runs something just before one request, such as a person closing the issue.
 // `gh.fault` fails the request with that index: before it takes effect, or only its answer.
 function github(issues, { comments = [], assignable = 'someone', assignFails = false } = {}) {
   const gh = {
-    writes: [], comments: comments.map((comment, i) => ({ id: i + 1, on: 7, ...comment })), state: {}, closer: {}, before: {}, requests: 0,
+    writes: [], comments: comments.map((comment) => ({ on: 7, ...comment })), state: {}, before: {}, requests: 0,
   };
   const handle = async (method, url, body) => {
     const request = `${method} ${url.split('?')[0]}`;
@@ -29,12 +29,10 @@ function github(issues, { comments = [], assignable = 'someone', assignFails = f
     if (gh.broken === `${method} ${url}`) throw new Error('GitHub answered 502');
     if (method === 'GET') {
       const state = (n) => gh.state[n] ?? 'open';
-      if (number && !list) return { number: Number(number), state: state(number), closed_by: gh.closer[number] };
-      // `gh.stale` hides the newest comments, as a list that lags behind a write would.
-      const visible = gh.comments.slice(0, gh.comments.length - (gh.stale ?? 0));
+      if (number && !list) return { number: Number(number), state: state(number) };
       const query = new URL(url, 'https://github.example').searchParams;
       // Newest first, like GitHub.
-      const all = list ? visible.filter(({ on }) => on === Number(number))
+      const all = list ? gh.comments.filter(({ on }) => on === Number(number))
         : issues
           .filter((issue) => state(issue.number) === query.get('state'))
           .sort((a, b) => b.number - a.number);
@@ -42,16 +40,11 @@ function github(issues, { comments = [], assignable = 'someone', assignFails = f
       return all.slice(100 * (page - 1), 100 * page);
     }
     if (list) {
-      const comment = { id: gh.comments.length + 1, on: Number(number), user: BOT, ...body };
+      const comment = { on: Number(number), user: BOT, ...body };
       gh.comments.push(comment);
       return comment;
     }
-    if (method === 'PATCH') {
-      // Closing a closed issue again leaves who closed it.
-      if (body.state === 'open') gh.closer[number] = null;
-      else if (gh.state[number] !== 'closed') gh.closer[number] = BOT;
-      gh.state[number] = body.state;
-    }
+    if (method === 'PATCH') gh.state[number] = body.state;
     if (url.endsWith('/assignees')) {
       if (assignFails) throw new Error('GitHub answered 422');
       return { assignees: body.assignees.filter((l) => l === assignable).map((login) => ({ login })) };
@@ -122,10 +115,10 @@ describe('VNS oracle failure alert (#161)', () => {
 
   it('finishes a recovery whose close failed without repeating the comment (#202)', async () => {
     const gh = github([alert()]);
-    const succeed = () => reportSuccess({ api: gh.api, runUrl: RUN, now: NOW });
+    const succeed = () => reportSuccess({ api: gh.api, runUrl: RUN });
     gh.broken = 'PATCH /issues/7';
     for (let run = 0; run < 2; run++) {
-      expect(await succeed().catch((error) => error.message)).to.equal('GitHub answered 502');
+      expect(await succeed().catch((error) => error.message)).to.equal('Could not finish #7: GitHub answered 502.');
     }
     gh.broken = null;
     expect(await succeed()).to.equal('Closed #7.');
@@ -135,10 +128,10 @@ describe('VNS oracle failure alert (#161)', () => {
   it('tells a person when updates fail again before the issue could be closed (#202)', async () => {
     const gh = github([alert({ assignees: [{ login: 'someone' }] })]);
     gh.broken = 'PATCH /issues/7';
-    const succeed = () => reportSuccess({ api: gh.api, runUrl: RUN, now: NOW }).catch(() => {});
+    const succeed = () => reportSuccess({ api: gh.api, runUrl: RUN }).catch(() => {});
     for (let outage = 0; outage < 2; outage++) {
       await succeed();
-      expect(await fail(gh)).to.match(/#7 got a new reason/);
+      expect(await fail(gh)).to.match(/#7 got a comment about this failure/);
       expect(await fail(gh)).to.match(/#7 is already open/);
     }
     expect(gh.comments.map(({ body }) => body)).to.deep.equal([
@@ -156,18 +149,18 @@ describe('VNS oracle failure alert (#161)', () => {
       alert({ number: 5 }),
       alert({ number: 6, body: `<!-- another alert -->\n${MARKER}` }),
     ]);
-    expect(await reportSuccess({ api: gh.api, runUrl: RUN, now: NOW })).to.equal('Closed #5.');
+    expect(await reportSuccess({ api: gh.api, runUrl: RUN })).to.equal('Closed #5.');
     expect(gh.writes).to.deep.equal(['POST /issues/5/comments', 'PATCH /issues/5']);
-    expect(await reportSuccess({ api: github([]).api, runUrl: RUN, now: NOW })).to.equal(null);
+    expect(await reportSuccess({ api: github([]).api, runUrl: RUN })).to.equal(null);
   });
 
   it('finds its issue behind more than 100 newer ones', async () => {
     const issues = [...Array.from({ length: 100 }, () => alert({ body: 'other' })), alert({ number: 5 })];
     const gh = github(issues);
-    expect(await reportSuccess({ api: gh.api, runUrl: RUN, now: NOW })).to.equal('Closed #5.');
+    expect(await reportSuccess({ api: gh.api, runUrl: RUN })).to.equal('Closed #5.');
   });
 
-  const succeed = (gh) => reportSuccess({ api: gh.api, runUrl: RUN, now: NOW });
+  const succeed = (gh) => reportSuccess({ api: gh.api, runUrl: RUN });
   const person = (body) => ({ user: { login: 'someone' }, body });
   const bot = (body) => ({ user: BOT, body });
   const recovered = bot(`Updates work again: ${RUN}`);
@@ -180,13 +173,13 @@ describe('VNS oracle failure alert (#161)', () => {
     ];
     // None of them tells a person about the reason.
     const expired = github([assigned()], { comments: others });
-    expect(await reportFailure({ api: expired.api, runUrl: RUN, reason: 'expired', now: NOW })).to.match(/got a new reason/);
+    expect(await reportFailure({ api: expired.api, runUrl: RUN, reason: 'expired', now: NOW })).to.match(/got a comment about this failure/);
     // None of them counts as the recovery comment.
     const open = github([assigned()], { comments: others });
     await succeed(open);
     expect(open.writes).to.deep.equal(['POST /issues/7/comments', 'PATCH /issues/7']);
-    // And none that follows the recovery comment hides it.
-    const closing = github([assigned()], { comments: [recovered, ...others.filter(({ body }) => body !== `Updates work again: ${RUN}`)] });
+    // And no other bot comment that follows the recovery comment hides it.
+    const closing = github([assigned()], { comments: [recovered, ...others.filter(({ user }) => user === BOT)] });
     await succeed(closing);
     expect(closing.writes).to.deep.equal(['PATCH /issues/7']);
   });
@@ -205,141 +198,103 @@ describe('VNS oracle failure alert (#161)', () => {
     ]);
   });
 
-  // The watch and the updater run in separate concurrency groups.
-  it('does not leave a failure as the last word on a closed issue (#202)', async () => {
-    const expire = (gh) => reportFailure({ api: gh.api, runUrl: RUN, reason: 'expired', now: NOW });
-    // The watch reports between the recovery comment and the close.
-    for (const comments of [[], [recovered]]) {
-      const gh = github([assigned()], { comments });
-      gh.before['PATCH /issues/7'] = () => expire(gh);
-      expect(await succeed(gh)).to.equal('Reopened #7: a failure was reported while it was closing.');
-      expect(gh.state[7]).to.equal('open');
-      // The next successful update closes it.
-      expect(await succeed(gh)).to.equal('Closed #7.');
-      expect(gh.state[7]).to.equal('closed');
-    }
-    // The issue closes between the watch's read and its comment.
-    const late = github([assigned()]);
-    late.before['POST /issues/7/comments'] = () => succeed(late);
-    await expire(late);
-    expect(late.state[7]).to.equal('open');
-    // A failure that the recovery comment follows stays closed.
-    const early = github([assigned()]);
-    early.before['GET /issues/7'] = () => succeed(early);
-    await expire(early);
-    expect(early.state[7]).to.equal('closed');
-    // Both the issue it closed and the one it had to open again are named.
-    const two = github([assigned(), alert({ number: 9 })]);
-    two.before['PATCH /issues/7'] = () => expire(two);
-    expect(await succeed(two)).to.match(/Reopened #/).and.match(/Closed #/);
-  });
+  const failure = bot(`${REASONS.failed} Latest run: ${RUN}`);
+  const expire = (gh) => reportFailure({ api: gh.api, runUrl: RUN, reason: 'expired', now: NOW });
 
-  it('still tells a person, once per recovery comment, whatever request fails (#202)', async () => {
-    const expire = (gh) => reportFailure({ api: gh.api, runUrl: RUN, reason: 'expired', now: NOW });
-    // Each pair interleaves the two workflows; every request of the pair fails once, in both ways.
-    const pairs = [
-      [succeed, expire, 'PATCH /issues/7'],
-      [expire, succeed, 'POST /issues/7/comments'],
-      [expire, succeed, 'GET /issues/7'],
-    ];
-    const run = async (first, second, request, fault) => {
-      const gh = github([assigned()]);
-      gh.fault = fault;
-      gh.before[request] = () => second(gh).catch(() => {});
-      await first(gh).catch(() => {});
-      gh.fault = null;
-      gh.before = {};
-      return gh;
-    };
-    for (const [first, second, request] of pairs) {
-      const { requests } = await run(first, second, request);
-      for (const applied of [false, true]) {
-        for (let at = 0; at < requests; at++) {
-          for (const next of [succeed, expire]) {
-            const gh = await run(first, second, request, { at, applied });
-            const open = gh.state[7] !== 'closed';
-            const writes = gh.writes.length;
-            await next(gh);
-            const where = `${request}, request ${at}, applied ${applied}, then ${next === succeed ? 'success' : 'failure'}`;
-            const opened = gh.writes.slice(writes).includes('POST /issues');
-            // A success closes what is open; a failure has an open issue, the old or a new one.
-            expect([gh.state[7] ?? 'open', opened], where)
-              .to.deep.equal(next === succeed ? ['closed', false] : [open ? 'open' : 'closed', !open]);
-            const bodies = gh.comments.map(({ body }) => body);
-            expect(bodies.filter((body, i) => body === bodies[i - 1] && body.startsWith('Updates')), where).to.deep.equal([]);
+  it('still tells a person, without repeating a comment, whatever request fails (#202)', async () => {
+    // The comments before the run: none, a failure, or a recovery whose close failed.
+    for (const comments of [[], [failure], [failure, recovered]]) {
+      for (const first of [succeed, expire]) {
+        const run = async (fault) => {
+          const gh = github([assigned()], { comments });
+          gh.fault = fault;
+          await first(gh).catch(() => {});
+          gh.fault = null;
+          return gh;
+        };
+        const { requests } = await run();
+        for (const applied of [false, true]) {
+          for (let at = 0; at < requests; at++) {
+            for (const next of [succeed, expire]) {
+              const gh = await run({ at, applied });
+              const open = gh.state[7] !== 'closed';
+              const writes = gh.writes.length;
+              await next(gh);
+              const where = `${comments.length} comments, request ${at}, applied ${applied}, then ${next === succeed ? 'success' : 'failure'}`;
+              const opened = gh.writes.slice(writes).includes('POST /issues');
+              // A success closes what is open; a failure has an open issue, the old or a new one.
+              expect([gh.state[7] ?? 'open', opened], where)
+                .to.deep.equal(next === succeed ? ['closed', false] : [open ? 'open' : 'closed', !open]);
+              const bodies = gh.comments.map(({ body }) => body);
+              expect(bodies.filter((body, i) => body === bodies[i - 1]), where).to.deep.equal([]);
+            }
           }
         }
       }
     }
   });
 
-  const failure = bot(`${REASONS.failed} Latest run: ${RUN}`);
-  const alice = { login: 'alice' };
-  const closedBy = (gh, closer) => {
-    gh.state[7] = 'closed';
-    gh.closer[7] = closer;
-    return gh;
-  };
+  it('tells a person about each reason only once', async () => {
+    for (const reason of Object.keys(REASONS)) {
+      const gh = github([alert({ body: MARKER, assignees: [{ login: 'someone' }] })]);
+      for (let run = 0; run < 2; run++) await reportFailure({ api: gh.api, runUrl: RUN, reason, now: NOW });
+      expect(gh.writes, reason).to.deep.equal(['POST /issues/7/comments']);
+    }
+  });
 
-  it('does not undo a person who closes the issue while the watch reports', async () => {
-    const gh = github([assigned()]);
-    gh.before['GET /issues/7'] = () => closedBy(gh, alice);
-    await reportFailure({ api: gh.api, runUrl: RUN, reason: 'expired', now: NOW });
+  it('leaves the close of a person who was quicker as it is, and closes the others', async () => {
+    const gh = github([assigned(), alert({ number: 9 })]);
+    gh.before['GET /issues/9'] = () => { gh.state[9] = 'closed'; };
+    expect(await succeed(gh)).to.equal('Closed #7. Left #9 as a person closed it.');
+    expect(gh.writes).to.deep.equal([
+      'POST /issues/9/comments', 'POST /issues/7/comments', 'PATCH /issues/7',
+    ]);
+  });
+
+  it('closes the other alerts when one cannot be closed, and names both', async () => {
+    const gh = github([assigned(), alert({ number: 9 })]);
+    gh.broken = 'GET /issues/9';
+    expect(await succeed(gh).catch((error) => error.message))
+      .to.equal('Closed #7. Could not finish #9: GitHub answered 502.');
     expect(gh.state[7]).to.equal('closed');
-    expect(gh.writes).to.deep.equal(['POST /issues/7/comments']);
   });
 
-  it('leaves the close of a person who was quicker as it is', async () => {
-    const gh = github([assigned()], { comments: [failure] });
-    gh.before['GET /issues/7'] = () => closedBy(gh, alice);
-    expect(await succeed(gh)).to.equal(null);
-    expect(gh.writes).to.deep.equal(['POST /issues/7/comments']);
-    expect(gh.closer[7]).to.equal(alice);
-  });
-
-  it('writes nothing more to an issue that is open, whoever closed it last', async () => {
-    const gh = github([assigned()]);
-    gh.closer[7] = BOT;
-    await reportFailure({ api: gh.api, runUrl: RUN, reason: 'expired', now: NOW });
-    expect(gh.writes).to.deep.equal(['POST /issues/7/comments']);
-  });
-
-  it('keeps a recovery closed when the comment list lags behind it', async () => {
-    const gh = github([assigned()], { comments: [failure] });
-    gh.before['PATCH /issues/7'] = () => { gh.stale = 1; };
-    expect(await succeed(gh)).to.equal('Closed #7.');
-    expect(gh.state[7]).to.equal('closed');
+  it('says again that updates work after a person\'s comment on a recovered alert', async () => {
+    const gh = github([assigned()], { comments: [failure, recovered, person('still broken')] });
+    await succeed(gh);
+    expect(gh.writes).to.deep.equal(['POST /issues/7/comments', 'PATCH /issues/7']);
   });
 
   it('does not take another comment that only starts or ends the same way for its own', async () => {
-    for (const body of ['Updates work again: pending verification', `Updates work again: ${RUN} pending`]) {
+    for (const body of [
+      'Updates work again: pending verification',
+      `Updates work again: ${RUN} pending`,
+      `Updates work again: see ${RUN}`,
+      'Updates work again: https://github.example/o/r/pull/1',
+    ]) {
       const gh = github([assigned()], { comments: [bot(body)] });
       await succeed(gh);
       expect(gh.writes, body).to.deep.equal(['POST /issues/7/comments', 'PATCH /issues/7']);
     }
   });
 
-  it('assigns a person and says so when it cannot check the issue after its comment', async () => {
-    const gh = github([alert()]);
-    gh.broken = 'GET /issues/7';
-    expect(await fail(gh, 'someone')).to.equal('Issue #7 is already open for this outage. A person is assigned to it.');
-    const text = await reportFailure({ api: gh.api, assignee: 'someone', runUrl: RUN, reason: 'expired', now: NOW });
-    expect(text).to.match(/got a new reason\. A person is assigned to it\. \*\*It may have been closed meanwhile and not opened again:\*\*/);
-  });
-
-  it('says that it opened again an issue that was closed while it reported', async () => {
-    const gh = github([assigned()]);
-    gh.before['POST /issues/7/comments'] = () => succeed(gh);
-    expect(await reportFailure({ api: gh.api, assignee: 'someone', runUrl: RUN, reason: 'expired', now: NOW }))
-      .to.equal('Issue #7 got a new reason. A person is assigned to it. It was closed meanwhile, so it was opened again.');
-  });
+  const workflow = (name) => fs
+    .readFileSync(path.join(__dirname, '../../.github/workflows', name), 'utf8')
+    .replace(/\r\n/g, '\n');
 
   it('cannot change the result of the run it reports on', () => {
-    const workflow = fs
-      .readFileSync(path.join(__dirname, '../../.github/workflows/vns-oracle-update.yml'), 'utf8')
-      .replace(/\r\n/g, '\n');
-    const steps = workflow.split('\n      - name: ').filter((step) => step.includes('vns-oracle-alert.js'));
+    const job = workflow('vns-oracle-update.yml').split('\n  alert:\n')[1];
+    expect(job).to.include('\n    continue-on-error: true\n');
+    const steps = job.split('\n      - name: ').filter((step) => step.includes('vns-oracle-alert.js'));
     expect(steps).to.have.length(2);
     steps.forEach((step) => expect(step).to.include('continue-on-error: true'));
+  });
+
+  it('never writes to the alert from two runs at once (#202)', () => {
+    const group = (indent) => new RegExp(`\n${indent}concurrency:\n${indent}  group: vns-oracle-alert\n(${indent}  #.*\n)*${indent}  queue: max\n`);
+    expect(workflow('vns-oracle-update.yml').split('\n  alert:\n')[1]).to.match(group('    '));
+    expect(workflow('vns-oracle-watch.yml')).to.match(group(''));
+    // No alert step is left outside those two.
+    expect(workflow('vns-oracle-update.yml').split('\n  alert:\n')[0]).to.not.include('vns-oracle-alert.js');
   });
 });
