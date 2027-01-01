@@ -599,6 +599,15 @@ describe('VNS oracle alert workflows', () => {
     expect(report).to.include("\n          VNS_ORACLE_ALERT_REASON: ${{ steps.check.outputs.reason || 'unreadable' }}\n");
   });
 
+  it('disables Git credential persistence at checkout in both alert jobs', () => {
+    for (const steps of [alertSteps, watchSteps]) {
+      const checkouts = steps.filter((step) => step.includes('uses: actions/checkout@'));
+      expect(checkouts).to.have.length(1);
+      expect(checkouts[0]).to.equal(steps[0]);
+      expect(checkouts[0]).to.include('\n        with:\n          persist-credentials: false\n');
+    }
+  });
+
   it('checks the price under the alert lock, independently of the failure path', () => {
     const setup = alertSteps.find((s) => s.includes('uses: actions/setup-node@'));
     const install = alertSteps.find((s) => s.includes('run: npm ci'));
@@ -607,7 +616,6 @@ describe('VNS oracle alert workflows', () => {
     expect(setup, 'Node setup').to.be.a('string');
     expect(install, 'dependency installation').to.include("VINU_REGISTRY_SKIP_PREPARE: '1'");
     expect(check, 'price check').to.be.a('string');
-    expect(alertSteps[0]).to.include('persist-credentials: false');
     for (const step of [setup, install, check]) {
       expect(step).to.include("\n        if: needs.update.result == 'success'\n");
       expect(step).not.to.include('continue-on-error: true');
