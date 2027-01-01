@@ -49,7 +49,8 @@ jobs:
     environment: vns-oracle-prod
     permissions:
       contents: read
-      issues: write
+    outputs:
+      attempt: ${{ github.run_attempt }}
 
     env:
       VNS_USD_ORACLE_ADDRESS: '0xde7931dCA452Be9647e4AF13C92edCFac1f26d52'
@@ -115,8 +116,9 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
-      # From setup-node on, every step has its own timeout, and together they stay
-      # below the job's, because a job timeout would skip the alert.
+      # Setup, installation, price resolution and submission have timeouts
+      # totalling 22 minutes. The deliberate failure step only writes a line and exits.
+      # A job that times out may not be able to report its result.
       - name: Install dependencies
         timeout-minutes: 5
         run: npm ci
@@ -143,23 +145,86 @@ jobs:
           VNS_ORACLE_STEP_RECOVERY: ${{ github.event_name == 'workflow_dispatch' && inputs.step_recovery == true && '1' || '0' }}
         run: npm run vns:oracle:update
 
-      # continue-on-error: a problem with the alert must not change the result of
-      # the run. The script reports it in the run summary, except when the checkout
-      # failed, because the script is then missing too. A failed manual dry run
-      # alerts nobody: no update was due, and the person who started it sees it.
-      - name: Alert a person after a failure
-        if: failure() && (github.event_name == 'schedule' || inputs.mode == 'send' || inputs.test_alert == true)
-        continue-on-error: true
+  # A job of its own, so that it shares a concurrency group with the watch: two runs that write to
+  # the alert at once could tell people twice or leave the issue saying the wrong thing.
+  # Alert errors do not change the update result. Check the step logs as well as the summary:
+  # a timeout can stop the script before it writes the summary. An ordinary dry run alerts nobody.
+  alert:
+    name: Update the alert
+    needs: update
+    # Re-running just this job retains the previous update's outputs. Replaying that result could
+    # close a newer outage or report a stale failure. On the first attempt the update might fail
+    # before producing any outputs, and we still want its failure report. Skip
+    # cancelled runs and updates that have no result to report.
+    if: >-
+      !cancelled() &&
+      (needs.update.result == 'success' || needs.update.result == 'failure') &&
+      (github.run_attempt == '1' || needs.update.outputs.attempt == github.run_attempt) &&
+      (github.event_name == 'schedule' || inputs.mode == 'send' || inputs.test_alert == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    concurrency:
+      group: vns-oracle-alert
+      # By default a newer run would replace one that waits, and its report would be lost.
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+
+    steps:
+      - name: Checkout code
+        # actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 2
+        with:
+          persist-credentials: false
+
+      - name: Alert a person after a failure
+        if: needs.update.result == 'failure'
+        continue-on-error: true
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
           VNS_ORACLE_ALERT_ASSIGNEE: ${{ vars.VNS_ORACLE_ALERT_ASSIGNEE }}
         run: node scripts/vns-oracle-alert.js failure
 
-      - name: Close the alert after a successful update
-        if: success() && (github.event_name == 'schedule' || inputs.mode == 'send')
-        continue-on-error: true
+      # The watch can report a problem after the update succeeded but before this job
+      # acquired the group. Check again while holding it, even if the watch posted no
+      # new comment. Keep the failure path independent of the installation and RPC.
+      - name: Setup Node.js for the recovery check
+        if: needs.update.result == 'success'
+        # actions/setup-node@v7.2.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         timeout-minutes: 2
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies for the recovery check
+        if: needs.update.result == 'success'
+        timeout-minutes: 5
+        run: npm ci
+        env:
+          VINU_REGISTRY_SKIP_PREPARE: '1'
+
+      - name: Check the price again before closing alerts
+        id: recheck
+        if: needs.update.result == 'success'
+        timeout-minutes: 9
+        env:
+          VNS_ORACLE_RPC_URLS: ${{ vars.VNS_ORACLE_RPC_URLS || vars.VNS_ORACLE_RPC_URL || 'https://testnet-rpc.vinuchain.org' }}
+        run: node scripts/check-vns-oracle.js --watch
+
+      - name: Explain why recovery was not confirmed
+        if: ${{ !cancelled() && needs.update.result == 'success' && steps.recheck.outcome != 'success' }}
+        timeout-minutes: 1
+        run: echo 'The update succeeded, but the price check did not pass. Any alerts were left open. Check the logs before taking action.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Close the alert after a successful update
+        if: needs.update.result == 'success' && steps.recheck.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/vns-oracle-alert.js success

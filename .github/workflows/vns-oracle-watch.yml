@@ -3,7 +3,7 @@ name: Watch VNS VC/USD Oracle
 # The updater's own alert needs a failed run. This one raises the same alert
 # when no update arrived, for example because GitHub skipped the updater's
 # schedule or somebody disabled it (#164). It only reads the oracle and holds
-# no key. The updater closes the alert after its next successful update.
+# no key. After a successful update the updater repeats this check before closing the alert.
 #
 # It can't catch what holds up both schedules, such as a GitHub outage.
 
@@ -13,15 +13,18 @@ on:
     - cron: '57 * * * *'
   workflow_dispatch:
 
+# Shared with the updater's alert job. The whole run is in it, so that the price is read after any
+# alert that the updater was writing, not before.
 concurrency:
-  group: vns-oracle-watch
+  group: vns-oracle-alert
+  queue: max
   cancel-in-progress: false
 
 jobs:
   watch:
     name: Check the price's age
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       contents: read
       issues: write
@@ -30,6 +33,9 @@ jobs:
       - name: Checkout code
         # actions/checkout@v7.0.1
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         # actions/setup-node@v7.2.0
@@ -39,8 +45,7 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
-      # From setup-node on, every step has its own timeout, and together they stay
-      # below the job's, because a job timeout would skip the alert.
+      # The step timeouts total 22 minutes, below the job's 25-minute limit.
       - name: Install dependencies
         timeout-minutes: 5
         run: npm ci
@@ -57,7 +62,7 @@ jobs:
       - name: Alert a person
         if: failure()
         continue-on-error: true
-        timeout-minutes: 2
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
           VNS_ORACLE_ALERT_ASSIGNEE: ${{ vars.VNS_ORACLE_ALERT_ASSIGNEE }}
