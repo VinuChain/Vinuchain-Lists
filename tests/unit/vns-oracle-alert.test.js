@@ -386,6 +386,9 @@ describe('VNS oracle failure alert (#161)', () => {
         const posts = () => gh.requests.filter((request) => request.startsWith('POST '));
         expect(posts()).to.deep.equal(['POST /issues/7/comments', 'POST /issues/7/assignees']);
         expect(issue.assignees).to.deep.equal(assignFails ? [] : [{ login: 'someone' }]);
+        expect(error.partial).to.equal(false);
+        expect(error.message).to.include('failure comment is unconfirmed');
+        expect(error.message).not.to.include('already open for this outage');
         expect(error.message).to.include('GitHub answered 502');
         expect(error.message).to.include(assignFails ? 'Assignment unconfirmed' : 'A person is assigned');
         expect(gh.comments).to.have.length(Number(applied));
@@ -407,6 +410,17 @@ describe('VNS oracle failure alert (#161)', () => {
     expect(error.partial).to.equal(false);
     expect(error.message).to.equal('Could not finish #7: GitHub answered 502.');
     expect(gh.writes).to.deep.equal([]);
+  });
+
+  it('warns that a renewed failure might have gone unheard when both writes fail', async () => {
+    const gh = github([alert()], { comments: [recovered], assignFails: true });
+    gh.broken = 'POST /issues/7/comments';
+    const error = await fail(gh, 'someone').catch((e) => e);
+    expect(error.partial).to.equal(false);
+    expect(error.message).to.include('failure comment is unconfirmed');
+    expect(error.message).to.include('Assignment unconfirmed');
+    expect(gh.comments.map(({ body }) => body)).to.deep.equal([recovered.body]);
+    expect(gh.writes).to.deep.equal(['POST /issues/7/comments', 'POST /issues/7/assignees']);
   });
 
   it('checks the assignment before retrying after a lost reply', async () => {
@@ -539,6 +553,7 @@ describe('VNS oracle alert workflows', () => {
     expect(step).to.include('\n          GH_TOKEN: ${{ github.token }}\n');
     expect(step).to.include('\n          VNS_ORACLE_ALERT_ASSIGNEE: ${{ vars.VNS_ORACLE_ALERT_ASSIGNEE }}\n');
     expect(step).to.include('\n        continue-on-error: true\n');
+    expect(step).to.include('\n        timeout-minutes: 4\n');
     return step;
   };
 
@@ -588,8 +603,17 @@ describe('VNS oracle alert workflows', () => {
     expect(close).to.include('\n          GH_TOKEN: ${{ github.token }}\n');
     expect(summary).to.include("if: ${{ !cancelled() && needs.update.result == 'success' && steps.recheck.outcome != 'success' }}\n");
     expect(summary).to.include('left open');
-    const timeout = (block) => Number(block.match(/\n +timeout-minutes: (\d+)\n/)[1]);
-    expect(alertSteps.reduce((total, step) => total + timeout(step), 0)).to.be.lessThan(timeout(alertConfig));
+  });
+
+  it('keeps the sum of all step timeouts below each job limit', () => {
+    const timeout = (block) => {
+      const minutes = block.match(/\n +timeout-minutes: (\d+)\n/);
+      expect(minutes, `Missing timeout for ${block.trim().split('\n')[0]}`).not.to.equal(null);
+      return Number(minutes[1]);
+    };
+    for (const [config, steps] of [[alertConfig, alertSteps], [watchConfig, watchSteps]]) {
+      expect(steps.reduce((total, step) => total + timeout(step), 0)).to.be.lessThan(timeout(config));
+    }
   });
 
   it('leaves a newer watch alert open until a successful update also passes the price check', async () => {

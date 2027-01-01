@@ -237,7 +237,7 @@ another failure was reported since.
 
 **When an alert is delayed.** The watch and the updater's `Update the alert` job
 share the `vns-oracle-alert` concurrency group. Only one runs at a time. The
-watch job has a 20-minute timeout and the alert job has a 30-minute timeout.
+watch job has a 25-minute timeout and the alert job has a 30-minute timeout.
 Time in the queue adds to these limits. While the updater waits to report, it
 holds the separate `vns-oracle-update` group. Only one update can wait behind
 it. A newer run can cancel a waiting manual send or scheduled update. Check

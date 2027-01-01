@@ -150,13 +150,10 @@ async function assign(api, issue, login) {
 async function reportFailure(options) {
   const reports = [];
   const failed = await forEachAlert(options, async (issue) => {
-    if (!issue) return;
-    const { status, commentError } = await notifyFailure(options, issue);
-    reports.push(status);
-    if (commentError) throw commentError;
+    if (issue) reports.push(await notifyFailure(options, issue));
   });
   // Only open a replacement when we know there is no open alert.
-  if (!reports.length && !failed.length) return (await notifyFailure(options)).status;
+  if (!reports.length && !failed.length) return notifyFailure(options);
   return summarize(reports, failed);
 }
 
@@ -172,7 +169,7 @@ async function notifyFailure({ api, assignee, runUrl, reason = 'failed', now = D
     } catch (error) {
       // The write may have succeeded. Try assignment independently and let the
       // next run read the history before it decides whether to post again.
-      commentError = new Error(`could not confirm the comment (${error.message})`);
+      commentError = error;
     }
   } else if (!issue) {
     issue = await api('POST', '/issues', {
@@ -189,8 +186,14 @@ This issue closes after an update succeeds and the watch's price check passes ag
     done = 'was opened';
   }
   const assignment = await assign(api, issue, assignee);
-  const status = `Issue #${issue.number} ${done}. ${assignment}`;
-  return { status, commentError };
+  if (commentError) {
+    // An open issue can still say that updates work. Assignment alone does not
+    // confirm that the person heard about this failure.
+    throw new Error(
+      `the issue is open. ${assignment} The failure comment is unconfirmed (${commentError.message})`,
+    );
+  }
+  return `Issue #${issue.number} ${done}. ${assignment}`;
 }
 
 // Closes one alert, and returns false if a person had closed it already.
