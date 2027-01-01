@@ -6,14 +6,15 @@
 //
 // - The first failed run opens an issue and assigns it to the login in the
 //   VNS_ORACLE_ALERT_ASSIGNEE repository variable.
-// - Later failures add a comment only for a new reason or after 12 quiet hours,
-//   but each one tries again to assign a person if nobody is assigned yet.
+// - Later failures add a comment for a new reason, after a recovery comment, or
+//   after 12 quiet hours. Each failure retries assignment if nobody is assigned.
 // - The next successful update closes the issue, so every outage gets its own.
 // - What people were told is read from the issue and its comments, so a run that
 //   failed partway is finished by the next one without telling anyone twice.
 // - The updater's alert job and the watch share the concurrency group `vns-oracle-alert`, so two
 //   runs never write to the alert at once, and the watch reads the oracle only when its turn comes.
-// - An issue that a person closed stays closed.
+// - A person's closed issue stays closed. If updates still fail, the next failure
+//   opens a new issue.
 //
 // Only issues opened by the workflow itself are ever touched. Uses no
 // dependencies, so it also works when `npm ci` is what failed.
@@ -23,6 +24,7 @@ const fs = require('fs');
 const BOT = 'github-actions[bot]';
 const LABEL = 'oracle-cron-failure';
 const MARKER = '<!-- vns-oracle-alert chain=206 -->';
+const COMMENT_MARKER = '<!-- vns-oracle-alert-comment chain=206 -->';
 const REMINDER_MS = 12 * 60 * 60 * 1000;
 
 // Fixed sentences, because the text of the issue and its comments is also how a
@@ -53,28 +55,44 @@ async function openAlerts(api, marker) {
   return issues.filter((issue) => !issue.pull_request && issue.user?.login === BOT && startsWithMarker(issue.body, marker));
 }
 
-// The workflows' own comments on an issue, or with `andPeople` all of them, oldest first.
-async function botComments(api, { number }, { andPeople = false } = {}) {
-  const comments = await allPages(api, `/issues/${number}/comments?`);
-  return andPeople ? comments : comments.filter((comment) => comment.user?.login === BOT);
+// All comments, oldest first. Each workflow recognises its own reports.
+function issueComments(api, { number }) {
+  return allPages(api, `/issues/${number}/comments?`);
 }
 
-// The whole of each comment, so that another comment that only starts the same way doesn't count.
-const RUN_URL = /^\S+\/actions\/runs\/\d+$/;
-const follows = (body, start) => Boolean(body?.startsWith(start)) && RUN_URL.test(body.slice(start.length));
-const isRecovery = ({ body }) => follows(body, `${RECOVERED}: `);
-const isFailure = ({ body }) => Object.values(REASONS).some((reason) => follows(body, `${reason} Latest run: `));
+// Other workflows use the same bot. Accept a complete report linked to this repository,
+// including the old single-line form from before the comment marker was introduced.
+function reportedMessage(body, runUrl) {
+  const text = body?.replace(/\r\n/g, '\n');
+  const line = text?.startsWith(`${COMMENT_MARKER}\n`) ? text.slice(COMMENT_MARKER.length + 1) : text;
+  const match = line?.match(/^(.*) (https?:\/\/\S+\/actions\/runs\/)\d+$/);
+  if (!match || match[2] !== runUrl.replace(/\d+$/, '')) return;
+  if (match[1] === `${RECOVERED}:`) return RECOVERED;
+  return Object.values(REASONS).find((reason) => match[1] === `${reason} Latest run:`);
+}
 
-// The comments that this script wrote: other workflows comment as the same bot.
-const alertComments = async (api, issue) => (await botComments(api, issue)).filter((c) => isRecovery(c) || isFailure(c));
+// A person's comment matters for a recovery, even when it quotes the bot verbatim.
+const PERSON = Symbol('person');
+async function readAlert(api, issue, runUrl) {
+  // The comments endpoint can lag behind the issue. Check a fresh count, retry once,
+  // and leave the issue alone if we still can't tell what people have seen.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const comments = await issueComments(api, issue);
+    const current = await api('GET', `/issues/${issue.number}`);
+    if (current.state === 'closed') return null;
+    if (comments.length !== current.comments || comments.length < issue.comments) continue;
+    const history = comments.map((c) => c.user?.login === BOT ? reportedMessage(c.body, runUrl) : PERSON)
+      .filter((message) => message !== undefined);
+    return { ...current, history };
+  }
+  throw new Error(`Issue #${issue.number} and its comment count still disagree`);
+}
 
 // Whether a person knows about this reason. An issue that is still open after its
 // recovery comment, because closing it failed, counts from that comment.
-async function wasTold(api, issue, text) {
-  const comments = await alertComments(api, issue);
-  const recovery = comments.findLastIndex(isRecovery);
-  const since = recovery < 0 ? [issue, ...comments] : comments.slice(recovery + 1);
-  return since.some(({ body }) => body.includes(text));
+function wasTold({ body, history }, text) {
+  const recovery = history.lastIndexOf(RECOVERED);
+  return (recovery < 0 && body.includes(text)) || history.slice(recovery + 1).includes(text);
 }
 
 // Returns why nobody was assigned, or null.
@@ -93,11 +111,15 @@ async function assign(api, issue, login) {
 
 async function reportFailure({ api, assignee, runUrl, reason = 'failed', now = Date.now() }) {
   const text = REASONS[reason];
-  let [issue] = await openAlerts(api, MARKER);
+  let issue;
+  for (const candidate of await openAlerts(api, MARKER)) {
+    issue = await readAlert(api, candidate, runUrl);
+    if (issue) break;
+  }
   let done = 'is already open for this outage';
-  const isNew = issue && !(await wasTold(api, issue, text));
+  const isNew = issue && !wasTold(issue, text);
   if (isNew || (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS)) {
-    await api('POST', `/issues/${issue.number}/comments`, { body: `${text} Latest run: ${runUrl}` });
+    await api('POST', `/issues/${issue.number}/comments`, { body: `${COMMENT_MARKER}\n${text} Latest run: ${runUrl}` });
     done = isNew ? 'got a comment about this failure' : 'got a reminder';
   } else if (!issue) {
     issue = await api('POST', '/issues', {
@@ -122,11 +144,10 @@ This issue closes by itself after the next successful update.`,
 // Closes one alert, and returns false if a person had closed it already.
 async function closeAlert(api, issue, runUrl) {
   // A person's comment counts here: after "still broken", say again that updates work.
-  const last = (await botComments(api, issue, { andPeople: true }))
-    .filter((c) => c.user?.login !== BOT || isRecovery(c) || isFailure(c))
-    .at(-1);
-  if (!(last?.user?.login === BOT && isRecovery(last))) {
-    await api('POST', `/issues/${issue.number}/comments`, { body: `${RECOVERED}: ${runUrl}` });
+  const current = await readAlert(api, issue, runUrl);
+  if (!current) return false;
+  if (current.history.at(-1) !== RECOVERED) {
+    await api('POST', `/issues/${issue.number}/comments`, { body: `${COMMENT_MARKER}\n${RECOVERED}: ${runUrl}` });
   }
   // A person may have closed it since it was listed: closing it again could replace their
   // name and reason with the workflow's.
@@ -193,5 +214,5 @@ async function main() {
 if (require.main === module) main();
 
 module.exports = {
-  MARKER, REASONS, botComments, githubApi, openAlerts, reportFailure, reportSuccess, startsWithMarker,
+  BOT, MARKER, REASONS, githubApi, issueComments, openAlerts, reportFailure, reportSuccess, startsWithMarker,
 };

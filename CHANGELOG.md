@@ -200,11 +200,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their exit code, except for a token list printed by `build-tokenlist.js`, which still fails.
   A failed quota audit now ends when its RPC does not answer, and a run summary that can't be
   written no longer changes how an oracle run ends (#204).
-- The testnet oracle alert no longer repeats a comment when its next write to GitHub fails, and says so
-  if updates fail again before the issue could be closed. It reads what people were told from its
-  comments, so a later reason is now only a comment, not also a line in the issue's text, and it counts
-  only the comments the alert wrote (#202). The updater's alert is now a job of its own that shares a
-  concurrency group with the watch, so the two never write to the alert at once.
+- The testnet oracle alert reads its previous reports before retrying a failed write. It posts each
+  new reason as a comment, retries a failed close without repeating the recovery comment, and reports
+  a renewed failure on a still-open issue (#202). The updater's alert job and the watch take turns.
+  Re-running the alert job alone skips it so an old result cannot close a newer outage.
 - A testnet RPC still rate-limited after the retries now fails `validate:onchain` and
   `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
   (issue #167). A rate limit is HTTP 429, or a JSON-RPC error with code -32005 or 429 or a message

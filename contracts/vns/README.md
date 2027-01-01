@@ -215,20 +215,31 @@ update.
 **Who is told.** The first failed testnet run opens a GitHub issue in this
 repository and assigns it to the account in the repository variable
 `VNS_ORACLE_ALERT_ASSIGNEE`, which GitHub then notifies. If the variable is
-empty or the account can't be assigned, the issue is still opened and the run's
-summary says that nobody was assigned. While updates keep failing, the issue
-gets a comment only for a new reason, the first time they fail again after a
-recovery comment, or after 12 quiet hours, and each failed run tries again to
-assign someone if nobody is. The next successful update comments that updates
-work again and closes it. If closing fails, a later run closes it without
-repeating the comment, unless a person has commented since. So an issue that you
-reopen is closed again by the next successful update, without a comment if
-nothing was written after the last "Updates work again". An issue that you
-closed stays closed. The updater's alert and the watch run one at a time
-(concurrency group `vns-oracle-alert`), so an alert can show a few minutes late.
-The assignee's name is public. Choose an account with write access or a member
-of the organization; GitHub may not be able to assign others. A failed manual
-dry run opens no issue.
+empty or the account can't be assigned, the issue still opens. The run summary
+says that nobody was assigned and each failure retries assignment. The assignee's
+name is public. Choose an account with write access or a member of the organization.
+An ordinary manual dry run opens no issue.
+
+**When the issue changes.** A failure adds a comment for a new reason, the first
+failure after a recovery comment, or a reminder after 12 quiet hours. A successful
+update posts "Updates work again" and closes the issue. If the close fails or you
+reopen the issue, the next success retries the close. It repeats the recovery
+comment only if a person has commented or another failure was reported since.
+If you close the issue yourself, the workflow leaves it closed. The next failure
+opens a new issue if none is open.
+
+**When an alert is delayed.** The watch and the updater's `Update the alert` job
+share the `vns-oracle-alert` concurrency group. Only one runs at a time. The
+watch job can run for up to 20 minutes. While the updater waits to report, it
+also holds the `vns-oracle-update` group, so a manual send can wait too. Queue
+time can add to that delay.
+
+Check the run summary even if the update succeeded. An alert error does not
+change the update result. If GitHub's comment count disagrees with the list
+twice, the script reports the error and leaves that issue for the next run.
+Re-running just the alert job skips it to avoid replaying an old result.
+Wait for the next scheduled update. Re-running the update itself can send a
+transaction, so follow the checks below before doing that.
 
 **When no update runs at all.** GitHub can skip scheduled runs, and then nothing
 fails. `.github/workflows/vns-oracle-watch.yml` is scheduled every hour and
@@ -256,7 +267,9 @@ A check from outside GitHub would catch all of these; see
 [#166](https://github.com/VinuChain/Vinuchain-Lists/issues/166).
 
 To test the alert, run `vns-oracle-update.yml` by hand with `test_alert`. It
-fails before anything is sent.
+fails before sending a transaction and can open a real issue and notify its
+assignee. Check the failure step in `Update the alert` and confirm the next
+successful update closes the issue.
 
 **What to check before sending an update by hand:**
 
