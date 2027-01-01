@@ -200,6 +200,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their exit code, except for a token list printed by `build-tokenlist.js`, which still fails.
   A failed quota audit now ends when its RPC does not answer, and a run summary that can't be
   written no longer changes how an oracle run ends (#204).
+- The testnet oracle alert reads its previous reports before retrying a failed write. It posts each
+  new reason as a comment, retries a failed close without repeating the recovery comment, and reports
+  a renewed failure on each still-open issue (#202). The updater's alert job and the watch take
+  turns. Before closing alerts the updater repeats the watch's price check. Re-running the alert
+  job alone skips it so an old result cannot close a newer outage.
 - A testnet RPC still rate-limited after the retries now fails `validate:onchain` and
   `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
   (issue #167). A rate limit is HTTP 429, or a JSON-RPC error with code -32005 or 429 or a message
@@ -362,8 +367,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can no longer move the price more than 20% on the pool price alone. Mainnet still
   stops at 20% (#161).
 - When testnet VNS oracle updates fail, the workflow opens one issue per outage, assigns it to the
-  account in the `VNS_ORACLE_ALERT_ASSIGNEE` repository variable, and closes it after the next
-  successful update. It used to add a comment to a single unassigned issue on every failure (#161).
+  account in the `VNS_ORACLE_ALERT_ASSIGNEE` repository variable, and closes it when an update
+  succeeds and the price check passes. It used to add a comment to a single unassigned issue
+  on every failure (#161).
 - A new scheduled workflow, `vns-oracle-watch.yml`, raises the same alert when no testnet update has
   arrived for half of the price's lifetime, or when it can't read the oracle after 4 tries over 3
   minutes. The issue names the reason, and a new reason is added to it at once (#164).

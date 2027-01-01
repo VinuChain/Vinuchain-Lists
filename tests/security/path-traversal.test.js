@@ -18,7 +18,7 @@ describe('Path Traversal Security Tests', () => {
       it(`should block: ${attempt}`, () => {
         const result = validateContractName(attempt);
         expect(result.valid).to.be.false;
-        expect(result.error).to.exist;
+        expect(result.error).to.include('Invalid contract name');
       });
     });
 
@@ -41,17 +41,14 @@ describe('Path Traversal Security Tests', () => {
 
     pathTraversalAttempts.forEach(attempt => {
       it(`should block: ${attempt}`, () => {
-        const result = validateAddressDirectory(attempt, process.cwd());
+        const result = validateAddressDirectory(attempt);
         expect(result.valid).to.be.false;
         expect(result.error).to.exist;
       });
     });
 
     it('should allow valid Ethereum addresses', () => {
-      const result = validateAddressDirectory(
-        '0x00c1E515EA9579856304198EFb15f525A0bb50f6',
-        process.cwd()
-      );
+      const result = validateAddressDirectory('0x00c1E515EA9579856304198EFb15f525A0bb50f6');
       expect(result.valid).to.be.true;
     });
   });

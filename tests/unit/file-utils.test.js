@@ -56,12 +56,6 @@ describe('File Utils', () => {
       expect(validateContractName('Factory.sol').valid).to.be.false;
     });
 
-    it('should reject path traversal attempts', () => {
-      const result = validateContractName('../../../etc/passwd');
-      expect(result.valid).to.be.false;
-      expect(result.error).to.include('Invalid contract name');
-    });
-
     it('should reject empty names', () => {
       expect(validateContractName('').valid).to.be.false;
     });

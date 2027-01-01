@@ -1,7 +1,3 @@
-/**
- * Email validation utilities
- */
-
 const { DISPOSABLE_EMAIL_DOMAINS, RESERVED_EMAIL_DOMAINS } = require('../utils/constants');
 
 function isValidEmailFormat(email) {
@@ -34,29 +30,26 @@ function isReservedEmail(email) {
 }
 
 function validateEmail(email, fieldName = 'email') {
-  const warnings = [];
-
-  if (!isValidEmailFormat(email)) {
+  const domain = extractDomain(email);
+  if (!domain) {
     return { valid: false, error: `${fieldName} has invalid format` };
   }
 
-  if (isDisposableEmail(email)) {
+  if (DISPOSABLE_EMAIL_DOMAINS.includes(domain)) {
     return {
       valid: false,
       error: `${fieldName} uses disposable email service (not allowed)`,
     };
   }
 
-  if (isReservedEmail(email)) {
+  if (RESERVED_EMAIL_DOMAINS.includes(domain)) {
     return {
       valid: false,
       error: `${fieldName} uses reserved/test domain (not allowed)`,
     };
   }
 
-  const domain = extractDomain(email);
-
-  // Warn about common typos in popular domains
+  const warnings = [];
   const commonTypos = {
     'gmail.co': 'gmail.com',
     'gmial.com': 'gmail.com',

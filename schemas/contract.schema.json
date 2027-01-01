@@ -57,7 +57,7 @@
         "properties": {
           "chainId": {
             "type": "integer",
-            "description": "VinuChain network the contract is deployed on: 206 = testnet, 207 = mainnet. Required per-contract because a single project (e.g. vinuchain) legitimately mixes mainnet core contracts with testnet-only quota/VNS deployments. The on-chain validator verifies code exists at the address on this chain.",
+            "description": "Use 206 for testnet or 207 for mainnet. A project can list deployments on both networks. The on-chain validator checks for code at this address on the specified network.",
             "enum": [
               206,
               207

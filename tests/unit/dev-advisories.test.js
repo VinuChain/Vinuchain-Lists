@@ -86,9 +86,9 @@ function recordProblems(record, lock) {
   const problems = [];
   const dropCheck = record.dropCheck ? ` and ${record.dropCheck}` : '';
   const outcomes = `Check ${record.id} again (${record.issue}): `
-    + `(1) if every installed ${record.package} is outside the advisory's affected range${dropCheck}, drop the record and the README note; `
+    + `(1) if every installed ${record.package} is outside the advisory's affected range${dropCheck}, drop the record; `
     + `(2) if the ${record.package} change breaks something, revert it; `
-    + `(3) if it is still affected with no fix, update checkedWith (one version, or a list when copies differ) and the README versions.`;
+    + `(3) if it is still affected with no fix, update checkedWith (one version, or a list when copies differ) and the reason.`;
   for (const [name, checked] of Object.entries(record.checkedWith)) {
     const expected = [].concat(checked);
     const found = copies(lock, name);
@@ -106,7 +106,7 @@ function recordProblems(record, lock) {
   for (const who of dependents(lock, record.package)) {
     if (!record.reachedOnlyThrough.includes(who)) {
       problems.push(`${who} now depends on ${record.package}; ${record.id} was accepted only for ${record.reachedOnlyThrough.join(', ')}. `
-        + `Remove that dependency, or, if it is dev-only and never gives ${record.package} untrusted input, add it to reachedOnlyThrough and update the README evidence.`);
+        + `Remove that dependency, or, if it is dev-only and never gives ${record.package} untrusted input, add it to reachedOnlyThrough and update the reason.`);
     }
   }
   // The record holds while at least one copy is still affected (below the first fixed release).
@@ -189,7 +189,7 @@ describe('accepted dev-only advisories (#123)', () => {
 
     it('fails when anything but the listed packages depends on the advisory\'s package', () => {
       expect(withLock(p => { p['node_modules/ajv-thing'] = { version: '1.0.0', dev: true, peerDependencies: { zod: '^3' } }; }))
-        .to.include('ajv-thing now depends on zod; GHSA-mrhx-c7xc-m3w5 was accepted only for hardhat. Remove that dependency, or, if it is dev-only and never gives zod untrusted input, add it to reachedOnlyThrough and update the README evidence.');
+        .to.include('ajv-thing now depends on zod; GHSA-mrhx-c7xc-m3w5 was accepted only for hardhat. Remove that dependency, or, if it is dev-only and never gives zod untrusted input, add it to reachedOnlyThrough and update the reason.');
       // Under an npm alias, with or without a version.
       expect(withLock(p => { p['node_modules/aliaser'] = { version: '1.0.0', dev: true, dependencies: { zod3: 'npm:zod@3.25.76' } }; })).to.include('aliaser now depends on zod');
       expect(withLock(p => { p['node_modules/aliaser'] = { version: '1.0.0', dev: true, dependencies: { z: 'npm:zod' } }; })).to.include('aliaser now depends on zod');
