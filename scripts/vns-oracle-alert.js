@@ -235,9 +235,16 @@ function githubApi({ GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN }) {
   };
 }
 
+function formatAlertError(mode, error) {
+  const risk = mode === 'failure' ? ', so maybe nobody was told' : '';
+  const heading = error.partial ? 'Alert update incomplete' : `The alert itself failed${risk}`;
+  return `**${heading}:** ${error.message}`;
+}
+
 async function main() {
   const { env } = process;
-  const report = { failure: reportFailure, success: reportSuccess }[process.argv[2]];
+  const mode = process.argv[2];
+  const report = { failure: reportFailure, success: reportSuccess }[mode];
   let text;
   try {
     text = await report({
@@ -247,9 +254,7 @@ async function main() {
       runUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`,
     });
   } catch (error) {
-    const risk = process.argv[2] === 'failure' ? ', so maybe nobody was told' : '';
-    const heading = error.partial ? 'Alert update incomplete' : `The alert itself failed${risk}`;
-    text = `**${heading}:** ${error.message}`;
+    text = formatAlertError(mode, error);
     process.exitCode = 1;
   }
   if (!text) return;
@@ -260,5 +265,5 @@ async function main() {
 if (require.main === module) main();
 
 module.exports = {
-  BOT, MARKER, REASONS, githubApi, issueComments, openAlerts, reportFailure, reportSuccess, startsWithMarker,
+  BOT, MARKER, REASONS, formatAlertError, githubApi, issueComments, openAlerts, reportFailure, reportSuccess, startsWithMarker,
 };

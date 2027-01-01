@@ -1,7 +1,7 @@
 const { expect } = require('chai');
 const fs = require('fs');
 const path = require('path');
-const { MARKER, REASONS, reportFailure, reportSuccess } = require('../../scripts/vns-oracle-alert');
+const { MARKER, REASONS, formatAlertError, reportFailure, reportSuccess } = require('../../scripts/vns-oracle-alert');
 
 const BOT = { login: 'github-actions[bot]' };
 const NOW = Date.parse('2026-12-25T12:00:00Z');
@@ -151,7 +151,9 @@ describe('VNS oracle failure alert (#161)', () => {
     const gh = github([alert()]);
     gh.broken = 'PATCH /issues/7';
     for (let run = 0; run < 2; run++) {
-      expect(await succeed(gh).catch((error) => error.message)).to.equal('Could not finish #7: GitHub answered 502.');
+      const error = await succeed(gh).catch((e) => e);
+      expect(formatAlertError('success', error))
+        .to.equal('**The alert itself failed:** Could not finish #7: GitHub answered 502.');
     }
     gh.broken = null;
     expect(await succeed(gh)).to.equal('Closed #7.');
@@ -363,6 +365,20 @@ describe('VNS oracle failure alert (#161)', () => {
     expect(gh.comments.slice(2).every(({ body }) => body === message(`${REASONS.failed} Latest run: ${RUN}`))).to.equal(true);
   });
 
+  it('reports a partial update when GitHub confirms only one of two failure comments', async () => {
+    const gh = github([assigned(), { ...assigned(), number: 9 }]);
+    gh.broken = 'POST /issues/7/comments';
+    const error = await expire(gh).catch((e) => e);
+    expect(formatAlertError('failure', error)).to.equal(
+      '**Alert update incomplete:** Issue #9 got a comment about this failure. A person is assigned to it. ' +
+      'Could not finish #7: the issue is open. A person is assigned to it. ' +
+      'The failure comment is unconfirmed (GitHub answered 502).',
+    );
+    gh.broken = null;
+    await expire(gh);
+    expect(gh.comments.map(({ on }) => on)).to.deep.equal([9, 7]);
+  });
+
   it('retries a failed assignment without repeating the new reason (#202)', async () => {
     const gh = github([alert()]);
     const notify = () => expire(gh, 'someone');
@@ -417,6 +433,8 @@ describe('VNS oracle failure alert (#161)', () => {
     gh.broken = 'POST /issues/7/comments';
     const error = await fail(gh, 'someone').catch((e) => e);
     expect(error.partial).to.equal(false);
+    expect(formatAlertError('failure', error))
+      .to.equal(`**The alert itself failed, so maybe nobody was told:** ${error.message}`);
     expect(error.message).to.include('failure comment is unconfirmed');
     expect(error.message).to.include('Assignment unconfirmed');
     expect(gh.comments.map(({ body }) => body)).to.deep.equal([recovered.body]);
@@ -507,8 +525,9 @@ describe('VNS oracle failure alert (#161)', () => {
     const gh = github([assigned(), alert({ number: 9 })]);
     gh.broken = 'GET /issues/9';
     // It must still fail, so that the step shows that something is left.
-    expect(await succeed(gh).then(() => 'resolved', (error) => error.message))
-      .to.equal('Closed #7. Could not finish #9: GitHub answered 502.');
+    const error = await succeed(gh).catch((e) => e);
+    expect(formatAlertError('success', error))
+      .to.equal('**Alert update incomplete:** Closed #7. Could not finish #9: GitHub answered 502.');
     expect(gh.state[7]).to.equal('closed');
   });
 
