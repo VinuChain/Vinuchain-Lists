@@ -43,7 +43,6 @@ function selectors, zero diff) — see `SFC-cycle165-storage-layout.json` and
 |---|---|
 | `SFC-cycle165-standard-input.json` | solc standard-JSON input — paste directly into a Blockscout "Standard JSON input" verification |
 | `SFC-cycle165-runtime.bin` | deployed runtime bytecode (hex, no `0x`) |
-| `SFC-cycle165-creation.bin` | creation bytecode |
 | `SFC-cycle165-metadata.json` | solc metadata |
 | `SFC-cycle165-storage-layout.json` | storage layout |
 | `SFC-cycle165-method-identifiers.json` | function selector map |
@@ -69,5 +68,5 @@ without a recompile, or the chain is running a different cycle than this directo
 
 The SFC is a **pre-deployed system contract**: its bytecode is written directly into state by
 the node at genesis and replaced by the node at `SfcV2`/`SfcV2Patch*` activation seals. There
-is no deployment transaction and no constructor call, so the creation bytecode is provided for
-completeness only — explorer verification should use the runtime/standard-JSON path.
+is no deployment transaction or constructor call. For explorer verification, use the runtime
+bytecode and standard JSON input listed above.
