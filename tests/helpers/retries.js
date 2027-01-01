@@ -1,8 +1,10 @@
-// Loaded before every mocha run (.mocharc.json): the live checks retry a failed request with a wait, so
-// the tests, and the scripts they start, wait 1 ms rather than 250 ms, and their RETRY lines stay out
-// of the test report. A test that reads those lines replaces console.warn itself.
 'use strict';
-process.env.ONCHAIN_RPC_RETRY_BASE_MS ||= '1';
+
+// The RPC client reads these on import. Use its default retry count and request timeout,
+// and shorten the backoff for tests and the scripts they start.
+delete process.env.ONCHAIN_RPC_MAX_RETRIES;
+delete process.env.ONCHAIN_RPC_TIMEOUT_MS;
+process.env.ONCHAIN_RPC_RETRY_BASE_MS = '1';
 
 const warn = console.warn;
 console.warn = (...args) => { if (!String(args[0]).startsWith('RETRY ')) warn(...args); };

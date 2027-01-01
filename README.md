@@ -1,42 +1,20 @@
 # VinuChain Lists
 
-**Registry of verified tokens and smart contracts on VinuChain**
-
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-
----
+VinuChain Lists supplies token metadata, contract addresses, Solidity sources and ABIs
+for mainnet and testnet. VinuExplorer uses the `marketplace` entries in project files
+to build its dApp directory.
 
 ## Quick Navigation
 
-**Getting Started:**
-[Quick Start](#quick-start) • [Installation](#installation) • [Validation Commands](#validation-commands)
-
-**Submit:**
-[Submit Token](#token-submission-guide) • [Submit Contract](#contract-project-submission) • [Submit dApp](#dapp-marketplace-directory) • [Submission Guidelines](#submission-guidelines)
-
-**Documentation:**
-[Validation Rules](#validation-rules) • [Architecture](#architecture)
-
-**Usage:**
-[Using the Registry](#using-the-registry) • [Advanced Usage](#advanced-usage) • [Development](#development)
-
----
-
-## Overview
-
-VinuChain Lists is a **community-maintained registry** providing:
-
-- **Token Registry**: Verified ERC-20 tokens with metadata for wallet and DEX integration
-- **Contract Registry**: Smart contract projects with source code, ABIs, and comprehensive validation
-- **dApp Marketplace**: Source of truth for the [VinuExplorer](https://mainnet.vinuexplorer.org) marketplace directory — generated from `contracts/{slug}/info.json` entries that carry a `marketplace` block
-
----
+- [Quick Start](#quick-start) · [Installation](#installation) · [Validation Commands](#validation-commands)
+- [Submit a token](#token-submission-guide) · [Submit a contract](#contract-project-submission) · [Submit a dApp](#dapp-marketplace-directory)
+- [Submission Guidelines](#submission-guidelines) · [Validation Rules](#validation-rules) · [Security](#security)
+- [Using the Registry](#using-the-registry) · [Advanced Usage](#advanced-usage) · [Development](#development)
+- [Repository Structure](#repository-structure) · [Architecture](#architecture) · [License](#license)
 
 ## Network Information
 
-This registry covers **two** VinuChain networks. Every token and contract entry
-carries a required `chainId` field so consumers can tell them apart
-programmatically — an address without a chainId is half an address.
+Identify a deployment by its `chainId` and `address`. An address can occur on both chains.
 
 | Property | Mainnet | Testnet |
 |----------|---------|---------|
@@ -109,18 +87,13 @@ mainnet read, makes the command exit 1.
 
 ### Installation
 
+Install the [required tools](#requirements), then clone the repository and run its checks.
+
 ```bash
-# Clone the repository
-git clone https://github.com/VinuChain/vinuchain-lists.git
-cd vinuchain-lists
-
-# Install dependencies
-npm install
-
-# Validate the repository
+git clone https://github.com/VinuChain/Vinuchain-Lists.git
+cd Vinuchain-Lists
+npm ci
 npm run validate
-
-# Run test suite
 npm test
 ```
 
@@ -136,7 +109,7 @@ npm run validate:package   # Check what the package exports (schemas, checksums,
 npm run validate:package:live  # ...and probe every chain's RPCs, compare with VinuChain mainnet and testnet, fetch each explorer site and API, then check the tokens on other chains against those chains' RPCs (read-only)
 npm run audit:vinuchain-quota  # Report live testnet Quota proxy/list alignment
 npm test                   # Run all tests (mocha + hardhat)
-npm run test:unit          # Run unit tests only
+npm run test:unit          # Run unit and Hardhat tests
 npm run test:security      # Run security tests only
 npm run test:integration   # Run integration tests only
 npm run test:all           # Run validation + all tests
@@ -146,70 +119,35 @@ npm run test:all           # Run validation + all tests
 
 ## Repository Structure
 
-```
-vinuchain-lists/
-├── tokens/                     # Token registry (9 tokens)
-│   └── {address}/              # EIP-55 checksummed address
-│       ├── {address}.json      # Token metadata
-│       └── {address}.png       # Token logo (REQUIRED - .png/.jpg/.webp)
-│
-├── contracts/                  # Contract project registry (7 projects)
-│   └── {project-slug}/         # Project directory
-│       ├── info.json           # Project metadata
-│       ├── {Contract}.sol      # Solidity source code
-│       └── {Contract}_abi.json # Contract ABI
-│
-├── assets/                     # The VinuChain mark (vc.png, the native VC logo) and app logos (apps/)
-├── registry/                   # Chains, apps, token blacklist and VinuSwap facts
-│   └── external-tokens.json    # Tokens on other chains (VC, VINU, USDT, WBNB on BSC)
-├── labels/labels.json          # Names for addresses that are not tokens or contracts
-│
-├── schemas/                    # JSON Schema definitions
-│   ├── token.schema.json       # Token validation schema
-│   └── contract.schema.json    # Contract validation schema
-│
-├── scripts/                    # Validation system
-│   ├── validate.js             # Main validation script
-│   ├── utils/                  # Utility modules
-│   │   ├── constants.js        # Configuration
-│   │   ├── safe-json.js        # Secure JSON parsing
-│   │   ├── address-validator.js# EIP-55 validation
-│   │   ├── url-validator.js    # SSRF protection
-│   │   ├── file-utils.js       # Safe file operations
-│   │   └── logger.js           # Structured logging
-│   └── validators/             # Specialized validators
-│       ├── email-validator.js  # Email domain validation
-│       ├── abi-validator.js    # ABI structure validation
-│       ├── solidity-validator.js# Solidity security patterns
-│       └── logo-validator.js   # Logo file validation
-│
-└── tests/                      # Test suite (mocha + hardhat)
-    ├── unit/                   # Unit tests
-    ├── integration/            # Integration tests
-    └── security/               # Security tests
-```
----
+| Directory | Contents |
+|---|---|
+| [`tokens/`](tokens/) | One folder per checksummed address, with the token JSON and logo |
+| [`contracts/`](contracts/) | Project metadata, deployments, source files and ABIs |
+| [`registry/`](registry/) | Chains, apps, token blacklist, external tokens and VinuSwap data |
+| [`labels/`](labels/) | Names for addresses outside the token and contract registries |
+| [`assets/`](assets/) | Native VC and application logos |
+| [`schemas/`](schemas/) | JSON Schemas for registry entries |
+| [`scripts/`](scripts/) | Validators, package builders and release tools |
+| [`tests/`](tests/) | Unit, integration, security, package and Hardhat tests |
 
 ## Contract Project Submission
 
 ### Project Structure
 
-Each contract project requires:
+Name the source and ABI files after the row’s `artifact` when present. Otherwise use `name`.
 
 ```
 contracts/{project-slug}/
 ├── info.json                    # Project metadata
-├── {ContractName}.sol           # Solidity source (for each contract)
-└── {ContractName}_abi.json      # ABI JSON (for each contract)
+├── {Artifact}.sol               # Solidity source
+└── {Artifact}_abi.json          # ABI JSON
 ```
 
 ### Adding Contracts to Existing Projects
 
-To add a new contract to an existing project (e.g., `vinuswap`):
+1. Append the new contract to the `contracts` array in `info.json`. The example includes
+   a placeholder for the required `codeHash`. Replace it in step 4.
 
-1. **Update `info.json`** - Append the new contract to the `contracts` array, after the
-   existing entries. A new entry looks like this (`chainId` and `codeHash` are required; the
-   `codeHash` below is a placeholder that step 4 replaces):
    ```json
    {
      "name": "NewContract",
@@ -221,25 +159,68 @@ To add a new contract to an existing project (e.g., `vinuswap`):
    }
    ```
 
-2. **Add Solidity source:** `contracts/{project}/NewContract.sol`
+2. Add the source at `contracts/{project-slug}/NewContract.sol`.
+3. Add the ABI at `contracts/{project-slug}/NewContract_abi.json`.
+4. Remove any placeholder `codeHash` and `implCodeHash` values, then run
+   `npm run capture:codehashes`. It keeps existing pins and fills in the implementation
+   hash only for an EIP-1967 proxy.
+5. Read the [contract name and deployment rules](#contract-requirements), run
+   `npm run validate` and submit all three files together.
 
-3. **Add ABI:** `contracts/{project}/NewContract_abi.json`
+### info.json Format
 
-4. **Pin the bytecode:** `npm run capture:codehashes` writes each new entry's `codeHash` (and
-   `implCodeHash` for an EIP-1967 proxy) from the live chain. Delete both placeholder hashes
-   first (`codeHash`, and `implCodeHash` if you copied it): the script leaves an existing pin as
-   it is, and the on-chain check rejects an `implCodeHash` on an address that is not a proxy.
+```json
+{
+  "name": "Project Name",
+  "website": "https://project.io",
+  "description": "Brief project description",
+  "contact": "team@project.io",
+  "security": "security@project.io",
+  "contracts": [
+    {
+      "name": "Factory",
+      "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
+      "type": "factory",
+      "chainId": 207,
+      "codeHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+      "implCodeHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+      "generation": "legacy-2024-05",
+      "artifact": "FactoryV2",
+      "description": "Factory contract description"
+    }
+  ],
+  "social": {
+    "github": "https://github.com/project",
+    "twitter": "https://twitter.com/project",
+    "telegram": "https://t.me/project"
+  }
+}
+```
 
-5. **Validate:** `npm run validate`
+| Contract field | Rule |
+|---|---|
+| `name` | PascalCase only |
+| `address` | EIP-55 checksummed |
+| `type` | One of the contract types below |
+| `chainId` | Required: 207 = mainnet, 206 = testnet |
+| `codeHash` | Required bytecode-type pin (see above); `npm run capture:codehashes` fills it in, so the value shown is a placeholder |
+| `implCodeHash` | EIP-1967 implementation pin: required when the address is an EIP-1967 proxy, absent otherwise; `npm run capture:codehashes` fills it in, so the value shown is a placeholder |
+| `generation` | Optional: omit it for the current deployment; `legacy-YYYY-MM` for a superseded one |
+| `artifact` | Optional: the name of the `.sol` and `_abi.json` files when they differ from `name` |
+| `deployBlock` | Optional: the block of the contract's creation transaction, where a log scan can start; absent (`undefined` in the package) when not recorded. `validate:package:live` rejects a value after the chain head |
 
-6. **Submit PR** with all three changes
+### Contract Types
 
-**Requirements:**
-- A name may repeat within the project only on another chain or generation (see the contract
-  name rules below)
-- Must follow PascalCase naming convention
-- Address must not duplicate any existing address on the same chain
-- All validation rules apply
+- `token`, `factory`, `router`, `controller`, `manager`, `quoter`, `helper`
+- `oracle`, `vault`, `staking`, `governance`, `bridge`, `nft`, `pair`, `pool`, `lending`
+- `core`, `periphery`, `utility`, `system`, `other`
+
+### Solidity Requirements
+
+- Must include `pragma solidity` directive
+- Should include `// SPDX-License-Identifier:`
+- Declare the contract, interface or library under its artifact name
+- Review warnings about patterns such as `selfdestruct`, `delegatecall` and `tx.origin`
 
 ---
 
@@ -249,14 +230,14 @@ To add a new contract to an existing project (e.g., `vinuswap`):
 
 Each token submission requires **two files** in `tokens/{address}/`:
 
-1. **`{address}.json`** - Token metadata (see fields below)
-2. **`{address}.png`** - Token logo image (required)
+1. `{address}.json` with the token metadata.
+2. A logo named after the address, using one of the extensions below.
 
 ### Logo Requirements
 
 | Attribute | Requirement |
 |-----------|-------------|
-| **Filename** | Must match token address: `{address}.png`, `{address}.jpg`, or `{address}.webp` |
+| **Filename** | Use the address with a `.png`, `.jpg`, `.jpeg` or `.webp` extension |
 | **Format** | PNG (preferred), JPG, or WebP |
 | **Dimensions** | 200x200px recommended (square aspect ratio) |
 | **File Size** | Max 100KB recommended, 500KB hard limit |
@@ -277,9 +258,9 @@ Each token submission requires **two files** in `tokens/{address}/`:
 
 | Field | Rule |
 |---|---|
-| `symbol` | Uppercase, 1-20 characters |
+| `symbol` | Uppercase letters and digits, 1–20 characters |
 | `name` | Exactly what the contract's `name()` returns: 1-100 printable ASCII characters, without leading, trailing or double spaces |
-| `address` | EIP-55 checksummed |
+| `address` | Nonzero, EIP-55 checksummed |
 | `decimals` | 0-77 (values above 18 give a warning) |
 | `chainId` | 207 = mainnet, 206 = testnet |
 | `codeHash` | keccak256 of the deployed bytecode (pins the type, not the instance: see above). The value shown is a placeholder: leave the field out, run `npm run capture:codehashes`, and it is filled in from the live chain |
@@ -342,97 +323,7 @@ disposable email domain. `redFlags` are structured warnings with evidence.
 5. Run validation: `npm run validate`
 6. Create pull request with your changes
 
-**Important:** Address must be EIP-55 checksummed. Use [EIP-55 Converter](https://ethsum.netlify.app/) if needed.
-
----
-
-## Contract Project Submission
-
-### Project Structure
-
-Each contract project requires:
-
-```
-contracts/{project-slug}/
-├── info.json                    # Project metadata
-├── {ContractName}.sol           # Solidity source (for each contract)
-└── {ContractName}_abi.json      # ABI JSON (for each contract)
-```
-
-### info.json Format
-
-```json
-{
-  "name": "Project Name",
-  "website": "https://project.io",
-  "description": "Brief project description",
-  "contact": "team@project.io",
-  "security": "security@project.io",
-  "contracts": [
-    {
-      "name": "Factory",
-      "address": "0xd74dEe1C78D5C58FbdDe619b707fcFbAE50c3EEe",
-      "type": "factory",
-      "chainId": 207,
-      "codeHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
-      "implCodeHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
-      "generation": "legacy-2024-05",
-      "artifact": "FactoryV2",
-      "description": "Factory contract description"
-    }
-  ],
-  "social": {
-    "github": "https://github.com/project",
-    "twitter": "https://twitter.com/project",
-    "telegram": "https://t.me/project"
-  }
-}
-```
-
-| Contract field | Rule |
-|---|---|
-| `name` | PascalCase only |
-| `address` | EIP-55 checksummed |
-| `type` | One of the contract types below |
-| `chainId` | Required: 207 = mainnet, 206 = testnet |
-| `codeHash` | Required bytecode-type pin (see above); `npm run capture:codehashes` fills it in, so the value shown is a placeholder |
-| `implCodeHash` | EIP-1967 implementation pin: required when the address is an EIP-1967 proxy, absent otherwise; `npm run capture:codehashes` fills it in, so the value shown is a placeholder |
-| `generation` | Optional: omit it for the current deployment; `legacy-YYYY-MM` for a superseded one |
-| `artifact` | Optional: the name of the `.sol` and `_abi.json` files when they differ from `name` |
-| `deployBlock` | Optional: the block of the contract's creation transaction, where a log scan can start; absent (`undefined` in the package) when not recorded. `validate:package:live` rejects a value after the chain head |
-
-### Contract Types
-
-- `token`, `factory`, `router`, `controller`, `manager`, `quoter`, `helper`
-- `oracle`, `vault`, `staking`, `governance`, `bridge`, `nft`, `pair`, `pool`, `lending`
-- `core`, `periphery`, `utility`, `system`, `other`
-
-### Solidity Requirements
-
-- Must include `pragma solidity` directive
-- Should include `// SPDX-License-Identifier:`
-- Must contain contract/interface/library declaration matching the contract name
-- **Security Notice:** The validator detects dangerous patterns (`selfdestruct`, `delegatecall`, `tx.origin`)
-
----
-
-### Output Formats
-
-**Human-Readable (Default):**
-```bash
-npm run validate
-
-✅ VINU (Vita Inu) - 0x00c1E515EA9579856304198EFb15f525A0bb50f6
-Total tokens validated: 7
-All validations passed!
-```
-
-**Machine-Parseable JSON:**
-```bash
-LOG_FORMAT=json npm run validate
-
-{"timestamp":"2025-11-23T...","level":"success","message":"VINU (Vita Inu)..."}
-```
+Use the same EIP-55 address in the directory name, filenames and JSON.
 
 ---
 
@@ -500,28 +391,23 @@ the tip rather than older data under a newer version, and a run that sees, just 
 that its commit is no longer the tip deletes its draft and leaves the release to the newer push's run.
 `main` can still move in the moment between that check and publication; the newer push's run, queued
 behind it, then compares the new tip with that release and publishes the next version if the registry
-changed. Re-running a run retries. Re-running a run from before this workflow (before #116) uses that
-run's own older workflow file and its rules, which build its original commit, so do not re-run those
-once `main` has moved on; it no longer shares the queue with newer push runs. For the same reason,
-the merge that brings this workflow in waits until no release run from the older workflow is active:
-one still publishing after the first run of this workflow would become the latest release with older
-data. Ask for active runs by status, which GitHub filters on its side, so an old run re-run long after
-it was created is listed too, however far back it is. The statuses are asked in the order a run
-moves through them, so a run that moves on between two queries is listed by the later one. A query
-that fails leaves its status unknown, so the check fails as a whole and the cutover waits:
+changed. Avoid retrying runs from before #116 after `main` advances. They use the old workflow, publish the
+original commit and run outside the current queue.
+
+To verify a registry merge, check all active release runs. If a status query fails, repeat the
+check before proceeding.
 
 ```bash
 (
   for s in requested waiting action_required pending queued in_progress; do
     gh run list --workflow release.yml --status "$s" --limit 1000 --json databaseId,status,createdAt,headSha || exit 1
   done
-) || { echo "A status query failed: the active runs are unknown. Do not cut over; run the check again." >&2; false; }
+) || { echo "A status query failed: the active runs are unknown. Repeat the check." >&2; false; }
 ```
 
-A push to `main` between that check and the merge would start one more such run, so after the merge,
-repeat the same check until every query succeeds and lists nothing at all (the merge's own run
-included). A push run that fails because `main` moved on before it published is superseded by
-design (the newer push's run releases the new tip), so what must be green is the newest push run.
+Wait for all six queries to succeed and return no runs. A newer push can supersede an earlier run,
+so check that the newest push run passed.
+
 Only then read the latest release's `Registry commit`. It must contain the merge, be a commit
 `main` itself pointed at, and carry the registry `main` carries now: after `git fetch origin main`,
 `git merge-base --is-ancestor <merge> <registry commit>`, `git rev-list --first-parent origin/main |
@@ -541,11 +427,9 @@ publish after that push's release, and its older commit passes the first two tes
 2). Repeat the active-run check first: if a run is listed, wait for it and test again. Otherwise,
 and whenever the first or second test fails, run the workflow manually from `main` in the Actions tab: a manual run always releases,
 whatever changed (a re-run of a push run does not, when nothing release-relevant differs from that
-release). Then repeat the active-run check and all three tests, and run it again until they pass. All of this matters, because a pinned artifact that silently
-rots is worse than no artifact at all: it keeps serving data (a logo URL, an
-address) long after `main` has corrected it. Pushing a `v*` tag by hand still
-cuts that exact version, and the workflow can also be run manually from the
-Actions tab with an explicit version.
+release). Then repeat the active-run check and all three tests, and run it again until they pass.
+
+Pushing a `v*` tag publishes that version. A manual run can specify a version in the Actions tab.
 
 Note that `logoURI` values pointing at this repository are rewritten to the
 released tag inside the artifact, so a pinned release keeps rendering the logos
@@ -565,13 +449,11 @@ const list = await (await fetch(url)).json();
 const mainnetTokens = list.tokens.filter(t => t.chainId === 207);
 ```
 
-The examples below read a local clone for convenience, but should be treated as
-illustrative — prefer the pinned release artifact for anything user-facing.
+Run the following CommonJS examples from the root of a local clone. Use a pinned release in production.
 
 ### Load Token Data
 
 ```javascript
-// Load specific token
 const token = require('./tokens/0x00c1E515EA9579856304198EFb15f525A0bb50f6/0x00c1E515EA9579856304198EFb15f525A0bb50f6.json');
 
 console.log(token.symbol);    // "VINU"
@@ -583,24 +465,22 @@ console.log(token.website);   // "https://www.vitainu.org"
 ### Load Contract Data
 
 ```javascript
-// Load project information
 const vinuswap = require('./contracts/vinuswap/info.json');
 
 console.log(vinuswap.name);       // "VinuSwap"
 console.log(vinuswap.website);    // "https://vinuchain.vinuswap.org"
-// Every deployment, current and legacy (`generation`, default "current")
+// Missing `generation` means the deployment is current.
 const current = vinuswap.contracts.filter(c => (c.generation || 'current') === 'current');
 
-// Load contract ABI
 const factoryABI = require('./contracts/vinuswap/VinuSwapFactory_abi.json');
 
-// Use with ethers.js
 const { ethers } = require('ethers');
 const factory = new ethers.Contract(
   current.find(c => c.name === 'VinuSwapFactory').address,
-  factoryABI,
-  provider
+  factoryABI
 );
+console.log(factory.target);
+// For on-chain reads, call factory.connect(provider) with your ethers provider.
 // Apps: prefer `vinuswapAddresses.factory` from @vinu/registry/vinuswap and
 // `vinuSwapFactoryAbi` from @vinu/registry/abis/vinuswap.
 ```
@@ -611,7 +491,7 @@ const factory = new ethers.Contract(
 const fs = require('fs');
 const path = require('path');
 
-const tokensDir = './tokens';
+const tokensDir = path.resolve('tokens');
 const addresses = fs.readdirSync(tokensDir)
   .filter(f => fs.statSync(path.join(tokensDir, f)).isDirectory());
 
@@ -632,56 +512,30 @@ allTokens.forEach(token => {
 
 ### Token Requirements
 
-**Required Files:**
-- **Logo file** - `{address}.png`, `{address}.jpg`, or `{address}.webp` (max 500KB, 200x200px recommended)
-
-**Required JSON Fields:**
-- `symbol` - Uppercase alphanumeric (1-20 characters)
-- `name` - Exactly what the contract's `name()` returns (1-100 printable ASCII characters, without leading, trailing or double spaces)
-- `address` - EIP-55 checksummed Ethereum address (NOT zero address)
-- `decimals` - Integer (0-77, values > 18 show warning)
-- `chainId` - 207 (mainnet) or 206 (testnet)
-- `codeHash` - keccak256 of the deployed bytecode (`npm run capture:codehashes`)
-
-**Conditional JSON Fields:**
-- `implCodeHash` - EIP-1967 implementation pin: required for a proxy token, rejected otherwise
-
-**Optional JSON Fields:**
-- `project` - Reference to contracts/{project-slug} if token has contracts
-- `logoURI` - Optional external HTTPS URL to logo (physical file is REQUIRED)
-- `website` - Official website (HTTPS only)
-- `support` - Support email (blocks disposable email domains)
-- `github`, `twitter`, `telegram`, `discord` - Social links (HTTPS only)
-- `coingecko`, `coinmarketcap` - Listing URLs
-- `redFlags` - Structured security warnings with evidence
+See the [token submission guide](#token-submission-guide) for file names, logo limits, required
+fields and optional links. An EIP-1967 proxy must include `implCodeHash`. Other tokens must omit it.
 
 #### Logo hosting
 
-A physical logo file in the token's directory is always required. `logoURI` is
-optional and may point anywhere, but **point it at this repository's copy**:
+Keep a logo in the token’s directory even when `logoURI` is set. For a PNG in this
+repository, use a URL of the following form.
 
-```
+```text
 https://raw.githubusercontent.com/VinuChain/vinuchain-lists/main/tokens/{ADDRESS}/{ADDRESS}.png
 ```
 
-A third-party host is a dependency the registry cannot repair. When one goes
-away, every wallet and explorer reading this list renders a broken image, and
-fixing it needs a PR per consumer rather than a one-line change here. Self-hosted
-logos also get rewritten to the release tag inside release artifacts, so pinned
-consumers keep rendering the logo that shipped with the version they vetted.
-
-To change a logo, replace the PNG in the token's directory (and update `logoURI`
-if it points elsewhere). Consumers that read `main` pick it up automatically.
+The release token list pins raw GitHub URLs for this repository to its tag. External URLs depend on
+the image host. The npm package keeps the original `logoURI`. To pin an image with the
+package, copy its `logoPath` file at build time as described in the
+[consumer guide](docs/consumers.md).
 
 ### Contract Requirements
 
-**Required Files:**
-- `info.json` - Project metadata and contract list
-- `{ContractName}.sol` - Solidity source for each contract
-- `{ContractName}_abi.json` - ABI for each contract
+See the [project structure](#project-structure) for source and ABI filenames.
+Multiple deployments can share the same files.
 
-Each file is named after the row's `artifact` when it has one, otherwise after its `name`
-(several rows, such as the generations of one contract, can share an artifact's files).
+An address can appear only once per chain, except that a `token` contract can use the address of
+its registered token.
 
 **Contract Name Rules:**
 - `name` and `artifact` must be PascalCase (e.g., `Factory`, `TokenRouter`), alphanumeric only
@@ -717,14 +571,10 @@ Each file is named after the row's `artifact` when it has one, otherwise after i
 
 ### Before Submitting
 
-1. **Validate your submission locally:**
-   ```bash
-   npm install
-   npm run validate
-   ```
+Run `npm run test:all` from the repository root before opening a pull request.
 
-2. **Ensure all checks pass:**
-   - ✅ Logo file exists (`{address}.png/jpg/webp`, max 500KB)
+1. For tokens, check the [logo requirements](#logo-requirements).
+2. Check the fields that apply to your submission.
    - ✅ EIP-55 checksum is correct
    - ✅ All URLs use HTTPS
    - ✅ Email domains are legitimate (no temp mail)
@@ -732,32 +582,16 @@ Each file is named after the row's `artifact` when it has one, otherwise after i
    - ✅ Solidity source includes pragma
    - ✅ ABIs are valid JSON arrays
 
-3. **Run tests to verify:**
-   ```bash
-   npm test
-   ```
-
 ### Submission Methods
 
-**GitHub Issue (Recommended for beginners):**
-- Guided form with the required fields marked
-- A maintainer opens the pull request, where the automatic checks run
-- [Submit Token](../../issues/new?template=token-submission.yml) or [Submit Contract](../../issues/new?template=contract-submission.yml)
-
-**Pull Request (For developers):**
-- Direct repository modification
-- Requires local validation
-- Faster review for correct submissions
-- [Create PR](../../compare)
+Use the [token form](../../issues/new?template=token-submission.yml) or
+[contract form](../../issues/new?template=contract-submission.yml) for a guided submission.
+A maintainer can turn an issue into a pull request. If you have prepared the files,
+[open a pull request](../../compare) from your fork.
 
 ### Review Process
 
-1. **Automated Validation** - GitHub Actions runs validation script
-2. **Security Checks** - the security test suite verifies submission safety
-3. **Manual Review** - Maintainers verify legitimacy
-4. **Approval** - Merged if all checks pass
-
-**Typical Review Time:** 1-3 days for valid submissions
+GitHub Actions checks pull requests. Maintainers review the submission and the check results before merging.
 
 ---
 
@@ -765,31 +599,8 @@ Each file is named after the row's `artifact` when it has one, otherwise after i
 
 ### Local Development
 
-```bash
-# Fork and clone
-git clone https://github.com/YOUR_USERNAME/vinuchain-lists.git
-cd vinuchain-lists
-
-# Install dependencies
-npm install
-
-# Make your changes
-# Add token or contract files following the structure
-
-# Validate
-npm run validate
-
-# Run tests
-npm test
-
-# Check for security issues: every dependency, dev ones included (the oracle
-# update workflows run dev dependencies with a signing key). Fails on any advisory not
-# accepted in scripts/accepted-advisories.json, and on an accepted one whose affected
-# range changed or that the audit no longer reports;
-# `npm audit` lists them all. CI runs it on every pull request and push to main; see
-# "Security audit failures" below.
-npm run audit:check
-```
+Follow [Quick Start](#quick-start) in your fork. Run `npm run audit:check` before submitting.
+The audit includes the development dependencies used by the oracle update workflows.
 
 **Security audit failures.** The "Audit dependencies" step fails `validate.yml`'s validate
 job when there is a new advisory against any dependency, dev ones included, on every pull
@@ -807,36 +618,8 @@ passes, whether scheduled or started by hand. If the audit fails on your pull re
   records it in `scripts/accepted-advisories.json`, in a separate pull request; rebase onto it
   once it merges.
 
-### Test-Driven Development
-
-```bash
-# Watch mode - tests rerun on file changes
-npm run test:watch
-
-# Run specific test suites
-npm run test:unit       # Unit tests
-npm run test:security   # Security tests
-npm run test:integration # Integration tests
-
-# Verbose output
-npm run test:verbose
-```
-
-### Module Documentation
-
-All modules are fully documented with JSDoc:
-
-```javascript
-/**
- * Validate EIP-55 checksum for VinuChain address
- * @param {string} address - Address to validate
- * @param {string} context - Context for error messages
- * @returns {{valid: boolean, checksummed?: string, error?: string}} Validation result
- */
-function validateEIP55Checksum(address, context = 'address') {
-  // Implementation with comprehensive error handling
-}
-```
+See [Validation Commands](#validation-commands) for individual suites. Run `npm run test:watch`
+to rerun the Mocha tests on each edit.
 
 ---
 
@@ -844,32 +627,35 @@ function validateEIP55Checksum(address, context = 'address') {
 
 ### JSON Output for Automation
 
-```bash
-# Get JSON output for programmatic parsing
-LOG_FORMAT=json npm run validate > validation-results.json
+To get one JSON object per line and skip npm’s script banner, run the validator
+directly from the repository root.
 
-# Parse results
-cat validation-results.json | jq '.level == "error"'
+```bash
+LOG_FORMAT=json node scripts/validate.js > validation-results.jsonl
 ```
+
+Each record has a `timestamp`, `level` and `message`. Filter for `level` equal to `"error"` to
+extract errors. Use the exit status to determine whether validation passed.
 
 ### Custom Validation
 
+Run this example once in a fresh Node process. The validator remembers the addresses it has
+seen and the logger accumulates errors. Check the error count as well as the totals.
+For cross-references and registry files, run `npm run validate`.
+
 ```javascript
 const { validateTokens, validateContracts } = require('./scripts/validate');
+const { getCounters } = require('./scripts/utils/logger');
 
-// Validate tokens programmatically
 const tokenCount = validateTokens('./tokens');
-console.log(`Validated ${tokenCount} tokens`);
-
-// Validate contracts programmatically
 const { projectCount, contractCount } = validateContracts('./contracts');
-console.log(`Validated ${projectCount} projects with ${contractCount} contracts`);
+console.log({ tokenCount, projectCount, contractCount });
+if (getCounters().errors) process.exitCode = 1;
 ```
 
 ### Integration with CI/CD
 
 ```yaml
-# GitHub Actions example
 - name: Validate VinuChain Lists
   run: |
     npm ci
@@ -883,26 +669,9 @@ console.log(`Validated ${projectCount} projects with ${contractCount} contracts`
 
 ## Architecture
 
-### Modular Design
-
-VinuChain Lists uses a **modular architecture** for maintainability and testability:
-
-**Utility Modules** (`scripts/utils/`):
-- `constants.js` - Configuration management
-- `safe-json.js` - Secure JSON parsing with prototype pollution protection
-- `address-validator.js` - EIP-55 validation and path safety
-- `url-validator.js` - URL validation with SSRF protection
-- `file-utils.js` - Safe file operations with path traversal protection
-- `logger.js` - Structured logging (JSON + human-readable)
-
-**Validator Modules** (`scripts/validators/`):
-- `email-validator.js` - Email domain validation
-- `abi-validator.js` - Comprehensive ABI structure validation
-- `solidity-validator.js` - Solidity security pattern detection
-- `logo-validator.js` - Logo file existence and format validation
-
-**Core:**
-- `validate.js` - Orchestrator that coordinates all validation
+[`scripts/validate.js`](scripts/validate.js) checks tokens, contracts, cross-references and registry files.
+[`scripts/validate-onchain.js`](scripts/validate-onchain.js) compares entries with live chain data.
+[`scripts/validate-package.js`](scripts/validate-package.js) checks the registry package.
 
 ---
 
@@ -971,10 +740,6 @@ npm run validate:marketplace
 - **Submit Contracts:** [Contract Submission Form](../../issues/new?template=contract-submission.yml)
 - **Submit dApp:** [dApp Submission Form](../../issues/new?template=dapp-submission.yml)
 
-### Code of Conduct
-
-We are committed to providing a welcoming and inclusive environment. Please read our [Code of Conduct](CODE_OF_CONDUCT.md).
-
 ---
 
 ## Resources
@@ -995,49 +760,21 @@ We are committed to providing a welcoming and inclusive environment. Please read
 
 ## Requirements
 
-- **Node.js:** >= 22.13.0 — the floor hardhat 3 enforces at startup
-- **npm:** >= 9.0.0
+For development, use Node.js 24 with npm to match the [validation workflow](.github/workflows/validate.yml).
+The [manifest](package.json) lists Node.js 22.13.0 and npm 9.0.0 as the minimum development versions.
+The published package declares Node.js 20 or later for consumers.
 
 ## Dependencies
 
 **Production Dependencies:** None (data repository)
 
 **Development Dependencies:** see `devDependencies` in `package.json`, which is
-the only copy worth trusting — schema validation (`ajv`, `ajv-formats`),
-checksum/RPC work (`ethers`), the test runner (`mocha`, `chai`), and the
-hardhat 3 stack behind the behavioural oracle tests (`hardhat` plus its
-ethers, chai-matchers, mocha and network-helpers plugins). Pinned versions are
-deliberately not repeated here: the previous list duplicated package.json,
-fell silently behind it, and ended up naming a `chai` major the repo no longer
-used.
+versioned with the root [lockfile](package-lock.json).
 
-**Dependency Status:** as of 2026-12-25, `npm audit` reports 7 high-severity findings from one advisory,
-accepted for dev-only tooling ([#123](https://github.com/VinuChain/Vinuchain-Lists/issues/123),
-`scripts/accepted-advisories.json`): zod below 4.6.6 (GHSA-mrhx-c7xc-m3w5), reached only
-through the hardhat 3 stack that runs the behavioural oracle tests. `npm run audit:check`
-fails on any other advisory, dev dependencies included, and when this one's affected range
-changes, since a fix may then be out. In CI the risk is a crafted input
-exhausting memory while zod validates it; here zod only validates hardhat's own config,
-which is the committed `tests/hardhat/hardhat.config.js` and the network override in
-`tests/hardhat/bootstrap-vns.hh.test.js`, and the oracle scripts load
-`ethers`, not hardhat or zod. None of it reaches the published `@vinu/registry` package,
-which ships the registry data (`registry/`, `tokens/`, `contracts/`, `schemas/`), the
-generated ES modules and type declarations in `lib/`, `docs/consumers.md`,
-`THIRD_PARTY_NOTICES.md` and the licence texts (`LICENSE`, `LICENSES/`), with no runtime
-dependencies and no `scripts/` (`npm audit --omit=dev` reports none).
-
-There is no fix to take yet (as of 2026-12-25): hardhat 3.25.0, its latest release, needs zod 3, and the
-newest zod 3 (3.25.76) is in the affected range. Forcing zod 4 with an npm `overrides`
-entry keeps the tests passing but breaks hardhat's config validation: a bad
-`hardhat.config` crashes with a `TypeError` instead of naming the bad fields.
-`tests/unit/dev-advisories.test.js` fails when `package-lock.json` no longer has the
-toolchain the advisory was accepted for (hardhat 3.25.0, zod 3.25.76, every copy
-dev-only), as a Dependabot bump would, or when a package outside the record's
-`reachedOnlyThrough` list depends on zod, so the advisory is checked again each time. The
-hardhat 2 line (`hardhat@2.30.0`) has no zod, but a clean install of it with its matching
-plugins reports 23 other vulnerable packages (18 low, 3 moderate, 2 high), and dropping hardhat
-would lose the 35 hardhat tests: 34 of the oracle's behaviour and one full
-`bootstrap-vns.js` run.
+Run `npm run audit:check` for the current result. The [advisory record](scripts/accepted-advisories.json)
+lists each accepted range, the reason it was accepted, the tools that use the package and the
+conditions for removing the exception.
+[The dependency tests](tests/unit/dev-advisories.test.js) check those assumptions against the lockfile.
 
 ---
 
@@ -1048,21 +785,8 @@ MIT License - see [LICENSE](LICENSE) for full text. It is not offered for the fi
 their SPDX line says, nor for any source file whose SPDX header names another licence. That page
 gives each file's origin and licence, with the texts in [LICENSES/](LICENSES/).
 
-Copyright © 2025 VinuChain Community
-
----
-
 ## Acknowledgments
 
-**Created by:** [@ElemontCapital](https://github.com/ElemontCapital)
-
-**Standards Compliance:**
-- [EIP-55](https://eips.ethereum.org/EIPS/eip-55) - Ethereum address checksums
-- [Uniswap Token Lists](https://tokenlists.org/) - Token metadata standard
-- [JSON Schema Draft-07](https://json-schema.org/) - Validation schemas
-
----
-
-**Maintained with ❤️ by the VinuChain Community**
+Created by [@ElemontCapital](https://github.com/ElemontCapital).
 
 For questions or support, please [open an issue](../../issues/new/choose).

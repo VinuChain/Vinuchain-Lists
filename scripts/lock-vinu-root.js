@@ -8,39 +8,30 @@
  * `Root.lock(labelhashVinu)` is irreversible and removes that capability while
  * keeping the existing registrar/controller wiring intact.
  *
- * Defaults to a dry-run (RPC eth_call + gas estimate). To broadcast, pass
- * `--send` AND set LOCK_VINU_CONFIRM=YES in the environment.
+ * A dry run reads Root.owner() and Root.locked(). If the label is still
+ * unlocked and the signer owns Root, it also estimates gas.
  *
- * Required env:
- *   VNS_ORACLE_PRIVATE_KEY   - Root owner key
- *   VNS_ORACLE_RPC_URL       - default: https://testnet-rpc.vinuchain.org (testnet)
- *   VNS_ORACLE_CHAIN_ID      - default: 206 (testnet)
- *   LOCK_VINU_CONFIRM=YES    - mandatory when passing --send
+ * To broadcast, pass --send and set LOCK_VINU_CONFIRM=YES. This script
+ * reads the Root owner's key from VNS_ORACLE_PRIVATE_KEY. The testnet record
+ * lists the namespace admin as Root owner and a separate oracle updater.
+ *
+ * Optional settings
+ *   VNS_ORACLE_RPC_URL   - falls back to VINUCHAIN_RPC_URL, then https://testnet-rpc.vinuchain.org
+ *   VNS_ORACLE_CHAIN_ID  - defaults to 206 (testnet)
  */
 
 const fs = require('node:fs');
-const path = require('node:path');
 const { Contract, JsonRpcProvider } = require('ethers');
-const { rpcOrigin, hideRpcUrl } = require('./utils/rpc-origin');
+const { rpcOrigin } = require('./utils/rpc-origin');
+const {
+  RPC_URL, EXPECTED_CHAIN_ID, DEPLOYMENT_PATH, readDeployment, checkRpcChain, log,
+} = require('./utils/vns-ownership');
 const { walletFromKey } = require('./utils/wallet-from-key');
 const { exitWhenPrinted } = require('./utils/exit');
 
-const RPC_URL =
-  process.env.VNS_ORACLE_RPC_URL ||
-  process.env.VINUCHAIN_RPC_URL ||
-  'https://testnet-rpc.vinuchain.org';
-const EXPECTED_CHAIN_ID = Number(process.env.VNS_ORACLE_CHAIN_ID || 206);
 const PRIVATE_KEY = process.env.VNS_ORACLE_PRIVATE_KEY;
 const SHOULD_SEND = process.argv.includes('--send');
 const CONFIRM = process.env.LOCK_VINU_CONFIRM === 'YES';
-
-const DEPLOYMENT_PATH = path.join(
-  __dirname,
-  '..',
-  'contracts',
-  'vns',
-  `deployment-${EXPECTED_CHAIN_ID === 207 ? 'mainnet' : 'testnet'}.json`,
-);
 
 const ROOT_ABI = [
   'function lock(bytes32 label) external',
@@ -48,24 +39,11 @@ const ROOT_ABI = [
   'function owner() view returns (address)',
 ];
 
-// An RPC URL can hold a key, and ethers repeats it in its errors.
-function log(level, msg, extra) {
-  const payload = { ts: new Date().toISOString(), level, msg, ...(extra || {}) };
-  const hide = (key, value) => (typeof value === 'string' ? hideRpcUrl(value, RPC_URL) : value);
-  process.stdout.write(JSON.stringify(payload, hide) + '\n');
-}
-
 async function main() {
   if (!fs.existsSync(DEPLOYMENT_PATH)) {
     throw new Error(`deployment file not found: ${DEPLOYMENT_PATH}`);
   }
-  const deployment = JSON.parse(fs.readFileSync(DEPLOYMENT_PATH, 'utf8'));
-
-  if (deployment.chainId !== EXPECTED_CHAIN_ID) {
-    throw new Error(
-      `deployment chainId ${deployment.chainId} != expected ${EXPECTED_CHAIN_ID}`,
-    );
-  }
+  const deployment = readDeployment();
   const rootAddress = deployment.contracts?.Root?.address;
   if (!rootAddress) throw new Error('deployment.contracts.Root.address missing');
 
@@ -79,12 +57,7 @@ async function main() {
   const signer = PRIVATE_KEY
     ? walletFromKey('VNS_ORACLE_PRIVATE_KEY', PRIVATE_KEY, provider)
     : null;
-  const network = await provider.getNetwork();
-  if (Number(network.chainId) !== EXPECTED_CHAIN_ID) {
-    throw new Error(
-      `RPC chainId ${network.chainId} != expected ${EXPECTED_CHAIN_ID}`,
-    );
-  }
+  await checkRpcChain(provider);
 
   const readOnly = new Contract(rootAddress, ROOT_ABI, provider);
   const [currentOwner, alreadyLocked] = await Promise.all([

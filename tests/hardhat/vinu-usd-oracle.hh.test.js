@@ -39,7 +39,6 @@ const ONE_DAY = 24n * ONE_HOUR;
 const TWELVE_HOURS = 12n * ONE_HOUR;
 const SEVEN_DAYS = 7n * ONE_DAY;
 
-// Deploys a fresh VinuUsdOracle with defaults that tests can override.
 async function deployOracle(overrides = {}) {
   const [owner, other] = await ethers.getSigners();
   const factory = new ethers.ContractFactory(
