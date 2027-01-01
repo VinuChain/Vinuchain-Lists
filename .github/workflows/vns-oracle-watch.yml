@@ -3,7 +3,7 @@ name: Watch VNS VC/USD Oracle
 # The updater's own alert needs a failed run. This one raises the same alert
 # when no update arrived, for example because GitHub skipped the updater's
 # schedule or somebody disabled it (#164). It only reads the oracle and holds
-# no key. The updater closes the alert after its next successful update.
+# no key. After a successful update the updater repeats this check before closing the alert.
 #
 # It can't catch what holds up both schedules, such as a GitHub outage.
 

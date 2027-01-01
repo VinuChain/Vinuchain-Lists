@@ -221,25 +221,38 @@ name is public. Choose an account with write access or a member of the organizat
 An ordinary manual dry run opens no issue.
 
 **When the issue changes.** A failure adds a comment for a new reason, the first
-failure after a recovery comment, or a reminder after 12 quiet hours. A successful
-update posts "Updates work again" and closes the issue. If the close fails or you
-reopen the issue, the next success retries the close. It repeats the recovery
-comment only if a person has commented or another failure was reported since.
-If you close the issue yourself, the workflow leaves it closed. The next failure
-opens a new issue if none is open.
+failure after a recovery comment, or a reminder after 12 quiet hours. If several
+alerts are open, the workflow checks each one. It leaves issues you closed alone
+and opens a new one on failure if none is open.
+
+After a successful update, the alert job repeats the watch's price check. A
+watch may have found a problem while the alert job was waiting. If the check
+cannot run or fails, the issues stay open until a later update passes the check.
+If it passes, the job posts "Updates work again" and closes each issue. If the
+close fails or you reopen the issue, the job retries the close on the next
+confirmed recovery. It repeats the comment only if a person has commented or
+another failure was reported since.
 
 **When an alert is delayed.** The watch and the updater's `Update the alert` job
 share the `vns-oracle-alert` concurrency group. Only one runs at a time. The
-watch job can run for up to 20 minutes. While the updater waits to report, it
-also holds the `vns-oracle-update` group, so a manual send can wait too. Queue
-time can add to that delay.
+watch job has a 20-minute timeout and the alert job has a 30-minute timeout.
+Time in the queue adds to these limits. While the updater waits to report, it
+holds the separate `vns-oracle-update` group. Only one update can wait behind
+it. A newer run can cancel a waiting manual send or scheduled update. Check
+whether **Submit oracle update** ran before considering another send.
 
-Check the run summary even if the update succeeded. An alert error does not
-change the update result. If GitHub's comment count disagrees with the list
-twice, the script reports the error and leaves that issue for the next run.
-Re-running just the alert job skips it to avoid replaying an old result.
-Wait for the next scheduled update. Re-running the update itself can send a
-transaction, so follow the checks below before doing that.
+Check the step logs and summary even if the update succeeded. An alert error
+does not change the update result. A timeout can prevent the summary from
+being written. If the script cannot verify the comment count in two reads,
+it leaves that issue for the next run. If this persists, check the issue
+history and price, record any outstanding problem and close the affected
+issue by hand. The next failure opens a replacement if no other alert is open.
+
+Re-running just the alert job skips it to avoid replaying an old result. A
+full re-run also skips the alert if the update job fails before it can report
+its attempt number. Inspect the update log and wait for the next scheduled
+update. Re-running the update itself can send a transaction, so follow the
+checks below before doing that.
 
 **When no update runs at all.** GitHub can skip scheduled runs, and then nothing
 fails. `.github/workflows/vns-oracle-watch.yml` is scheduled every hour and
@@ -269,7 +282,7 @@ A check from outside GitHub would catch all of these; see
 To test the alert, run `vns-oracle-update.yml` by hand with `test_alert`. It
 fails before sending a transaction and can open a real issue and notify its
 assignee. Check the failure step in `Update the alert` and confirm the next
-successful update closes the issue.
+successful update passes the new price check and closes the issue.
 
 **What to check before sending an update by hand:**
 

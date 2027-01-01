@@ -8,7 +8,8 @@
 //   VNS_ORACLE_ALERT_ASSIGNEE repository variable.
 // - Later failures add a comment for a new reason, after a recovery comment, or
 //   after 12 quiet hours. Each failure retries assignment if nobody is assigned.
-// - The next successful update closes the issue, so every outage gets its own.
+// - After a successful update, the alert job checks the price again before closing
+//   every open alert. A watch may have failed while the job was waiting.
 // - What people were told is read from the issue and its comments, so a run that
 //   failed partway is finished by the next one without telling anyone twice.
 // - The updater's alert job and the watch share the concurrency group `vns-oracle-alert`, so two
@@ -60,6 +61,10 @@ function issueComments(api, { number }) {
   return allPages(api, `/issues/${number}/comments?`);
 }
 
+// Keep the wording shared with the reader below. Old comments must still be recognised.
+const reportHeading = (text) => text === RECOVERED ? `${text}:` : `${text} Latest run:`;
+const reportBody = (text, runUrl) => `${COMMENT_MARKER}\n${reportHeading(text)} ${runUrl}`;
+
 // Other workflows use the same bot. Accept a complete report linked to this repository,
 // including the old single-line form from before the comment marker was introduced.
 function reportedMessage(body, runUrl) {
@@ -67,12 +72,17 @@ function reportedMessage(body, runUrl) {
   const line = text?.startsWith(`${COMMENT_MARKER}\n`) ? text.slice(COMMENT_MARKER.length + 1) : text;
   const match = line?.match(/^(.*) (https?:\/\/\S+\/actions\/runs\/)\d+$/);
   if (!match || match[2] !== runUrl.replace(/\d+$/, '')) return;
-  if (match[1] === `${RECOVERED}:`) return RECOVERED;
-  return Object.values(REASONS).find((reason) => match[1] === `${reason} Latest run:`);
+  return [RECOVERED, ...Object.values(REASONS)].find((message) => reportHeading(message) === match[1]);
 }
 
 // A person's comment matters for a recovery, even when it quotes the bot verbatim.
 const PERSON = Symbol('person');
+function commentEvent({ user, body }, runUrl) {
+  if (user?.login === BOT) return reportedMessage(body, runUrl);
+  if (user?.type === 'Bot' || user?.login?.endsWith('[bot]')) return;
+  return PERSON;
+}
+
 async function readAlert(api, issue, runUrl) {
   // The comments endpoint can lag behind the issue. Check a fresh count, retry once,
   // and leave the issue alone if we still can't tell what people have seen.
@@ -81,11 +91,32 @@ async function readAlert(api, issue, runUrl) {
     const current = await api('GET', `/issues/${issue.number}`);
     if (current.state === 'closed') return null;
     if (comments.length !== current.comments || comments.length < issue.comments) continue;
-    const history = comments.map((c) => c.user?.login === BOT ? reportedMessage(c.body, runUrl) : PERSON)
+    const history = comments.map((comment) => commentEvent(comment, runUrl))
       .filter((message) => message !== undefined);
     return { ...current, history };
   }
-  throw new Error(`Issue #${issue.number} and its comment count still disagree`);
+  throw new Error('could not verify the comment count after two reads');
+}
+
+// An operator can reopen an older issue. Check every alert so a problem with one
+// cannot hide a renewed failure or prevent the others from closing.
+async function forEachAlert({ api, runUrl }, visit) {
+  const failed = [];
+  for (const candidate of await openAlerts(api, MARKER)) {
+    try {
+      await visit(await readAlert(api, candidate, runUrl), `#${candidate.number}`);
+    } catch (error) {
+      failed.push(`#${candidate.number}: ${error.message}`);
+    }
+  }
+  return failed;
+}
+
+function summarize(reports, failed) {
+  if (failed.length) reports.push(`Could not finish ${failed.join('; ')}.`);
+  const text = reports.filter(Boolean).join(' ');
+  if (failed.length) throw new Error(text);
+  return text || null;
 }
 
 // Whether a person knows about this reason. An issue that is still open after its
@@ -109,17 +140,22 @@ async function assign(api, issue, login) {
   return "GitHub can't assign the login in the repository variable `VNS_ORACLE_ALERT_ASSIGNEE`";
 }
 
-async function reportFailure({ api, assignee, runUrl, reason = 'failed', now = Date.now() }) {
+async function reportFailure(options) {
+  const reports = [];
+  const failed = await forEachAlert(options, async (issue) => {
+    if (issue) reports.push(await notifyFailure(options, issue));
+  });
+  // Only open a replacement when we know there is no open alert.
+  if (!reports.length && !failed.length) return notifyFailure(options);
+  return summarize(reports, failed);
+}
+
+async function notifyFailure({ api, assignee, runUrl, reason = 'failed', now = Date.now() }, issue) {
   const text = REASONS[reason];
-  let issue;
-  for (const candidate of await openAlerts(api, MARKER)) {
-    issue = await readAlert(api, candidate, runUrl);
-    if (issue) break;
-  }
   let done = 'is already open for this outage';
   const isNew = issue && !wasTold(issue, text);
   if (isNew || (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS)) {
-    await api('POST', `/issues/${issue.number}/comments`, { body: `${COMMENT_MARKER}\n${text} Latest run: ${runUrl}` });
+    await api('POST', `/issues/${issue.number}/comments`, { body: reportBody(text, runUrl) });
     done = isNew ? 'got a comment about this failure' : 'got a reminder';
   } else if (!issue) {
     issue = await api('POST', '/issues', {
@@ -131,7 +167,7 @@ ${text} While the price is expired, \`.vinu\` registrations and renewals on test
 - **Run:** ${runUrl}. Its summary or log gives the error and, for some errors, what to do.
 - **Before you send an update by hand:** follow "When an update fails" in \`contracts/vns/README.md\`.
 
-This issue closes by itself after the next successful update.`,
+This issue closes after an update succeeds and the watch's price check passes again.`,
     });
     done = 'was opened';
   }
@@ -142,12 +178,10 @@ This issue closes by itself after the next successful update.`,
 }
 
 // Closes one alert, and returns false if a person had closed it already.
-async function closeAlert(api, issue, runUrl) {
+async function closeAlert({ api, runUrl }, issue) {
   // A person's comment counts here: after "still broken", say again that updates work.
-  const current = await readAlert(api, issue, runUrl);
-  if (!current) return false;
-  if (current.history.at(-1) !== RECOVERED) {
-    await api('POST', `/issues/${issue.number}/comments`, { body: `${COMMENT_MARKER}\n${RECOVERED}: ${runUrl}` });
+  if (issue.history.at(-1) !== RECOVERED) {
+    await api('POST', `/issues/${issue.number}/comments`, { body: reportBody(RECOVERED, runUrl) });
   }
   // A person may have closed it since it was listed: closing it again could replace their
   // name and reason with the workflow's.
@@ -156,25 +190,17 @@ async function closeAlert(api, issue, runUrl) {
   return true;
 }
 
-async function reportSuccess({ api, runUrl }) {
+async function reportSuccess(options) {
   const closed = [];
   const left = [];
-  const failed = [];
-  // One alert that can't be closed must not keep the others open.
-  for (const issue of await openAlerts(api, MARKER)) {
-    try {
-      ((await closeAlert(api, issue, runUrl)) ? closed : left).push(`#${issue.number}`);
-    } catch (error) {
-      failed.push(`#${issue.number}: ${error.message}`);
-    }
-  }
-  const text = [
+  const failed = await forEachAlert(options, async (issue, label) => {
+    if (issue && await closeAlert(options, issue)) closed.push(label);
+    else left.push(label);
+  });
+  return summarize([
     closed.length && `Closed ${closed.join(', ')}.`,
     left.length && `Left ${left.join(', ')} as a person closed it.`,
-    failed.length && `Could not finish ${failed.join('; ')}.`,
-  ].filter(Boolean).join(' ');
-  if (failed.length) throw new Error(text);
-  return text || null;
+  ], failed);
 }
 
 function githubApi({ GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN }) {

@@ -202,8 +202,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   written no longer changes how an oracle run ends (#204).
 - The testnet oracle alert reads its previous reports before retrying a failed write. It posts each
   new reason as a comment, retries a failed close without repeating the recovery comment, and reports
-  a renewed failure on a still-open issue (#202). The updater's alert job and the watch take turns.
-  Re-running the alert job alone skips it so an old result cannot close a newer outage.
+  a renewed failure on each still-open issue (#202). The updater's alert job and the watch take
+  turns. Before closing alerts the updater repeats the watch's price check. Re-running the alert
+  job alone skips it so an old result cannot close a newer outage.
 - A testnet RPC still rate-limited after the retries now fails `validate:onchain` and
   `validate:package:live`, which used to skip the testnet entries not yet checked and could pass
   (issue #167). A rate limit is HTTP 429, or a JSON-RPC error with code -32005 or 429 or a message
