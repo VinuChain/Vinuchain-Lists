@@ -421,6 +421,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `contracts/vns/source/package.json` and `package-lock.json`, so the release archive no longer has
+  them. Nothing installed from them, and their toolchain has known vulnerabilities.
+  `contracts/vns/build-provenance.json` lists the direct dependencies of the original build and the
+  commit that keeps both files.
 - Generated VNS build files that nothing reads: 167 `artifacts.d.ts` files, two compiler output
   dumps and an unused `.sol.ignore` contract (34 MB). They are no longer in the release archive;
   the npm package already leaves them out. The artifacts and compiler inputs stay.
