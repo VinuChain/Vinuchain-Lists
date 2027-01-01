@@ -85,7 +85,16 @@ const person = (body) => ({ user: { login: 'someone' }, body });
 const bot = (body) => ({ user: BOT, body });
 const recovered = bot(`Updates work again: ${RUN}`);
 const failure = bot(`${REASONS.failed} Latest run: ${RUN}`);
-const expire = (gh) => reportFailure({ api: gh.api, runUrl: RUN, reason: 'expired', now: NOW });
+const expire = (gh, assignee) => reportFailure({ api: gh.api, assignee, runUrl: RUN, reason: 'expired', now: NOW });
+
+// Locate the write without assuming a fixed number of reads before it.
+async function expiryWriteIndex(request) {
+  const probe = github([alert()]);
+  await expire(probe, 'someone');
+  const at = probe.requests.indexOf(request);
+  expect(at, request).to.be.at.least(0);
+  return at;
+}
 
 describe('VNS oracle failure alert (#161)', () => {
   it('opens one assigned issue per outage', async () => {
@@ -99,7 +108,7 @@ describe('VNS oracle failure alert (#161)', () => {
       [undefined, {}, /Nobody was assigned:.* is not set/],
       ['', {}, /Nobody was assigned:.* is not set/],
       ['stranger', {}, /Nobody was assigned:.* can't assign/],
-      ['someone', { assignFails: true }, /Nobody was assigned:.* can't assign/],
+      ['someone', { assignFails: true }, /Assignment unconfirmed/],
     ]) {
       const gh = github([], options);
       expect(await fail(gh, login)).to.match(reason);
@@ -126,7 +135,7 @@ describe('VNS oracle failure alert (#161)', () => {
     const writes = async (issue, comments) => {
       const gh = github([alert({ body, assignees: [{ login: 'someone' }], ...issue })], { comments });
       for (let run = 0; run < 2; run++) {
-        await reportFailure({ api: gh.api, runUrl: RUN, reason: 'expired', now: NOW });
+        await expire(gh);
       }
       return gh.writes;
     };
@@ -172,15 +181,15 @@ describe('VNS oracle failure alert (#161)', () => {
       alert({ number: 5 }),
       alert({ number: 6, body: `<!-- another alert -->\n${MARKER}` }),
     ]);
-    expect(await reportSuccess({ api: gh.api, runUrl: RUN })).to.equal('Closed #5.');
+    expect(await succeed(gh)).to.equal('Closed #5.');
     expect(gh.writes).to.deep.equal(['POST /issues/5/comments', 'PATCH /issues/5']);
-    expect(await reportSuccess({ api: github([]).api, runUrl: RUN })).to.equal(null);
+    expect(await succeed(github([]))).to.equal(null);
   });
 
   it('finds its issue behind more than 100 newer ones', async () => {
     const issues = [...Array.from({ length: 100 }, () => alert({ body: 'other' })), alert({ number: 5 })];
     const gh = github(issues);
-    expect(await reportSuccess({ api: gh.api, runUrl: RUN })).to.equal('Closed #5.');
+    expect(await succeed(gh)).to.equal('Closed #5.');
   });
 
   it('marks its comments and recognises only reports linked to a run in this repository', async () => {
@@ -190,7 +199,7 @@ describe('VNS oracle failure alert (#161)', () => {
         bot(`${REASONS.expired} Latest run: ${url}`), bot(message(`${REASONS.expired} Latest run: ${url}`)),
       ];
       const gh = github([assigned()], { comments });
-      await reportFailure({ api: gh.api, runUrl: RUN, reason: 'expired', now: NOW });
+      await expire(gh);
       expect(gh.comments.at(-1).body, url).to.equal(message(`${REASONS.expired} Latest run: ${RUN}`));
       const closing = github([assigned()], { comments });
       await succeed(closing);
@@ -205,7 +214,7 @@ describe('VNS oracle failure alert (#161)', () => {
       await succeed(gh);
       expect(gh.writes).to.deep.equal(['PATCH /issues/7']);
       const failing = github([assigned()], { comments: [bot(mark(`${REASONS.expired} Latest run: ${prior}`))] });
-      await reportFailure({ api: failing.api, runUrl: RUN, reason: 'expired', now: NOW });
+      await expire(failing);
       expect(failing.writes).to.deep.equal([]);
     }
   });
@@ -217,7 +226,7 @@ describe('VNS oracle failure alert (#161)', () => {
     ];
     // None of them tells a person about the reason.
     const expired = github([assigned()], { comments: others });
-    expect(await reportFailure({ api: expired.api, runUrl: RUN, reason: 'expired', now: NOW })).to.match(/got a comment about this failure/);
+    expect(await expire(expired)).to.match(/got a comment about this failure/);
     // None of them counts as the recovery comment.
     const open = github([assigned()], { comments: others });
     await succeed(open);
@@ -280,10 +289,35 @@ describe('VNS oracle failure alert (#161)', () => {
       return result;
     };
     gh.lag = 1;
-    expect(await reportSuccess({ api, runUrl: RUN }).catch((error) => error.message)).to.include('comment count');
+    expect(await succeed({ api }).catch((error) => error.message)).to.include('comment count');
     expect(gh.writes).to.deep.equal([]);
     await succeed(gh);
     expect(gh.writes).to.deep.equal(['PATCH /issues/7']);
+  });
+
+  it('keeps the highest comment count seen even when both endpoints go backwards on retry', async () => {
+    for (const firstToSeeRecovery of ['comments', 'issue']) {
+      for (const next of [succeed, fail]) {
+        const gh = github([assigned()], { comments: [recovered] });
+        let reads = 0;
+        const api = async (method, url, body) => {
+          const result = await gh.api(method, url, body);
+          if (method !== 'GET') return result;
+          if (url.startsWith('/issues?')) return result.map((issue) => ({ ...issue, comments: 0 }));
+          if (url.startsWith('/issues/7/comments?')) {
+            return reads === 0 && firstToSeeRecovery === 'comments' ? result : [];
+          }
+          return { ...result, comments: reads++ === 0 && firstToSeeRecovery === 'issue' ? 1 : 0 };
+        };
+        const error = await next({ api }).catch((e) => e);
+        expect(error, firstToSeeRecovery).to.be.an('error');
+        expect(error.message, firstToSeeRecovery).to.include('could not verify the comment count');
+        expect(reads).to.equal(2);
+        expect(gh.writes).to.deep.equal([]);
+        await next(gh);
+        expect(gh.writes).to.deep.equal(next === fail ? ['POST /issues/7/comments'] : ['PATCH /issues/7']);
+      }
+    }
   });
 
   it('keeps the comments of two open issues apart', async () => {
@@ -319,9 +353,10 @@ describe('VNS oracle failure alert (#161)', () => {
   it('reports renewed failures on all affected issues even when one cannot be read', async () => {
     const gh = github([assigned(), { ...assigned(), number: 9 }], { comments: [recovered, { ...recovered, on: 9 }] });
     gh.broken = 'GET /issues/9';
-    const error = await fail(gh).catch((e) => e.message);
-    expect(error).to.include('Could not finish #9: GitHub answered 502');
-    expect(error).to.include('Issue #7 got a comment about this failure');
+    const error = await fail(gh).catch((e) => e);
+    expect(error.partial).to.equal(true);
+    expect(error.message).to.include('Could not finish #9: GitHub answered 502');
+    expect(error.message).to.include('Issue #7 got a comment about this failure');
     gh.broken = null;
     await fail(gh);
     expect(gh.writes).to.deep.equal(['POST /issues/7/comments', 'POST /issues/9/comments']);
@@ -330,14 +365,57 @@ describe('VNS oracle failure alert (#161)', () => {
 
   it('retries a failed assignment without repeating the new reason (#202)', async () => {
     const gh = github([alert()]);
-    const notify = () => reportFailure({ api: gh.api, assignee: 'someone', runUrl: RUN, reason: 'expired', now: NOW });
+    const notify = () => expire(gh, 'someone');
     gh.broken = 'POST /issues/7/assignees';
-    expect(await notify()).to.include('Nobody was assigned');
+    expect(await notify()).to.include('Assignment unconfirmed');
     gh.broken = null;
     expect(await notify()).to.include('A person is assigned');
     await notify();
     expect(gh.writes).to.deep.equal(['POST /issues/7/comments', 'POST /issues/7/assignees', 'POST /issues/7/assignees']);
     expect(gh.comments.map(({ body }) => body)).to.deep.equal([message(`${REASONS.expired} Latest run: ${RUN}`)]);
+  });
+
+  it('tries assignment even when GitHub rejects the comment or loses its reply', async () => {
+    const at = await expiryWriteIndex('POST /issues/7/comments');
+    for (const applied of [false, true]) {
+      for (const assignFails of [false, true]) {
+        const issue = alert();
+        const gh = github([issue], { assignFails });
+        gh.fault = { at, applied };
+        const error = await expire(gh, 'someone').catch((e) => e);
+        const posts = () => gh.requests.filter((request) => request.startsWith('POST '));
+        expect(posts()).to.deep.equal(['POST /issues/7/comments', 'POST /issues/7/assignees']);
+        expect(issue.assignees).to.deep.equal(assignFails ? [] : [{ login: 'someone' }]);
+        expect(error.message).to.include('GitHub answered 502');
+        expect(error.message).to.include(assignFails ? 'Assignment unconfirmed' : 'A person is assigned');
+        expect(gh.comments).to.have.length(Number(applied));
+        gh.fault = null;
+        await expire(gh, 'someone');
+        expect(gh.comments.map(({ body }) => body)).to.deep.equal([message(`${REASONS.expired} Latest run: ${RUN}`)]);
+        const retry = [];
+        if (!applied) retry.push('POST /issues/7/comments');
+        if (assignFails) retry.push('POST /issues/7/assignees');
+        expect(posts().slice(2)).to.deep.equal(retry);
+      }
+    }
+  });
+
+  it('distinguishes a complete failure from one that left another issue updated', async () => {
+    const gh = github([assigned()]);
+    gh.broken = 'GET /issues/7';
+    const error = await fail(gh).catch((e) => e);
+    expect(error.partial).to.equal(false);
+    expect(error.message).to.equal('Could not finish #7: GitHub answered 502.');
+    expect(gh.writes).to.deep.equal([]);
+  });
+
+  it('checks the assignment before retrying after a lost reply', async () => {
+    const gh = github([alert()]);
+    gh.fault = { at: await expiryWriteIndex('POST /issues/7/assignees'), applied: true };
+    expect(await expire(gh, 'someone')).to.include('Assignment unconfirmed');
+    gh.fault = null;
+    expect(await expire(gh, 'someone')).to.include('A person is assigned');
+    expect(gh.writes).to.deep.equal(['POST /issues/7/comments', 'POST /issues/7/assignees']);
   });
 
   it('still tells a person, without repeating a comment, whatever request fails (#202)', async () => {
@@ -441,11 +519,18 @@ describe('VNS oracle failure alert (#161)', () => {
       expect(gh.writes, body).to.deep.equal(['POST /issues/7/comments', 'PATCH /issues/7']);
     }
   });
+});
 
+describe('VNS oracle alert workflows', () => {
   const workflow = (name) => fs
     .readFileSync(path.join(__dirname, '../../.github/workflows', name), 'utf8')
     .replace(/\r\n/g, '\n');
-  const stepBlocks = (job) => job.split('\n      - name: ').slice(1);
+  const stepBlocks = (job) => job.split('\n      - name: ');
+  const [update, alertJob] = workflow('vns-oracle-update.yml').split('\n  alert:\n');
+  const [alertConfig, ...alertSteps] = stepBlocks(alertJob);
+  const [watchConfig, ...watchSteps] = stepBlocks(workflow('vns-oracle-watch.yml'));
+  const close = alertSteps.find((s) => s.includes('run: node scripts/vns-oracle-alert.js success\n'));
+  const priceCheck = (steps) => steps.find((s) => s.includes('run: node scripts/check-vns-oracle.js --watch\n'));
   const failureStep = (steps, condition) => {
     const reports = steps.filter((s) => s.includes('run: node scripts/vns-oracle-alert.js failure\n'));
     expect(reports).to.have.length(1);
@@ -457,67 +542,59 @@ describe('VNS oracle failure alert (#161)', () => {
     return step;
   };
 
-  it('reports only the update from this attempt, including failures and deliberate alert tests', () => {
-    const [update, alertJob] = workflow('vns-oracle-update.yml').split('\n  alert:\n');
-    const [job, ...steps] = alertJob.split('\n      - name: ');
+  it('reports a success or failure from this attempt only, skipping cancelled runs', () => {
     expect(update).to.include('\n    outputs:\n      attempt: ${{ github.run_attempt }}\n');
     expect(update).not.to.include('issues: write');
-    expect(job).to.include('\n    needs: update\n');
-    expect(job).to.include('\n    permissions:\n      contents: read\n      issues: write\n');
-    expect(job.match(/^    if: >-\n((?:      .+\n)+)/m)[1].trim().replace(/\n +/g, ' ')).to.equal(
-      "always() && (github.run_attempt == '1' || needs.update.outputs.attempt == github.run_attempt) && " +
+    expect(alertConfig).to.include('\n    needs: update\n');
+    expect(alertConfig).to.include('\n    permissions:\n      contents: read\n      issues: write\n');
+    expect(alertConfig.match(/^    if: >-\n((?:      .+\n)+)/m)[1].trim().replace(/\n +/g, ' ')).to.equal(
+      "!cancelled() && (needs.update.result == 'success' || needs.update.result == 'failure') && " +
+      "(github.run_attempt == '1' || needs.update.outputs.attempt == github.run_attempt) && " +
       "(github.event_name == 'schedule' || inputs.mode == 'send' || inputs.test_alert == true)",
     );
-    failureStep(steps, "needs.update.result == 'failure'");
+    failureStep(alertSteps, "needs.update.result == 'failure'");
     expect(alertJob).not.to.include('VNS_ORACLE_PRIVATE_KEY');
   });
 
   it('passes the watch reason and assignee to the failure script even when the price was unreadable', () => {
-    const watch = workflow('vns-oracle-watch.yml');
-    expect(watch).to.include('\n    permissions:\n      contents: read\n      issues: write\n');
-    const steps = stepBlocks(watch);
-    const check = steps.find((s) => s.includes('run: node scripts/check-vns-oracle.js --watch\n'));
+    expect(watchConfig).to.include('\n    permissions:\n      contents: read\n      issues: write\n');
+    const check = priceCheck(watchSteps);
     expect(check).to.include('\n        id: check\n');
-    const report = failureStep(steps, 'failure()');
-    expect(steps.indexOf(report)).to.be.greaterThan(steps.indexOf(check));
+    const report = failureStep(watchSteps, 'failure()');
+    expect(watchSteps.indexOf(report)).to.be.greaterThan(watchSteps.indexOf(check));
     expect(report).to.include("\n          VNS_ORACLE_ALERT_REASON: ${{ steps.check.outputs.reason || 'unreadable' }}\n");
   });
 
   it('checks the price under the alert lock, independently of the failure path', () => {
-    const job = workflow('vns-oracle-update.yml').split('\n  alert:\n')[1];
-    const steps = stepBlocks(job);
-    const setup = steps.find((s) => s.includes('uses: actions/setup-node@'));
-    const install = steps.find((s) => s.includes('run: npm ci'));
-    const check = steps.find((s) => s.includes('run: node scripts/check-vns-oracle.js --watch\n'));
-    const close = steps.find((s) => s.includes('run: node scripts/vns-oracle-alert.js success\n'));
-    const summary = steps.find((s) => s.includes('$GITHUB_STEP_SUMMARY'));
+    const setup = alertSteps.find((s) => s.includes('uses: actions/setup-node@'));
+    const install = alertSteps.find((s) => s.includes('run: npm ci'));
+    const check = priceCheck(alertSteps);
+    const summary = alertSteps.find((s) => s.includes('$GITHUB_STEP_SUMMARY'));
     expect(setup, 'Node setup').to.be.a('string');
     expect(install, 'dependency installation').to.include("VINU_REGISTRY_SKIP_PREPARE: '1'");
     expect(check, 'price check').to.be.a('string');
-    expect(steps[0]).to.include('persist-credentials: false');
+    expect(alertSteps[0]).to.include('persist-credentials: false');
     for (const step of [setup, install, check]) {
       expect(step).to.include("\n        if: needs.update.result == 'success'\n");
       expect(step).not.to.include('continue-on-error: true');
     }
-    expect(steps.indexOf(setup)).to.be.lessThan(steps.indexOf(install));
-    expect(steps.indexOf(install)).to.be.lessThan(steps.indexOf(check));
-    expect(steps.indexOf(check)).to.be.lessThan(steps.indexOf(close));
-    expect(steps.indexOf(check)).to.be.lessThan(steps.indexOf(summary));
+    expect(alertSteps.indexOf(setup)).to.be.lessThan(alertSteps.indexOf(install));
+    expect(alertSteps.indexOf(install)).to.be.lessThan(alertSteps.indexOf(check));
+    expect(alertSteps.indexOf(check)).to.be.lessThan(alertSteps.indexOf(close));
+    expect(alertSteps.indexOf(check)).to.be.lessThan(alertSteps.indexOf(summary));
     expect(check).to.include('\n        id: recheck\n');
-    const rpc = workflow('vns-oracle-watch.yml').match(/^          VNS_ORACLE_RPC_URLS: .+$/m)[0];
+    const rpc = priceCheck(watchSteps).match(/^          VNS_ORACLE_RPC_URLS: .+$/m)[0];
     expect(check).to.include(`\n${rpc}\n`);
     expect(close).to.include('\n          GH_TOKEN: ${{ github.token }}\n');
     expect(summary).to.include("if: ${{ !cancelled() && needs.update.result == 'success' && steps.recheck.outcome != 'success' }}\n");
     expect(summary).to.include('left open');
     const timeout = (block) => Number(block.match(/\n +timeout-minutes: (\d+)\n/)[1]);
-    expect(steps.reduce((total, step) => total + timeout(step), 0)).to.be.lessThan(timeout(job));
+    expect(alertSteps.reduce((total, step) => total + timeout(step), 0)).to.be.lessThan(timeout(alertConfig));
   });
 
   it('leaves a newer watch alert open until a successful update also passes the price check', async () => {
     // An update succeeds while the watch holds the lock. The watch then fails to read
     // the price. Apply the close step's required outcome to each queued recovery.
-    const job = workflow('vns-oracle-update.yml').split('\n  alert:\n')[1];
-    const close = stepBlocks(job).find((s) => s.includes('run: node scripts/vns-oracle-alert.js success\n'));
     const condition = /^        if: needs\.update\.result == 'success' && steps\.recheck\.outcome == '(\w+)'$/m;
     expect(close).to.match(condition);
     const required = condition.exec(close)[1];
@@ -538,19 +615,17 @@ describe('VNS oracle failure alert (#161)', () => {
   });
 
   it('cannot change the result of the run it reports on', () => {
-    const job = workflow('vns-oracle-update.yml').split('\n  alert:\n')[1];
-    expect(job).to.include('\n    continue-on-error: true\n');
-    const steps = job.split('\n      - name: ').filter((step) => step.includes('vns-oracle-alert.js'));
+    expect(alertConfig).to.include('\n    continue-on-error: true\n');
+    const steps = alertSteps.filter((step) => step.includes('vns-oracle-alert.js'));
     expect(steps).to.have.length(2);
     steps.forEach((step) => expect(step).to.include('continue-on-error: true'));
   });
 
   it('never writes to the alert from two runs at once (#202)', () => {
     const group = (indent) => new RegExp(`\n${indent}concurrency:\n${indent}  group: vns-oracle-alert\n(${indent}  #.*\n)*${indent}  queue: max\n`);
-    const [update, alertJob] = workflow('vns-oracle-update.yml').split('\n  alert:\n');
     expect(update).to.include('\nconcurrency:\n  group: vns-oracle-update\n  cancel-in-progress: false\n\njobs:\n');
-    expect(alertJob).to.match(group('    '));
-    expect(workflow('vns-oracle-watch.yml')).to.match(group(''));
+    expect(alertConfig).to.match(group('    '));
+    expect(watchConfig).to.match(group(''));
     // No alert step is left outside those two.
     expect(update).to.not.include('vns-oracle-alert.js');
   });

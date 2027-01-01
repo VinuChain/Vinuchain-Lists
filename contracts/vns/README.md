@@ -215,10 +215,12 @@ update.
 **Who is told.** The first failed testnet run opens a GitHub issue in this
 repository and assigns it to the account in the repository variable
 `VNS_ORACLE_ALERT_ASSIGNEE`, which GitHub then notifies. If the variable is
-empty or the account can't be assigned, the issue still opens. The run summary
-says that nobody was assigned and each failure retries assignment. The assignee's
-name is public. Choose an account with write access or a member of the organization.
-An ordinary manual dry run opens no issue.
+empty or the account can't be assigned, the issue still opens. Each failure
+retries assignment on a verified open issue with no assignee, even if posting
+a comment failed. If the summary says **Assignment unconfirmed**, check the
+issue. GitHub may have assigned the person before the reply was lost. The
+assignee's name is public. Choose an account with write access or a member of
+the organization. An ordinary manual dry run opens no issue.
 
 **When the issue changes.** A failure adds a comment for a new reason, the first
 failure after a recovery comment, or a reminder after 12 quiet hours. If several
@@ -243,10 +245,11 @@ whether **Submit oracle update** ran before considering another send.
 
 Check the step logs and summary even if the update succeeded. An alert error
 does not change the update result. A timeout can prevent the summary from
-being written. If the script cannot verify the comment count in two reads,
-it leaves that issue for the next run. If this persists, check the issue
-history and price, record any outstanding problem and close the affected
-issue by hand. The next failure opens a replacement if no other alert is open.
+being written. If two reads cannot account for the highest comment count
+seen during this run, the script leaves that issue for the next run. If this
+persists, check the issue history and price, record any outstanding problem
+and close the affected issue by hand. The next failure opens a replacement
+if no other alert is open.
 
 Re-running just the alert job skips it to avoid replaying an old result. A
 full re-run also skips the alert if the update job fails before it can report
@@ -282,7 +285,7 @@ A check from outside GitHub would catch all of these; see
 To test the alert, run `vns-oracle-update.yml` by hand with `test_alert`. It
 fails before sending a transaction and can open a real issue and notify its
 assignee. Check the failure step in `Update the alert` and confirm the next
-successful update passes the new price check and closes the issue.
+successful update passes the price check and closes the issue.
 
 **What to check before sending an update by hand:**
 

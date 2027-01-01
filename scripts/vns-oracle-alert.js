@@ -84,13 +84,15 @@ function commentEvent({ user, body }, runUrl) {
 }
 
 async function readAlert(api, issue, runUrl) {
-  // The comments endpoint can lag behind the issue. Check a fresh count, retry once,
-  // and leave the issue alone if we still can't tell what people have seen.
+  // Either endpoint can lag. A retry that returns two older snapshots must not
+  // erase evidence of a comment we saw on the first read.
+  let highestCount = issue.comments;
   for (let attempt = 0; attempt < 2; attempt++) {
     const comments = await issueComments(api, issue);
     const current = await api('GET', `/issues/${issue.number}`);
     if (current.state === 'closed') return null;
-    if (comments.length !== current.comments || comments.length < issue.comments) continue;
+    highestCount = Math.max(highestCount, comments.length, current.comments);
+    if (comments.length !== highestCount || current.comments !== highestCount) continue;
     const history = comments.map((comment) => commentEvent(comment, runUrl))
       .filter((message) => message !== undefined);
     return { ...current, history };
@@ -113,10 +115,13 @@ async function forEachAlert({ api, runUrl }, visit) {
 }
 
 function summarize(reports, failed) {
-  if (failed.length) reports.push(`Could not finish ${failed.join('; ')}.`);
-  const text = reports.filter(Boolean).join(' ');
-  if (failed.length) throw new Error(text);
-  return text || null;
+  const completed = reports.filter(Boolean);
+  if (failed.length) {
+    const error = new Error([...completed, `Could not finish ${failed.join('; ')}.`].join(' '));
+    error.partial = completed.length > 0;
+    throw error;
+  }
+  return completed.join(' ') || null;
 }
 
 // Whether a person knows about this reason. An issue that is still open after its
@@ -126,37 +131,49 @@ function wasTold({ body, history }, text) {
   return (recovery < 0 && body.includes(text)) || history.slice(recovery + 1).includes(text);
 }
 
-// Returns why nobody was assigned, or null.
+// Report only what GitHub confirmed. A failed request can have taken effect.
 async function assign(api, issue, login) {
-  if (issue.assignees?.length) return null;
-  if (!login) return 'the repository variable `VNS_ORACLE_ALERT_ASSIGNEE` is not set';
+  const assigned = 'A person is assigned to it.';
+  const setting = 'the repository variable `VNS_ORACLE_ALERT_ASSIGNEE`';
+  if (issue.assignees?.length) return assigned;
+  if (!login) return `**Nobody was assigned:** ${setting} is not set.`;
   try {
     // GitHub ignores a login that can't be assigned, so check the answer.
     const updated = await api('POST', `/issues/${issue.number}/assignees`, { assignees: [login] });
-    if (updated.assignees.some((user) => user.login.toLowerCase() === login.toLowerCase())) return null;
+    if (updated.assignees.some((user) => user.login.toLowerCase() === login.toLowerCase())) return assigned;
+    return `**Nobody was assigned:** GitHub can't assign the login in ${setting}.`;
   } catch {
-    // Reported below: the issue itself is open.
+    return '**Assignment unconfirmed.** Check the assignees on the issue.';
   }
-  return "GitHub can't assign the login in the repository variable `VNS_ORACLE_ALERT_ASSIGNEE`";
 }
 
 async function reportFailure(options) {
   const reports = [];
   const failed = await forEachAlert(options, async (issue) => {
-    if (issue) reports.push(await notifyFailure(options, issue));
+    if (!issue) return;
+    const { status, commentError } = await notifyFailure(options, issue);
+    reports.push(status);
+    if (commentError) throw commentError;
   });
   // Only open a replacement when we know there is no open alert.
-  if (!reports.length && !failed.length) return notifyFailure(options);
+  if (!reports.length && !failed.length) return (await notifyFailure(options)).status;
   return summarize(reports, failed);
 }
 
 async function notifyFailure({ api, assignee, runUrl, reason = 'failed', now = Date.now() }, issue) {
   const text = REASONS[reason];
   let done = 'is already open for this outage';
+  let commentError;
   const isNew = issue && !wasTold(issue, text);
   if (isNew || (issue && now - Date.parse(issue.updated_at) >= REMINDER_MS)) {
-    await api('POST', `/issues/${issue.number}/comments`, { body: reportBody(text, runUrl) });
-    done = isNew ? 'got a comment about this failure' : 'got a reminder';
+    try {
+      await api('POST', `/issues/${issue.number}/comments`, { body: reportBody(text, runUrl) });
+      done = isNew ? 'got a comment about this failure' : 'got a reminder';
+    } catch (error) {
+      // The write may have succeeded. Try assignment independently and let the
+      // next run read the history before it decides whether to post again.
+      commentError = new Error(`could not confirm the comment (${error.message})`);
+    }
   } else if (!issue) {
     issue = await api('POST', '/issues', {
       title: 'Testnet VNS price oracle needs attention',
@@ -171,10 +188,9 @@ This issue closes after an update succeeds and the watch's price check passes ag
     });
     done = 'was opened';
   }
-  const problem = await assign(api, issue, assignee);
-  return `Issue #${issue.number} ${done}.${
-    problem ? ` **Nobody was assigned:** ${problem}.` : ' A person is assigned to it.'
-  }`;
+  const assignment = await assign(api, issue, assignee);
+  const status = `Issue #${issue.number} ${done}. ${assignment}`;
+  return { status, commentError };
 }
 
 // Closes one alert, and returns false if a person had closed it already.
@@ -229,7 +245,8 @@ async function main() {
     });
   } catch (error) {
     const risk = process.argv[2] === 'failure' ? ', so maybe nobody was told' : '';
-    text = `**The alert itself failed${risk}:** ${error.message}`;
+    const heading = error.partial ? 'Alert update incomplete' : `The alert itself failed${risk}`;
+    text = `**${heading}:** ${error.message}`;
     process.exitCode = 1;
   }
   if (!text) return;
