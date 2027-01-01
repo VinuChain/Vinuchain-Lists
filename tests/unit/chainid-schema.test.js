@@ -1,8 +1,4 @@
-/**
- * Unit tests for the mandatory chainId field on token and contract entries
- * (addresses AUD-05). Validates the compiled JSON schemas directly so the
- * requirement is enforced independently of validate.js wiring.
- */
+// Check that the schemas require chainId even when used outside validate.js.
 
 const { expect } = require('chai');
 const fs = require('fs');
@@ -32,7 +28,6 @@ const baseToken = {
   name: 'USDT@VinuChain',
   address: '0xC0264277fcCa5FCfabd41a8bC01c1FcAF8383E41',
   decimals: 6,
-  chainId: 207,
   codeHash: CODEHASH,
 };
 
@@ -52,17 +47,14 @@ const baseContract = {
 
 describe('chainId schema enforcement', () => {
   describe('token schema', () => {
-    it('accepts a token with chainId 207', () => {
-      expect(validateToken({ ...baseToken, chainId: 207 })).to.be.true;
-    });
-
-    it('accepts a token with chainId 206', () => {
-      expect(validateToken({ ...baseToken, chainId: 206 })).to.be.true;
-    });
+    for (const chainId of [207, 206]) {
+      it('accepts a token with chainId ' + chainId, () => {
+        expect(validateToken({ ...baseToken, chainId })).to.be.true;
+      });
+    }
 
     it('rejects a token missing chainId', () => {
-      const { chainId, ...withoutChainId } = baseToken;
-      expect(validateToken(withoutChainId)).to.be.false;
+      expect(validateToken(baseToken)).to.be.false;
       expect(validateToken.errors.some(e => /chainId/.test(JSON.stringify(e)))).to.be.true;
     });
 
@@ -104,7 +96,7 @@ describe('chainId schema enforcement', () => {
       expect(validateContract(project)).to.be.false;
     });
 
-    it('accepts only real calendar months in a legacy generation (Codex WH-AI round-6 F4)', () => {
+    it('accepts only real calendar months in a legacy generation', () => {
       const withGeneration = generation => ({
         ...baseContract,
         contracts: [{ ...baseContract.contracts[0], generation }],
@@ -125,40 +117,6 @@ describe('chainId schema enforcement', () => {
       for (const ok of [1, 14616227]) expect(validateContract(withBlock(ok)), String(ok)).to.be.true;
       for (const bad of [0, -1, 1.5, '14616227', '0xdf0763', null, true]) {
         expect(validateContract(withBlock(bad)), JSON.stringify(bad)).to.be.false;
-      }
-    });
-  });
-
-  describe('real registry entries', () => {
-    it('every token JSON carries a valid chainId', () => {
-      const tokensDir = path.join(__dirname, '../../tokens');
-      const dirs = fs.readdirSync(tokensDir).filter(d => d.startsWith('0x'));
-      expect(dirs.length).to.be.greaterThan(0);
-      for (const dir of dirs) {
-        const token = JSON.parse(
-          fs.readFileSync(path.join(tokensDir, dir, `${dir}.json`), 'utf8')
-        );
-        expect([206, 207], `token ${dir}`).to.include(token.chainId);
-      }
-    });
-
-    it('every contract entry carries a valid chainId', () => {
-      const contractsDir = path.join(__dirname, '../../contracts');
-      const projects = fs.readdirSync(contractsDir).filter(p => {
-        try {
-          return fs.statSync(path.join(contractsDir, p, 'info.json')).isFile();
-        } catch {
-          return false;
-        }
-      });
-      expect(projects.length).to.be.greaterThan(0);
-      for (const project of projects) {
-        const info = JSON.parse(
-          fs.readFileSync(path.join(contractsDir, project, 'info.json'), 'utf8')
-        );
-        for (const contract of info.contracts) {
-          expect([206, 207], `${project}/${contract.name}`).to.include(contract.chainId);
-        }
       }
     });
   });

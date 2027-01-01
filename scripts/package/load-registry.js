@@ -109,17 +109,7 @@ function loadProjects(root) {
 }
 
 function loadChains(root) {
-  const { chains } = safeReadJSON(path.join(root, 'registry', 'chains.json'));
-  return chains.map(c => ({
-    id: c.id,
-    key: c.key,
-    name: c.name,
-    testnet: c.testnet,
-    nativeCurrency: c.nativeCurrency,
-    rpcUrls: c.rpcUrls,
-    blockExplorers: c.blockExplorers,
-    contracts: c.contracts,
-  }));
+  return safeReadJSON(path.join(root, 'registry', 'chains.json')).chains;
 }
 
 function loadExternal(root) {
@@ -207,4 +197,4 @@ function legacyGeneration(timestampSeconds) {
   return `legacy-${new Date(t * 1000).toISOString().slice(0, 7)}`;
 }
 
-module.exports = { loadRegistry, coingeckoIdFromUrl, feeLabel, legacyGeneration, ROOT, CURRENT };
+module.exports = { loadRegistry, coingeckoIdFromUrl, legacyGeneration, ROOT, CURRENT };

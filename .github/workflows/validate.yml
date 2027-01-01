@@ -1,18 +1,13 @@
 name: Validate Submissions
 
-# Runs on every PR and push to main with NO paths filter: a change to the
-# validator itself (scripts/**), the test suite (tests/**), the schemas, the
-# dependency manifest, or the workflows MUST be gated by the same checks as a
-# data change. The old paths filter (tokens/**, contracts/**, schemas/**) let a
-# PR editing scripts/validate.js merge without ever running validation — the
-# exact files that run with the production oracle key attached (AUD-02).
+# Keep validation independent of changed paths. Scripts and dependencies used by
+# the oracle updater need the same checks as changes to registry data.
 on:
   pull_request:
     branches: [main]
   push:
     branches: [main]
 
-# Avoid piling up redundant runs on rapid pushes; cancel superseded runs.
 concurrency:
   group: validate-${{ github.ref }}
   cancel-in-progress: true
@@ -25,17 +20,15 @@ jobs:
 
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1 — pinned by commit SHA to prevent a
-        # compromised/hijacked floating tag from injecting code into CI (AUD-09).
+        # actions/checkout@v7.0.1. A moved tag cannot change the pinned commit.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Setup Node.js
-        # actions/setup-node@v7.2.0 — pinned by commit SHA (see above).
-        # No cache: the GitHub Actions cache API is intentionally unused (package-manager-cache: false below).
+        # actions/setup-node@v7.2.0
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
-          # package.json's devEngines would turn npm caching on by default; it stays off.
+          # Keep automatic npm caching off in every job even though devEngines declares npm.
           package-manager-cache: false
 
       - name: Install dependencies
@@ -58,9 +51,8 @@ jobs:
       - name: Validate package exports
         run: npm run validate:package
 
-      - name: Check JSON formatting
+      - name: Check JSON syntax
         run: |
-          # Check all JSON files are properly formatted
           find tokens contracts schemas registry labels -name "*.json" -type f -exec sh -c '
             for file; do
               if ! jq empty "$file" 2>/dev/null; then
@@ -92,7 +84,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
-          # package.json's devEngines would turn npm caching on by default; it stays off.
           package-manager-cache: false
 
       - name: Install dependencies
@@ -100,9 +91,6 @@ jobs:
         env:
           VINU_REGISTRY_SKIP_PREPARE: '1'
 
-      # The 2,600-line mocha + hardhat suite (unit, security, integration) is
-      # the registry's security boundary. It was never executed in CI before
-      # (AUD-03); regressions in the validators would have shipped silently.
       - name: Run mocha tests (unit, security, integration)
         run: npm run test:mocha
 
@@ -113,11 +101,9 @@ jobs:
     name: On-chain Cross-check
     runs-on: ubuntu-latest
     timeout-minutes: 30 # about 1 minute, or up to 20 when every server is rate-limiting
-    # BLOCKING: this is the AUD-01 defense — a deliberately substituted but
-    # correctly-checksummed address passes every off-chain check and only this
-    # job catches it, so it must gate merges. Flake tolerance lives inside the
-    # validator, in the right places: testnet (206) outages, at the start or
-    # partway, are a loud warning naming the entries not checked, and each chain
+    # A valid checksum alone cannot confirm a contract's identity. Require the live
+    # checks before merging. A testnet outage at the start or partway through a check
+    # produces a warning naming the entries left unchecked. Each chain
     # can list several RPC endpoints. A hard failure here means a real mismatch, a
     # mainnet RPC or explorer outage, an RPC or explorer (either chain's) still
     # rate-limited after the retries or refusing (a JSON-RPC error that is not a
@@ -142,7 +128,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
-          # package.json's devEngines would turn npm caching on by default; it stays off.
           package-manager-cache: false
 
       - name: Install dependencies
@@ -206,9 +191,9 @@ jobs:
     needs: [validate, test, onchain]
     # Run after a failed check too, so the failure comment can be posted (a plain
     # `needs` skips this job when any dependency fails), or after a job hit its time
-    # limit. A cancelled run (a newer push superseded it) posts nothing (Codex WH-AI
-    # R37b 8). A fork's pull_request token is read-only and cannot comment, so fork PRs
-    # skip it, and so do Dependabot's, whose token is read-only too (Neon substitute R8 4).
+    # limit. A cancelled run (a newer push superseded it) posts nothing. A fork's
+    # pull_request token is read-only and cannot comment, so fork PRs skip it, and so do
+    # Dependabot's, whose token is read-only too.
     if: >-
       !cancelled()
       && github.event_name == 'pull_request'
@@ -222,12 +207,7 @@ jobs:
     steps:
       - name: Comment success
         if: needs.validate.result == 'success' && needs.test.result == 'success' && needs.onchain.result == 'success'
-        # actions/github-script@v9.0.0 — pinned by commit SHA (AUD-09).
-        # 3a2844b IS the v9.0.0 release commit: refs/tags/v9.0.0 is an annotated
-        # tag, and both it and the floating `v9` peel to this commit. Resolve
-        # annotated tags with `^{}` or the commits API before re-pinning — a tag
-        # object's own SHA is not a commit, so pinning that would break this
-        # AUD-09 invariant and stop dependabot matching the pin to a release.
+        # Resolve the annotated v9.0.0 tag with `^{}` to pin its release commit.
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           UNCHECKED_ONCHAIN: ${{ needs.onchain.outputs.onchain }}
@@ -245,8 +225,8 @@ jobs:
               owner: context.repo.owner,
               repo: context.repo.repo,
               // Name the commit, so a comment from an older run is not read as the
-              // current head's (Codex WH-AI R37b 8), and the merge commit the checks
-              // ran on, which changes with the base (Neon substitute R9 4).
+              // current head's, and the merge commit the checks ran on, which changes
+              // with the base.
               body: unchecked.length
                 ? `⚠️ Validation and tests passed ${at}, but this could not be checked:\n\n${unchecked.join('\n')}\n\nIf an RPC or explorer did not answer, that is not an error in this submission: re-run the "On-chain Cross-check" job to check it.`
                 : `✅ All validations and tests passed ${at}! This submission looks good.`

@@ -1,7 +1,4 @@
-/**
- * Unit tests for the on-chain cross-check validator (addresses AUD-01).
- * Uses a mocked fetch so no network is required.
- */
+// The tests use a mock fetch so they can run without a network connection.
 
 const fs = require('fs');
 const path = require('path');
@@ -22,11 +19,6 @@ const {
 const { recordWaits } = require('../helpers/retries');
 const { RPC_URLS_BY_CHAIN_ID } = require('../../scripts/utils/constants');
 const { loadTokens, loadContracts } = require('../../scripts/utils/registry-rows');
-
-// keccak256 of a piece of deployed bytecode — the value a real codeHash pin holds.
-function hashOf(code) {
-  return keccak256(code);
-}
 
 // Encode a JS string as an ABI-encoded dynamic `string` return value.
 function encodeAbiString(str) {
@@ -86,7 +78,6 @@ function makeFetch({ chainId = 207, accounts = {}, failChainId = false } = {}) {
 
       case 'eth_getCode': {
         const addr = req.params[0].toLowerCase();
-        // Look up case-insensitively
         const acct = Object.entries(accounts).find(([k]) => k.toLowerCase() === addr)?.[1];
         return ok(acct && acct.code ? acct.code : '0x');
       }
@@ -95,11 +86,9 @@ function makeFetch({ chainId = 207, accounts = {}, failChainId = false } = {}) {
         const addr = req.params[0].toLowerCase();
         const slot = req.params[1];
         const acct = Object.entries(accounts).find(([k]) => k.toLowerCase() === addr)?.[1];
-        // Only handle the EIP-1967 impl slot
         if (slot === EIP1967_IMPL_SLOT && acct && acct.implSlot) {
           return ok(encodeAddr(acct.implSlot));
         }
-        // Slot not set — return zero
         return ok('0x' + '0'.repeat(64));
       }
 
@@ -130,7 +119,18 @@ function makeFetch({ chainId = 207, accounts = {}, failChainId = false } = {}) {
 
 const silentLog = { error() {}, warn() {}, info() {}, success() {}, log() {} };
 
-// ---------------------------------------------------------------------------
+// Retry-After: 0 keeps the simulated retries immediate.
+const httpReply = (status, statusText, body = '') => ({
+  ok: status === 200, status, statusText, text: async () => body,
+  headers: { get: k => (k.toLowerCase() === 'retry-after' ? '0' : null) },
+});
+
+function capture() {
+  const lines = [];
+  const write = line => lines.push(String(line));
+  return { lines, log: { error: write, warn: write, info: write, success: write, log: write } };
+}
+
 describe('on-chain validator', () => {
   it('keeps every registry row and the same RPC requests when directories are sorted', async () => {
     const root = path.join(__dirname, '../..');
@@ -161,8 +161,8 @@ describe('on-chain validator', () => {
         const impl = '0x' + '1'.repeat(40);
         const accounts = { [impl]: { code } };
         for (const row of [...batch.contracts.map(c => c.contract), ...batch.tokens]) {
-          row.codeHash = hashOf(code);
-          if (row.implCodeHash) row.implCodeHash = hashOf(code);
+          row.codeHash = keccak256(code);
+          if (row.implCodeHash) row.implCodeHash = keccak256(code);
           accounts[row.address] = { ...row, code, implSlot: row.implCodeHash ? impl : undefined };
         }
         const fake = makeFetch({ chainId, accounts });
@@ -216,7 +216,6 @@ describe('on-chain validator', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
   describe('token checks', () => {
     const token = {
       symbol: 'USDT',
@@ -227,7 +226,7 @@ describe('on-chain validator', () => {
     };
 
     // Pinned token: codeHash = keccak256('0x6080')
-    const pinnedToken = { ...token, codeHash: hashOf('0x6080') };
+    const pinnedToken = { ...token, codeHash: keccak256('0x6080') };
 
     it('passes (with not-pinned warning) when code, decimals, and symbol all match', async () => {
       const fetchImpl = makeFetch({
@@ -279,8 +278,10 @@ describe('on-chain validator', () => {
         chainId: 207,
         accounts: { [pinnedToken.address]: { code: '0xdeadbeef', decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain' } },
       });
-      const r = await runOnchainChecks({ tokens: [pinnedToken], fetchImpl, log: silentLog });
-      expect(r.errors).to.be.greaterThan(0);
+      const { lines, log } = capture();
+      const r = await runOnchainChecks({ tokens: [pinnedToken], fetchImpl, log });
+      expect(r.errors).to.equal(1);
+      expect(lines.join('\n')).to.include(`!= pinned codeHash ${pinnedToken.codeHash}`);
     });
 
     it('HARD-ERRORS when symbol() reverts AND no name() — no per-instance identity', async () => {
@@ -341,7 +342,7 @@ describe('on-chain validator', () => {
       // BTC and USDT share identical bytecode in the real registry — they must
       // be distinguished by symbol(), not by codeHash. This test simulates that.
       const sharedCode = '0x6080';
-      const sharedHash = hashOf(sharedCode);
+      const sharedHash = keccak256(sharedCode);
       const btc = {
         symbol: 'BTC', name: 'BTC@VinuChain',
         address: '0x1111111111111111111111111111111111111111',
@@ -365,21 +366,23 @@ describe('on-chain validator', () => {
 
     it('catches substituted token: same codeHash but wrong symbol reveals the swap', async () => {
       const sharedCode = '0x6080';
-      const sharedHash = hashOf(sharedCode);
+      const sharedHash = keccak256(sharedCode);
       const btc = {
         symbol: 'BTC', name: 'BTC@VinuChain',
         address: '0x1111111111111111111111111111111111111111',
         decimals: 8, chainId: 207, codeHash: sharedHash,
       };
-      // Attacker swapped BTC address with another factory token — same bytecode, wrong symbol
       const fetchImpl = makeFetch({
         chainId: 207,
         accounts: {
-          [btc.address]: { code: sharedCode, decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain' }, // wrong!
+          [btc.address]: { code: sharedCode, decimals: 6, symbol: 'USDT', name: 'USDT@VinuChain' },
         },
       });
-      const r = await runOnchainChecks({ tokens: [btc], fetchImpl, log: silentLog });
-      expect(r.errors).to.be.greaterThan(0);
+      const { lines, log } = capture();
+      const r = await runOnchainChecks({ tokens: [btc], fetchImpl, log });
+      expect(r.errors).to.equal(2);
+      expect(lines.join('\n')).to.include('on-chain decimals 6 != declared 8')
+        .and.include('on-chain symbol "USDT" != declared "BTC"');
     });
 
     describe('EIP-1967 proxy implCodeHash checks for tokens', () => {
@@ -389,8 +392,8 @@ describe('on-chain validator', () => {
       const baseToken = {
         symbol: 'USDT', name: 'USDT@VinuChain',
         address: TOKEN_ADDR, decimals: 6, chainId: 207,
-        codeHash: hashOf('0x6001'),
-        implCodeHash: hashOf('0x6002'),
+        codeHash: keccak256('0x6001'),
+        implCodeHash: keccak256('0x6002'),
       };
 
       it('PASSES when proxy token codeHash and implCodeHash both match', async () => {
@@ -450,7 +453,6 @@ describe('on-chain validator', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
   describe('contract checks', () => {
     const entry = {
       projectSlug: 'vinuswap',
@@ -473,7 +475,7 @@ describe('on-chain validator', () => {
     });
 
     it('passes with ZERO warnings when a matching codeHash pins the contract', async () => {
-      const pinned = { ...entry, contract: { ...entry.contract, codeHash: hashOf('0x6080') } };
+      const pinned = { ...entry, contract: { ...entry.contract, codeHash: keccak256('0x6080') } };
       const fetchImpl = makeFetch({
         chainId: 207,
         accounts: { [pinned.contract.address]: { code: '0x6080' } },
@@ -484,7 +486,7 @@ describe('on-chain validator', () => {
     });
 
     it('HARD-ERRORS when a pinned contract serves different bytecode (wrong type)', async () => {
-      const pinned = { ...entry, contract: { ...entry.contract, codeHash: hashOf('0x6080') } };
+      const pinned = { ...entry, contract: { ...entry.contract, codeHash: keccak256('0x6080') } };
       const fetchImpl = makeFetch({
         chainId: 207,
         accounts: { [pinned.contract.address]: { code: '0xdeadbeef' } },
@@ -511,8 +513,8 @@ describe('on-chain validator', () => {
           address: PROXY_ADDR,
           type: 'staking',
           chainId: 207,
-          codeHash: hashOf('0x6001'),
-          implCodeHash: hashOf('0x6002'),
+          codeHash: keccak256('0x6001'),
+          implCodeHash: keccak256('0x6002'),
         },
       };
 
@@ -626,7 +628,6 @@ describe('on-chain validator', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
   describe('chain-ID guard', () => {
     it('errors on mainnet (207) when the RPC reports the wrong chain', async () => {
       const token = {
@@ -634,15 +635,16 @@ describe('on-chain validator', () => {
         decimals: 18, chainId: 207,
       };
       const fetchImpl = makeFetch({ chainId: 1 });
-      const r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog });
-      expect(r.errors).to.be.greaterThan(0);
+      const { lines, log } = capture();
+      const r = await runOnchainChecks({ tokens: [token], fetchImpl, log });
+      expect(r.errors).to.equal(1);
+      expect(lines.join('\n')).to.include('is chain 1; expected 207');
     });
   });
 
-  // -------------------------------------------------------------------------
   describe('testnet outage tolerance', () => {
     // These tests set strictness themselves; a shell's ONCHAIN_STRICT_TESTNET or RPC overrides
-    // must not change them (Opus review of #131, R3 3).
+    // must not change them.
     const ENV = ['VINUCHAIN_MAINNET_RPC_URL', 'VINUCHAIN_TESTNET_RPC_URL', 'ONCHAIN_STRICT_TESTNET'];
     let savedEnv;
     beforeEach(() => {
@@ -669,7 +671,7 @@ describe('on-chain validator', () => {
     });
 
     it('HARD-ERRORS (not skip) when the testnet RPC answers for the WRONG chain', async () => {
-      // A reachable TESTNET_RPC_URL that returns chainId 207 for a 206 entry is
+      // A reachable VINUCHAIN_TESTNET_RPC_URL that returns chainId 207 for a 206 entry is
       // a misconfiguration, not an outage — it must fail, not be tolerated,
       // otherwise every 206 check is silently skipped and CI passes.
       const fetchImpl = makeFetch({ chainId: 207 }); // reachable, but wrong chain
@@ -694,7 +696,7 @@ describe('on-chain validator', () => {
       expect(r.skippedChains, 'null body').to.deep.equal([]);
     });
 
-    it('fails testnet outage when ONCHAIN_STRICT_TESTNET is forced', async () => {
+    it('fails testnet outage when strictTestnet is set', async () => {
       const fetchImpl = makeFetch({ failChainId: true });
       const r = await runOnchainChecks({
         tokens: [testnetToken], fetchImpl, log: silentLog, strictTestnet: true,
@@ -703,16 +705,6 @@ describe('on-chain validator', () => {
       expect(r.skippedChains).to.deep.equal([]);
     });
 
-    // A reply that is not a 200. Retry-After 0 keeps the retries instant.
-    const refuse = (status, statusText, body = '') => ({
-      ok: status === 200, status, statusText, text: async () => body,
-      headers: { get: k => (k.toLowerCase() === 'retry-after' ? '0' : null) },
-    });
-    const capture = () => {
-      const lines = [];
-      const write = line => lines.push(String(line));
-      return { lines, log: { error: write, warn: write, info: write, success: write, log: write } };
-    };
     // Runs `body` with console.warn (stderr) captured, and returns its RETRY lines.
     const retryLines = async (body) => {
       const lines = [];
@@ -729,7 +721,7 @@ describe('on-chain validator', () => {
         const fetchImpl = async (url, init) => {
           if (JSON.parse(init.body).method !== method) return healthy(url, init);
           calls++;
-          return refuse(429, 'Too Many Requests');
+          return httpReply(429, 'Too Many Requests');
         };
         const { lines, log } = capture();
         let r;
@@ -745,7 +737,7 @@ describe('on-chain validator', () => {
       const timesOut = (url, init) => new Promise((resolve, reject) => {
         init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
       });
-      for (const [what, fetchImpl] of [['timeout', timesOut], ['503', async () => refuse(503, 'Service Unavailable')]]) {
+      for (const [what, fetchImpl] of [['timeout', timesOut], ['503', async () => httpReply(503, 'Service Unavailable')]]) {
         let r;
         await retryLines(async () => { r = await runOnchainChecks({ tokens: [testnetToken], fetchImpl, log: silentLog, timeoutMs: 20 }); });
         expect(r, what).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [206] });
@@ -755,10 +747,10 @@ describe('on-chain validator', () => {
     it('passes after one HTTP 429, and logs the retry without the RPC URL path', async () => {
       const key = 'k'.repeat(20);
       process.env.VINUCHAIN_TESTNET_RPC_URL = `https://rpc.invalid/v1/${key}`; // restored by afterEach
-      const token = { ...testnetToken, codeHash: hashOf('0x6001') };
+      const token = { ...testnetToken, codeHash: keccak256('0x6001') };
       const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
       let calls = 0;
-      const fetchImpl = async (url, init) => (++calls === 1 ? refuse(429, 'Too Many Requests') : healthy(url, init));
+      const fetchImpl = async (url, init) => (++calls === 1 ? httpReply(429, 'Too Many Requests') : healthy(url, init));
       let r;
       const retries = await retryLines(async () => { r = await runOnchainChecks({ tokens: [token], fetchImpl, log: silentLog }); });
       expect(r).to.deep.equal({ errors: 0, warnings: 0, skippedChains: [] });
@@ -766,11 +758,11 @@ describe('on-chain validator', () => {
     });
 
     it('fails when symbol() is still rate-limited after the retries, even if name() answers', async () => {
-      const token = { ...testnetToken, codeHash: hashOf('0x6001') };
+      const token = { ...testnetToken, codeHash: keccak256('0x6001') };
       const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
       const fetchImpl = async (url, init) => {
         const { method, params } = JSON.parse(init.body);
-        if (method === 'eth_call' && params[0].data === SELECTOR_SYMBOL) return refuse(429, 'Too Many Requests');
+        if (method === 'eth_call' && params[0].data === SELECTOR_SYMBOL) return httpReply(429, 'Too Many Requests');
         return healthy(url, init);
       };
       let r;
@@ -803,7 +795,7 @@ describe('on-chain validator', () => {
 
     it('fails on either chain when any read of a token still gets a JSON-RPC rate limit after the retries', async () => {
       for (const chainId of [206, 207]) {
-        const token = { ...testnetToken, chainId, codeHash: hashOf('0x6001') };
+        const token = { ...testnetToken, chainId, codeHash: keccak256('0x6001') };
         const healthy = makeFetch({ chainId, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
         for (const [what, isLimited] of [
           ['code', method => method === 'eth_getCode'],
@@ -834,7 +826,7 @@ describe('on-chain validator', () => {
     it('fails when an RPC answers the probe, or symbol() on either chain, with any JSON-RPC error that is not a failed execution', async () => {
       for (const [code, message, retried] of [[-32029, 'access denied', 3], [-32603, 'Internal error', 3], [-32601, 'method not found', 0]]) {
         for (const chainId of [206, 207]) {
-          const token = { ...testnetToken, chainId, codeHash: hashOf('0x6001') };
+          const token = { ...testnetToken, chainId, codeHash: keccak256('0x6001') };
           const healthy = makeFetch({ chainId, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
           for (const [what, isRefused] of [
             ['probe', method => method === 'eth_chainId'],
@@ -854,7 +846,7 @@ describe('on-chain validator', () => {
     });
 
     it('does not take a revert for a rate limit, whatever its reason says', async () => {
-      const token = { ...testnetToken, codeHash: hashOf('0x6001') };
+      const token = { ...testnetToken, codeHash: keccak256('0x6001') };
       const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
       for (const code of [3, -32000, -32015]) {
         const fetchImpl = async (url, init) => {
@@ -871,7 +863,7 @@ describe('on-chain validator', () => {
     });
 
     it('passes after one JSON-RPC rate limit', async () => {
-      const token = { ...testnetToken, codeHash: hashOf('0x6001') };
+      const token = { ...testnetToken, codeHash: keccak256('0x6001') };
       const healthy = makeFetch({ chainId: 206, accounts: { [token.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
       let calls = 0;
       const fetchImpl = async (url, init) => (++calls === 1 ? rpcError(-32005, 'limit exceeded') : healthy(url, init));
@@ -884,11 +876,11 @@ describe('on-chain validator', () => {
     it('uses a healthy fallback after a rate-limited endpoint, and fails when the other endpoints are down', async () => {
       const healthy = makeFetch({ chainId: 206, accounts: { [testnetToken.address]: { code: '0x6001', decimals: 18, symbol: 'T', name: 'T' } } });
       const fetchImpl = async (url, init) => {
-        if (url.includes('limited')) return refuse(429, 'Too Many Requests');
+        if (url.includes('limited')) return httpReply(429, 'Too Many Requests');
         if (url.includes('down')) throw new Error('ECONNREFUSED');
         return healthy(url, init);
       };
-      const token = { ...testnetToken, codeHash: hashOf('0x6001') };
+      const token = { ...testnetToken, codeHash: keccak256('0x6001') };
       for (const [list, expected] of [
         ['https://limited.invalid,https://ok.invalid', { errors: 0, warnings: 0, skippedChains: [] }],
         ['https://limited.invalid,https://down.invalid', { errors: 1, warnings: 0, skippedChains: [] }],
@@ -904,7 +896,7 @@ describe('on-chain validator', () => {
     // One token, whose reads answer unless `reply(method, params)` gives something else: a reply, or a
     // function that throws. Returns the counts, the log and the number of replies given that way.
     const runWith = async (chainId, reply, { tokens, contracts, extra = {}, account = {} } = {}) => {
-      const token = { ...testnetToken, chainId, codeHash: hashOf('0x6001') };
+      const token = { ...testnetToken, chainId, codeHash: keccak256('0x6001') };
       const list = tokens || [token];
       const accounts = Object.fromEntries([...list, ...(contracts || []).map(c => c.contract)]
         .map(t => [t.address, { code: '0x6001', decimals: 18, symbol: t.symbol, name: t.name, ...account }]));
@@ -923,19 +915,19 @@ describe('on-chain validator', () => {
       return { r, output: lines.join('\n'), retries, calls };
     };
     const isSymbol = (method, params) => method === 'eth_call' && params[0].data === SELECTOR_SYMBOL;
-    const json = body => refuse(200, 'OK', JSON.stringify({ jsonrpc: '2.0', id: 1, ...body }));
+    const json = body => httpReply(200, 'OK', JSON.stringify({ jsonrpc: '2.0', id: 1, ...body }));
     const hang = init => new Promise((resolve, reject) => {
       init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
     });
     const FAILED = { errors: 1, warnings: 0, skippedChains: [] };
     const SKIPPED = { errors: 0, warnings: 1, skippedChains: [206] };
 
-    // Review finding A: name() answers correctly in all of these, and must not make them a pass.
+    // A valid name() cannot stand in for symbol() in these cases.
     for (const [what, reply, testnet] of [
       ['times out', hang, SKIPPED],
-      ['gets a lasting 503', refuse(503, 'Service Unavailable'), SKIPPED],
-      ['gets an HTML page', refuse(200, 'OK', '<html>busy</html>'), SKIPPED],
-      ['gets a 403', refuse(403, 'Forbidden'), FAILED],
+      ['gets a lasting 503', httpReply(503, 'Service Unavailable'), SKIPPED],
+      ['gets an HTML page', httpReply(200, 'OK', '<html>busy</html>'), SKIPPED],
+      ['gets a 403', httpReply(403, 'Forbidden'), FAILED],
       ['gets no result', json({}), FAILED],
       ['gets a null result', json({ result: null }), FAILED],
       ['gets a result that is not hex', json({ result: 'T' }), FAILED],
@@ -953,7 +945,7 @@ describe('on-chain validator', () => {
       const word = n => n.toString(16).padStart(64, '0');
       for (const [reply, warning] of [
         [rpcError(3, 'execution reverted'), 'symbol() failed on chain'],
-        [refuse(500, 'Internal Server Error', JSON.stringify({ error: { code: -32000, message: 'execution reverted' } })), 'symbol() failed on chain'],
+        [httpReply(500, 'Internal Server Error', JSON.stringify({ error: { code: -32000, message: 'execution reverted' } })), 'symbol() failed on chain'],
         [json({ result: '0x' }), 'symbol() returned nothing (0x)'],
         [json({ result: `0x${word(32)}${word(0)}` }), 'symbol() returned an empty string'],
       ]) {
@@ -966,15 +958,15 @@ describe('on-chain validator', () => {
       }
     });
 
-    // Review finding B: what each reply to the probe means, with the number of requests made.
+    // Count the initial probe as well as any retries.
     for (const [what, reply, calls, testnet, says] of [
-      ['a 403', refuse(403, 'Forbidden'), 1, FAILED, 'HTTP 403'],
-      ['a 404 HTML page', refuse(404, 'Not Found', '<html></html>'), 1, FAILED, 'HTTP 404'],
-      ['a 500', refuse(500, 'Internal Server Error'), 4, SKIPPED, 'HTTP 500'],
-      ['an HTML page', refuse(200, 'OK', '<html></html>'), 4, SKIPPED, 'response is not JSON'],
-      ['an empty body', refuse(200, 'OK'), 4, SKIPPED, 'response is not JSON'],
-      ['a refusal in the body of a 503', refuse(503, 'x', JSON.stringify({ error: { code: -32601, message: 'no such method' } })), 1, FAILED, 'JSON-RPC error -32601: no such method'],
-      ['a rate limit in the body of a 400', refuse(400, 'x', JSON.stringify({ error: { code: -32005, message: 'limit' } })), 4, FAILED, 'still rate-limited after the retries'],
+      ['a 403', httpReply(403, 'Forbidden'), 1, FAILED, 'HTTP 403'],
+      ['a 404 HTML page', httpReply(404, 'Not Found', '<html></html>'), 1, FAILED, 'HTTP 404'],
+      ['a 500', httpReply(500, 'Internal Server Error'), 4, SKIPPED, 'HTTP 500'],
+      ['an HTML page', httpReply(200, 'OK', '<html></html>'), 4, SKIPPED, 'response is not JSON'],
+      ['an empty body', httpReply(200, 'OK'), 4, SKIPPED, 'response is not JSON'],
+      ['a refusal in the body of a 503', httpReply(503, 'x', JSON.stringify({ error: { code: -32601, message: 'no such method' } })), 1, FAILED, 'JSON-RPC error -32601: no such method'],
+      ['a rate limit in the body of a 400', httpReply(400, 'x', JSON.stringify({ error: { code: -32005, message: 'limit' } })), 4, FAILED, 'still rate-limited after the retries'],
     ]) {
       it(`reads ${what} the same way on both chains, and tolerates it only as a testnet outage`, async () => {
         for (const [chainId, expected] of [[207, FAILED], [206, testnet]]) {
@@ -986,7 +978,7 @@ describe('on-chain validator', () => {
       });
     }
 
-    it('takes "rate limit" and "too many requests" anywhere in a message, but not other limits or numbers (review finding C)', async () => {
+    it('takes "rate limit" and "too many requests" anywhere in a message, but not other limits or numbers', async () => {
       for (const [code, message, limited] of [
         [-32000, 'Rate limit exceeded, please try again later', true],
         [-32029, 'Too many requests, please slow down', true],
@@ -1002,8 +994,8 @@ describe('on-chain validator', () => {
       }
     });
 
-    it('says that an RPC failure is not an error in the registry, and to re-run (review finding D)', async () => {
-      for (const reply of [refuse(429, 'Too Many Requests'), rpcError(-32603, 'Internal error'), refuse(503, 'x')]) {
+    it('says that an RPC failure is not an error in the registry, and to re-run', async () => {
+      for (const reply of [httpReply(429, 'Too Many Requests'), rpcError(-32603, 'Internal error'), httpReply(503, 'x')]) {
         for (const failing of ['eth_chainId', 'eth_getCode']) {
           const { r, output } = await runWith(207, method => method === failing && reply);
           expect(r).to.deep.equal(FAILED);
@@ -1014,7 +1006,7 @@ describe('on-chain validator', () => {
       expect(wrong.output).to.include('misconfigured').and.not.include('not an error in the registry');
     });
 
-    it('takes only a failed eth_call for a failed execution (review finding F)', async () => {
+    it('takes only a failed eth_call for a failed execution', async () => {
       for (const failing of ['eth_chainId', 'eth_getCode', 'eth_getStorageAt']) {
         const { r, output } = await runWith(206, method => method === failing && rpcError(3, 'execution reverted'));
         expect(r, failing).to.deep.equal(FAILED);
@@ -1023,11 +1015,11 @@ describe('on-chain validator', () => {
     });
 
     const three = chainId => ({
-      tokens: ['T', 'U'].map((symbol, i) => ({ ...testnetToken, chainId, symbol, name: symbol, address: `0x${String(i + 1).repeat(40)}`, codeHash: hashOf('0x6001') })),
-      contracts: [{ projectSlug: 'demo', contract: { name: 'C', address: `0x${'3'.repeat(40)}`, chainId, codeHash: hashOf('0x6001') } }],
+      tokens: ['T', 'U'].map((symbol, i) => ({ ...testnetToken, chainId, symbol, name: symbol, address: `0x${String(i + 1).repeat(40)}`, codeHash: keccak256('0x6001') })),
+      contracts: [{ projectSlug: 'demo', contract: { name: 'C', address: `0x${'3'.repeat(40)}`, chainId, codeHash: keccak256('0x6001') } }],
     });
 
-    it('warns, naming the entries not checked, when testnet stops answering partway (review finding G)', async () => {
+    it('warns, naming the entries not checked, when testnet stops answering partway', async () => {
       const drop = () => { throw new Error('ECONNRESET'); };
       const failing = (method, params) => method === 'eth_getCode' && params[0] === `0x${'2'.repeat(40)}` && drop;
       const lines = [];
@@ -1040,23 +1032,23 @@ describe('on-chain validator', () => {
       expect(strict.r).to.deep.equal(FAILED);
     });
 
-    it('stops a chain at its first lasting rate limit, and says how many entries were not checked (review finding H)', async () => {
+    it('stops a chain at its first lasting rate limit, and says how many entries were not checked', async () => {
       for (const chainId of [206, 207]) {
-        const { r, output, calls } = await runWith(chainId, method => method === 'eth_getCode' && refuse(429, 'Too Many Requests'), three(chainId));
+        const { r, output, calls } = await runWith(chainId, method => method === 'eth_getCode' && httpReply(429, 'Too Many Requests'), three(chainId));
         expect(r, output).to.deep.equal(FAILED);
         expect(calls).to.equal(4);
         expect(output).to.include(`Chain ${chainId} RPC still rate-limited after the retries, 3 of 3 entries not checked (T, U, demo/C)`);
       }
     });
 
-    it('retries a dropped connection or a timeout, then checks every entry (review finding L)', async () => {
+    it('retries a dropped connection or a timeout, then checks every entry', async () => {
       const drop = () => { throw new Error('ECONNRESET'); };
       for (const chainId of [206, 207]) {
         for (const [reply, reason] of [[drop, 'ECONNRESET'], [hang, 'eth_getCode timed out after 50ms']]) {
           for (const wrong of [false, true]) {
             const rows = three(chainId);
             // An error after the drop must still be found.
-            if (wrong) rows.contracts[0].contract.codeHash = hashOf('0x6002');
+            if (wrong) rows.contracts[0].contract.codeHash = keccak256('0x6002');
             let drops = 0;
             const { r, output, retries } = await runWith(chainId, (method, params) => method === 'eth_getCode' && params[0] === rows.tokens[1].address && drops++ === 0 && reply, { ...rows, extra: { timeoutMs: 50 } });
             expect(r, output).to.deep.equal({ errors: wrong ? 1 : 0, warnings: 0, skippedChains: [] });
@@ -1076,7 +1068,7 @@ describe('on-chain validator', () => {
       for (const line of retries) expect(line).to.include('connect failed').and.not.include(key);
     });
 
-    it('fails when an outage leaves unread a row the change being checked adds or edits (review finding N)', async () => {
+    it('fails when an outage leaves unread a row the change being checked adds or edits', async () => {
       const down = method => method === 'eth_chainId' && (() => { throw new Error('ECONNREFUSED'); });
       const rows = three(206);
       const isNew = key => key === `206 demo/C 0x${'3'.repeat(40)}`;
@@ -1091,14 +1083,14 @@ describe('on-chain validator', () => {
       expect(read.r).to.deep.equal(SKIPPED);
     });
 
-    it('follows Retry-After up to 30 seconds, and backs off without it (review findings I and Q)', async () => {
+    it('follows Retry-After up to 30 seconds, and backs off without it', async () => {
       const base = DEFAULT_RETRY_BASE_MS;
       for (const [retryAfter, expected] of [
         ['12', [12_000, 12_000, 12_000]],
         ['600', [30_000, 30_000, 30_000]],
         [null, [base, 2 * base, 4 * base]],
       ]) {
-        const reply = { ...refuse(429, 'Too Many Requests'), headers: { get: () => retryAfter } };
+        const reply = { ...httpReply(429, 'Too Many Requests'), headers: { get: () => retryAfter } };
         let r;
         const waits = await recordWaits(async () => { ({ r } = await runWith(207, method => method === 'eth_chainId' && reply)); });
         expect(r).to.deep.equal(FAILED);
@@ -1106,7 +1098,7 @@ describe('on-chain validator', () => {
       }
     });
 
-    it('reports a token accepted on name() alone as not fully checked (review finding R)', async () => {
+    it('reports a token accepted on name() alone as not fully checked', async () => {
       const lines = [];
       const { r } = await runWith(207, (m, p) => isSymbol(m, p) && rpcError(3, 'execution reverted'), { extra: { unchecked: l => lines.push(l) } });
       expect(r).to.deep.equal({ errors: 0, warnings: 1, skippedChains: [] });
@@ -1117,7 +1109,7 @@ describe('on-chain validator', () => {
       const wrong = await runWith(207, () => false, { account: { name: 'Other' } });
       expect(wrong.r).to.deep.equal(FAILED);
       expect(wrong.output).to.include('on-chain name "Other" != declared "T"').and.not.include('✓');
-      const unread = await runWith(207, (m, p) => m === 'eth_call' && p[0].data === SELECTOR_NAME && refuse(429, 'Too Many Requests'));
+      const unread = await runWith(207, (m, p) => m === 'eth_call' && p[0].data === SELECTOR_NAME && httpReply(429, 'Too Many Requests'));
       expect(unread.r).to.deep.equal(FAILED);
     });
 
@@ -1131,7 +1123,7 @@ describe('on-chain validator', () => {
     it('accepts the " (Legacy)" label on VIN only, and no other difference in a name (issue #197)', async () => {
       const VIN = '0x6109835364EdA2c43CaA8981681e75782C13566C';
       const check = (listed, onChain, address = VIN, chainId = 207) => runWith(chainId, () => false, {
-        tokens: [{ ...testnetToken, chainId, address, codeHash: hashOf('0x6001'), name: listed }],
+        tokens: [{ ...testnetToken, chainId, address, codeHash: keccak256('0x6001'), name: listed }],
         account: { name: onChain },
       });
       for (const listed of ['VINUHUB (Legacy)', 'VINUHUB']) {
@@ -1155,7 +1147,7 @@ describe('on-chain validator', () => {
       }
     });
 
-    it('rejects a retry setting that is not a whole number (review finding H)', () => {
+    it('rejects a retry setting that is not a whole number', () => {
       const load = env => spawnSync(process.execPath, ['-e', `require(${JSON.stringify(path.join(__dirname, '../../scripts/validators/onchain-validator'))})`], { env: { ...process.env, ...env }, encoding: 'utf8' });
       for (const name of ['ONCHAIN_RPC_MAX_RETRIES', 'ONCHAIN_RPC_RETRY_BASE_MS']) {
         for (const value of ['three', '-1', '1.5']) {
@@ -1167,7 +1159,7 @@ describe('on-chain validator', () => {
       }
     }).timeout(60_000);
 
-    it('waits 250 ms before the first retry when no delay is set (review finding V)', () => {
+    it('waits 250 ms before the first retry when no delay is set', () => {
       const env = { ...process.env };
       delete env.ONCHAIN_RPC_RETRY_BASE_MS; // tests/helpers/retries.js sets it
       const run = spawnSync(process.execPath, ['-p', `require(${JSON.stringify(path.join(__dirname, '../../scripts/validators/onchain-validator'))}).DEFAULT_RETRY_BASE_MS`], { env, encoding: 'utf8' });
@@ -1182,10 +1174,9 @@ describe('on-chain validator', () => {
     });
   });
 
-  // -------------------------------------------------------------------------
   describe('transient HTTP retry/backoff', () => {
     const addr = '0x3333333333333333333333333333333333333333';
-    const contract = { name: 'Proxy', address: addr, chainId: 207, codeHash: hashOf('0x6001') };
+    const contract = { name: 'Proxy', address: addr, chainId: 207, codeHash: keccak256('0x6001') };
 
     it('retries HTTP 429 on eth_getStorageAt and succeeds', async () => {
       const base = makeFetch({ chainId: 207, accounts: { [addr]: { code: '0x6001' } } });
@@ -1193,13 +1184,7 @@ describe('on-chain validator', () => {
       const fetchImpl = async (url, init) => {
         const req = JSON.parse(init.body);
         if (req.method === 'eth_getStorageAt' && ++storageCalls <= 2) {
-          return {
-            ok: false,
-            status: 429,
-            statusText: 'Too Many Requests',
-            headers: { get: (k) => (k.toLowerCase() === 'retry-after' ? '0' : null) },
-            text: async () => 'rate limited',
-          };
+          return httpReply(429, 'Too Many Requests', 'rate limited');
         }
         return base(url, init);
       };
@@ -1219,13 +1204,7 @@ describe('on-chain validator', () => {
         const req = JSON.parse(init.body);
         if (req.method === 'eth_getStorageAt') {
           storageCalls++;
-          return {
-            ok: false,
-            status: 429,
-            statusText: 'Too Many Requests',
-            headers: { get: (k) => (k.toLowerCase() === 'retry-after' ? '0' : null) },
-            text: async () => 'rate limited',
-          };
+          return httpReply(429, 'Too Many Requests', 'rate limited');
         }
         return base(url, init);
       };
@@ -1240,7 +1219,7 @@ describe('on-chain validator', () => {
   });
 });
 
-// The one EIP-1967 slot parser (Neon substitute R6, Opus R7 1 on #131): only an all-zero 32-byte
+// The one EIP-1967 slot parser: only an all-zero 32-byte
 // slot is "not a proxy"; anything that is not 32 bytes with the upper 12 zero and a hex address
 // in the low 20 throws, including an empty or missing answer.
 describe('parseEip1967Slot', () => {

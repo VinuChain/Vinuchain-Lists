@@ -27,54 +27,18 @@ function getContract(info, name) {
   return info.contracts.find((entry) => entry.name === name && entry.chainId === 206);
 }
 
-function hasPayableStakeFor(abi) {
+function hasFunction(abi, name, stateMutability, inputTypes) {
   return abi.some(
     (entry) =>
       entry.type === "function" &&
-      entry.name === "stakeFor" &&
-      entry.stateMutability === "payable" &&
-      entry.inputs?.length === 1 &&
-      entry.inputs[0]?.type === "address",
-  );
-}
-
-function hasUnstakeFor(abi) {
-  return abi.some(
-    (entry) =>
-      entry.type === "function" &&
-      entry.name === "unstakeFor" &&
-      entry.stateMutability === "nonpayable" &&
-      entry.inputs?.length === 2 &&
-      entry.inputs[0]?.type === "address" &&
-      entry.inputs[1]?.type === "uint256",
-  );
-}
-
-function hasGetFundedStake(abi) {
-  return abi.some(
-    (entry) =>
-      entry.type === "function" &&
-      entry.name === "getFundedStake" &&
-      entry.stateMutability === "view" &&
-      entry.inputs?.length === 2 &&
-      entry.inputs[0]?.type === "address" &&
-      entry.inputs[1]?.type === "address",
-  );
-}
-
-function hasGetExternallyFundedStake(abi) {
-  return abi.some(
-    (entry) =>
-      entry.type === "function" &&
-      entry.name === "getExternallyFundedStake" &&
-      entry.stateMutability === "view" &&
-      entry.inputs?.length === 1 &&
-      entry.inputs[0]?.type === "address",
+      entry.name === name &&
+      entry.stateMutability === stateMutability &&
+      entry.inputs.map((input) => input.type).join() === inputTypes.join(),
   );
 }
 
 // The deployed implementation's full surface, from the solc 0.8.19 compile that reproduces its
-// runtime code: any substitution, not just a change in count, fails (Codex review of #131, 9).
+// runtime code: any substitution, not just a change in count, fails.
 const DEPLOYED_FUNCTIONS = [
   "MAX_FEE_REFUND_BLOCK_COUNT()", "MAX_HOLD_TIME()", "MAX_MIN_STAKE()", "MAX_QUOTA_FACTOR()",
   "MIN_FEE_REFUND_BLOCK_COUNT()", "MIN_HOLD_TIME()", "MIN_MIN_STAKE()", "MIN_QUOTA_FACTOR()",
@@ -125,10 +89,6 @@ describe("VinuChain quota registry receiver metadata", () => {
     expect(quota.description).to.include("Historical verified pre-PaybackV2");
     expect(signatures(abi, "function")).to.deep.equal([...DEPLOYED_FUNCTIONS].sort());
     expect(signatures(abi, "event")).to.deep.equal([...DEPLOYED_EVENTS].sort());
-    expect(hasPayableStakeFor(abi)).to.equal(false);
-    expect(hasUnstakeFor(abi)).to.equal(false);
-    expect(hasGetFundedStake(abi)).to.equal(false);
-    expect(hasGetExternallyFundedStake(abi)).to.equal(false);
     expect(source).to.include("pragma solidity 0.8.19;");
     expect(source).to.include(
       "contract QuotaContract is Initializable, OwnableUpgradeable",
@@ -139,12 +99,11 @@ describe("VinuChain quota registry receiver metadata", () => {
     expect(source).to.not.include("getExternallyFundedStake");
     expect(source).to.not.include("getWithdrawalRequestDelegator");
 
-    // Both getters on both generations: V2 has getWithdrawalRequestDelegator and, like the
-    // legacy implementation, no getExternallyFundedStake.
+    // V2 has getWithdrawalRequestDelegator but, like this implementation, no
+    // getExternallyFundedStake.
     const v2 = readJson("contracts/vinuchain/QuotaContractV2_abi.json");
-    expect(signatures(abi, "function")).to.not.include("getWithdrawalRequestDelegator(address,uint256)");
     expect(signatures(v2, "function")).to.include("getWithdrawalRequestDelegator(address,uint256)");
-    expect(hasGetExternallyFundedStake(v2)).to.equal(false);
+    expect(signatures(v2, "function")).to.not.include("getExternallyFundedStake(address)");
 
     expect(getContract(info, "QuotaContractReceiverImplementation")).to.equal(
       undefined,
@@ -181,16 +140,16 @@ describe("VinuChain quota registry receiver metadata", () => {
     const supersededAbi = readJson(
       "contracts/vinuchain/QuotaContractV2Legacy202605_abi.json",
     );
-    expect(hasUnstakeFor(supersededAbi)).to.equal(false);
-    expect(hasGetFundedStake(supersededAbi)).to.equal(false);
+    expect(hasFunction(supersededAbi, "unstakeFor", "nonpayable", ["address", "uint256"])).to.equal(false);
+    expect(hasFunction(supersededAbi, "getFundedStake", "view", ["address", "address"])).to.equal(false);
     expect(v2).to.exist;
     expect(v2.address).to.equal(CORRECTED_PAYBACK_V2);
     expect(v2.artifact).to.equal("QuotaContractV2");
     expect(v2.description).to.include("Active testnet PaybackV2");
     expect(v2.description).to.include("unstakeFor(address,uint256)");
-    expect(hasPayableStakeFor(v2Abi)).to.equal(true);
-    expect(hasUnstakeFor(v2Abi)).to.equal(true);
-    expect(hasGetFundedStake(v2Abi)).to.equal(true);
+    expect(hasFunction(v2Abi, "stakeFor", "payable", ["address"])).to.equal(true);
+    expect(hasFunction(v2Abi, "unstakeFor", "nonpayable", ["address", "uint256"])).to.equal(true);
+    expect(hasFunction(v2Abi, "getFundedStake", "view", ["address", "address"])).to.equal(true);
     expect(v2Source).to.include(
       "function unstakeFor(address delegator, uint256 amount)",
     );

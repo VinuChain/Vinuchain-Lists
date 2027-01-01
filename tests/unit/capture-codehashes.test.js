@@ -11,7 +11,16 @@ const { keccak256 } = require('ethers');
 const { readImplAddr, rpcFailureTolerated } = require('../../scripts/capture-codehashes');
 const { resolveCheckedRpc, runOnchainChecks } = require('../../scripts/validators/onchain-validator');
 
-describe('capture-codehashes RPC tolerance (Opus review of #131, R2 1)', () => {
+const rejection = async promise => {
+  try {
+    await promise;
+  } catch (e) {
+    return e;
+  }
+  throw new Error('expected a rejection');
+};
+
+describe('capture-codehashes RPC tolerance', () => {
   const ENV = 'VINUCHAIN_TESTNET_RPC_URL';
   let saved;
   beforeEach(() => { saved = process.env[ENV]; });
@@ -31,12 +40,7 @@ describe('capture-codehashes RPC tolerance (Opus review of #131, R2 1)', () => {
   };
   const failureFor = async list => {
     process.env[ENV] = list;
-    try {
-      await resolveCheckedRpc(206, fetchImpl, 1000);
-    } catch (e) {
-      return e;
-    }
-    throw new Error(`expected ${list} to fail`);
+    return rejection(resolveCheckedRpc(206, fetchImpl, 1000));
   };
 
   it('keeps the RPC URL out of every error, also when the node repeats the request path', async () => {
@@ -103,20 +107,11 @@ describe('capture-codehashes RPC tolerance (Opus review of #131, R2 1)', () => {
   });
 });
 
-// The capture script reads the implementation slot with the live checks' parser (Neon substitute
-// review of #131, R6): a malformed answer throws, and main() skips capturing that entry's
-// implCodeHash (its codeHash is still captured).
+// The capture script reads the implementation slot with the live checks' parser: a malformed answer
+// throws, and main() skips capturing that entry's implCodeHash (its codeHash is still captured).
 describe('capture-codehashes implementation slot', () => {
   const IMPL = '5555555555555555555555555555555555555555';
   const answering = result => async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) });
-  const rejection = async promise => {
-    try {
-      await promise;
-    } catch (e) {
-      return e;
-    }
-    throw new Error('expected a rejection');
-  };
 
   it('returns the address for a well-formed slot and null for an all-zero slot', async () => {
     expect(await readImplAddr('http://rpc', '0x' + '4'.repeat(40), answering('0x' + IMPL.padStart(64, '0')), 1000)).to.equal('0x' + IMPL);

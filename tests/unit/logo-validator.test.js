@@ -7,6 +7,7 @@ const {
   findLogoFile,
   validateMagicBytes,
 } = require('../../scripts/validators/logo-validator');
+const { loadRegistry, ROOT } = require('../../scripts/package/load-registry');
 
 describe('Logo Validator', () => {
   let tempDir;
@@ -79,8 +80,12 @@ describe('Logo Validator', () => {
       expect(result.found).to.be.false;
     });
 
+    it('should ignore an image whose name only starts with the address', () => {
+      writeImage(path.join(tempDir, `${testAddress}-dark.png`), PNG);
+      expect(findLogoFile(tempDir, testAddress).found).to.be.false;
+    });
+
     it('should prefer PNG over other formats when multiple exist', () => {
-      // PNG is first in ALLOWED_EXTENSIONS, so it should be found first
       writeImage(path.join(tempDir, `${testAddress}.png`), PNG);
       writeImage(path.join(tempDir, `${testAddress}.jpg`), JPEG);
 
@@ -88,6 +93,16 @@ describe('Logo Validator', () => {
       expect(result.found).to.be.true;
       expect(result.extension).to.equal('.png');
     });
+  });
+
+  it('is the lookup the package uses, so it exports only a logo that was checked', () => {
+    for (const dir of ['tokens', 'registry', 'labels']) {
+      fs.cpSync(path.join(ROOT, dir), path.join(tempDir, dir), { recursive: true });
+    }
+    fs.mkdirSync(path.join(tempDir, 'contracts'));
+    const { address, logoPath } = loadRegistry(ROOT).tokens.find(token => token.logoPath);
+    writeImage(path.join(tempDir, 'tokens', address, `${address}-dark.png`), PNG);
+    expect(loadRegistry(tempDir).tokens.find(token => token.address === address).logoPath).to.equal(logoPath);
   });
 
   describe('validateMagicBytes', () => {
@@ -129,8 +144,7 @@ describe('Logo Validator', () => {
     });
 
     it('should reject unrecognized format', () => {
-      const randomBuffer = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-      const result = validateMagicBytes(randomBuffer, '.png');
+      const result = validateMagicBytes(Buffer.alloc(12), '.png');
       expect(result.valid).to.be.false;
       expect(result.error).to.include('Unrecognized');
     });
@@ -139,7 +153,7 @@ describe('Logo Validator', () => {
   describe('validateLogo', () => {
     it('should pass for valid PNG logo', () => {
       const logoPath = path.join(tempDir, `${testAddress}.png`);
-      writeImage(logoPath, PNG, 50); // 50KB
+      writeImage(logoPath, PNG, 50);
 
       const result = validateLogo(tempDir, testAddress, 'TEST');
       expect(result.valid).to.be.true;
@@ -177,7 +191,6 @@ describe('Logo Validator', () => {
 
     it('should fail when file content does not match extension', () => {
       const logoPath = path.join(tempDir, `${testAddress}.png`);
-      // Write JPEG content but with .png extension
       writeImage(logoPath, JPEG, 10);
 
       const result = validateLogo(tempDir, testAddress, 'TEST');

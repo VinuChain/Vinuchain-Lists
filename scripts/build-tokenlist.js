@@ -3,7 +3,7 @@
 /**
  * Builds a Uniswap-tokenlist-compatible artifact from the token registry so
  * consumers can pin an immutable, versioned file (attached to a GitHub Release)
- * instead of reading a moving `main` (AUD-07).
+ * instead of reading a moving `main`.
  *
  * Output is deterministic: tokens are sorted by (chainId, address) and the
  * version is derived from the release tag when REF is a v-tag (falling back

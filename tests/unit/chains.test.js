@@ -362,7 +362,7 @@ globalThis.fetch = async (url, init) => {
       expect(new Set(seen.map(s => s.init.signal)).size).to.equal(seen.length);
     });
 
-    it('logs each retry, as the RPC checks do (review finding J)', async () => {
+    it('logs each retry, as the RPC checks do', async () => {
       const { retries } = await run(fakeFetch({
         [`${T}/`]: [[429, '', undefined, '0'], [200, '<html></html>']],
         [`${T}/api/v2/stats`]: [new Error('ECONNRESET'), [502, ''], [200, '{}']],
@@ -374,7 +374,7 @@ globalThis.fetch = async (url, init) => {
       ]);
     });
 
-    it('fails when an outage leaves unread a testnet URL the change being checked adds (review finding N)', async () => {
+    it('fails when an outage leaves unread a testnet URL the change being checked adds', async () => {
       const { fetchImpl } = fakeFetch({ [`${T}/`]: [503, ''], [`${T}/api/v2/stats`]: new Error('ECONNREFUSED') });
       const { errors, warnings } = await run(fetchImpl, { isNew: key => key === `206 ${T}/api/v2 ` });
       expect(errors).to.deep.equal([`chain 206 explorer ${T}/api/v2/stats: unreachable: ECONNREFUSED. If the URL is right, this is not an error in the registry: re-run the check.`]);

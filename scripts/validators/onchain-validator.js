@@ -1,66 +1,24 @@
-#!/usr/bin/env node
-
 /**
- * On-chain cross-check validator (addresses AUD-01 technical half).
+ * Check each entry on its declared chain after verifying the RPC chain ID.
+ * The address must have code. A missing codeHash produces a warning. A supplied
+ * pin must match the keccak256 hash of the deployed runtime bytecode.
  *
- * Schema + checksum validation proves an entry is well-formed and that the
- * address is a real, correctly-checksummed address — but NOT that the address
- * actually hosts the contract it claims to. A deliberately-substituted but
- * correctly-checksummed address of an attacker's own contract passes every
- * off-chain check. This module closes that gap by asserting, against the live
- * chain the entry declares:
+ * Tokens from the same factory can share bytecode. Check decimals() and compare
+ * each available symbol() and name() with the listing, allowing the specific name
+ * mapping in LABELLED_NAMES. One missing string leaves the check incomplete and
+ * produces a warning. Two missing strings fail the entry even if codeHash matches.
  *
- *   - the address has code (`eth_getCode !== '0x'`);
- *   - for ERC-20 tokens, `decimals()` matches the JSON decimals (hard);
- *   - for ERC-20 tokens, `symbol()` matches the JSON symbol (hard when the
- *     on-chain symbol decodes cleanly; see below for the fail-closed rule).
+ * A proxy can change its implementation without changing its own code. Read the
+ * EIP-1967 implementation slot for every entry that reaches the proxy check.
+ * A nonzero slot requires a matching implCodeHash. A zero slot forbids that pin.
  *
- * Bytecode-type pinning with `codeHash`: an entry MAY carry a `codeHash` =
- * keccak256 of the deployed runtime bytecode (eth_getCode result). When
- * present, the validator fetches the live code, hashes it, and HARD-ERRORS on
- * any mismatch — this detects a substituted address whose bytecode differs from
- * the expected contract type.
- *
- * IMPORTANT SCOPE OF `codeHash`: keccak256(runtime bytecode) pins the
- * contract's *type* (i.e. "this is the right bytecode"), not a unique
- * *instance*. Multiple distinct token contracts can share the same runtime
- * bytecode (e.g. BTC@VinuChain, USDT@VinuChain, ETH@VinuChain are all
- * deployed from the same bridged-token factory and share one codeHash).
- * A codeHash match therefore proves "the expected contract bytecode is
- * deployed here" but cannot by itself distinguish which of several
- * identically-bytecoded instances is present.
- *
- * Because of this, ERC-20 tokens ALWAYS require a cleanly-decoded symbol()
- * match to establish per-instance identity — codeHash alone is not sufficient
- * for tokens. name() must match too (see LABELLED_NAMES for the one exception).
- * A token with a value for only one of them (the other fails on chain, such as a
- * revert, or returns nothing) is accepted on that one, with a warning, and reported
- * as not fully checked. A token with a value for neither is a HARD ERROR even when
- * a codeHash matches.
- * decimals() remains a hard check throughout.
- *
- * For proxies: for every token and contract entry, the validator reads the
- * EIP-1967 implementation slot (0x360894...) via eth_getStorageAt, whether or not
- * the entry carries an `implCodeHash`. A non-zero slot requires the pin, and the
- * implementation address's bytecode keccak256 must match it; a zero slot rejects
- * a pin. This adds per-instance depth for
- * contracts that have no symbol/name but delegate to a unique implementation.
- *
- * It reuses the chain-ID-guard + RPC-health-probe pattern from
- * scripts/update-vns-oracle.js: an endpoint is only trusted after its
- * eth_chainId matches the expected chainId, so a mis-set RPC env var pointing
- * at an unrelated chain fails fast instead of producing bogus "no code" errors.
- *
- * A chain's checks stop at its first RPC failure that outlasts the retries, because every
- * later read would wait through the same retries. The entries left unread are named. For
- * testnet (206) an outage, at the start or partway, is a loud warning rather than an error,
- * because the public testnet RPC reboots. An RPC still rate-limited after the retries (HTTP
- * 429, or a JSON-RPC rate-limit error), or refusing with any other JSON-RPC error or an HTTP
- * 4xx, is up, not down, so that fails the run on either chain. So does any mainnet (207)
- * failure. A failed execution, such as a revert, is the contract's answer, not an RPC failure.
+ * An RPC failure that outlasts retries stops checks for that chain and names the
+ * unread entries. A testnet outage normally produces a warning. Strict mode or
+ * a changed entry left unread makes it an error. A probe that fails because of
+ * a wrong chain, persistent rate limit or refusal fails the run on either network.
+ * A failed execution is a contract response.
  */
 
-const path = require('path');
 const { keccak256 } = require('ethers');
 
 const {
@@ -71,8 +29,7 @@ const {
 const { rpcOrigin, hideRpcUrl, hideRpcUrlInError } = require('../utils/rpc-origin');
 const { rowKey } = require('../utils/registry-rows');
 
-// ERC-20 read selectors (computed once; avoids pulling a full ABI/ethers
-// Interface just for the constant 4-byte selectors).
+// ERC-20 read selectors (hard-coded, so no ABI is needed for three constants).
 const SELECTOR_DECIMALS = '0x313ce567'; // decimals()
 const SELECTOR_SYMBOL = '0x95d89b41';   // symbol()
 const SELECTOR_NAME = '0x06fdde03';     // name()
@@ -84,10 +41,6 @@ const LABELLED_NAMES = new Map([
   ['207 0x6109835364eda2c43caa8981681e75782c13566c', { onChain: 'VINUHUB', listed: 'VINUHUB (Legacy)' }],
 ]);
 
-// EIP-1967 transparent/UUPS proxy implementation slot. It is read via
-// eth_getStorageAt for every entry: a non-zero slot locates the implementation,
-// whose bytecode hash must match the entry's required `implCodeHash`; a zero slot
-// means the entry must not carry one.
 const EIP1967_IMPL_SLOT =
   '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 
@@ -244,8 +197,7 @@ async function rawJsonRpc(url, method, params, fetchImpl, timeoutMs) {
     }
     const message = error ? `${method} ${reason}: ${error.message ?? (typeof error === 'string' ? error : '')}`
       : reason.startsWith('HTTP') ? `${reason} ${response.statusText ?? ''}` : `${method}: ${reason}`;
-    // Every failure here but a failed execution is the RPC's, not the registry's: tag it so a
-    // caller can tell an outage from a mismatch (Codex review of #131, R2 1 and 3).
+    // The caller distinguishes execution errors, rate limits and refusals from outages.
     const err = Object.assign(failure || new Error(message.trim()), {
       rpcFailure: kind !== 'execution', rateLimited: kind === 'rateLimit', refused: kind === 'refusal',
     });
@@ -324,9 +276,8 @@ async function probeEndpoint(url, expectedChainId, fetchImpl, timeoutMs) {
  * Resolve a healthy, chain-ID-verified RPC URL for a chain, walking the
  * configured fallback list. Throws with all failure reasons if none pass, and
  * also when an endpoint tried before the healthy one answered another chain's
- * ID or a malformed value: a misconfigured list must not pass because a later fallback is healthy
- * (Neon substitute review of #131, 4). Fallbacks after the healthy endpoint
- * are not probed.
+ * ID or a malformed value: a misconfigured list must not pass because a later fallback is healthy.
+ * Fallbacks after the healthy endpoint are not probed.
  */
 async function resolveCheckedRpc(chainId, fetchImpl, timeoutMs) {
   const urls = rpcUrlsForChain(chainId);
@@ -388,8 +339,7 @@ const EIP1967_SLOT_VALUE = /^0x0{24}[0-9a-fA-F]{40}$/;
  * implementation address (lowercase `0x`-prefixed, 42 chars), or null when the slot is all
  * zero (not a proxy). Anything else that is not exactly 32 bytes with the upper 12 zero (short,
  * non-hex, or dirty high bytes) throws: it is malformed data, not a reason to read only its low
- * 20 bytes (Neon substitute review of #131, R6). The error is not an RPC failure, so the live
- * checks record it as an error on the row.
+ * 20 bytes. The error is not an RPC failure, so the live checks record it as an error on the row.
  */
 function parseEip1967Slot(raw) {
   if (raw === '0x' + '0'.repeat(64)) return null;
@@ -409,24 +359,69 @@ async function readEip1967Impl(url, address, fetchImpl, timeoutMs) {
   return parseEip1967Slot(await getStorageAt(url, address, EIP1967_IMPL_SLOT, fetchImpl, timeoutMs));
 }
 
+function checkCodeHash(code, codeHash, label, errors, warnings) {
+  if (!codeHash) {
+    warnings.push(
+      `${label}: no codeHash pin — bytecode type is not pinned. ` +
+      `Capture one with \`npm run capture:codehashes\` to detect contract-type substitution.`
+    );
+    return;
+  }
+
+  const onChainHash = keccak256(code);
+  if (onChainHash.toLowerCase() !== String(codeHash).toLowerCase()) {
+    errors.push(
+      `${label}: on-chain code keccak256 ${onChainHash} != pinned codeHash ${codeHash} ` +
+      `(wrong contract type or stale pin)`
+    );
+  }
+}
+
+async function checkProxy(url, entry, label, fetchImpl, timeoutMs, errors) {
+  let implCode;
+  try {
+    const implAddr = await readEip1967Impl(url, entry.address, fetchImpl, timeoutMs);
+    if (!implAddr) {
+      if (entry.implCodeHash) {
+        errors.push(
+          `${label}: entry declares implCodeHash but on-chain EIP-1967 slot is zero ` +
+          `— implementation cleared or address substituted`
+        );
+      }
+      return;
+    }
+    if (!entry.implCodeHash) {
+      errors.push(
+        `${label}: proxy detected on-chain (EIP-1967 implementation slot → ${implAddr}) ` +
+        `but implCodeHash is not pinned. The proxy shell codeHash cannot cover the ` +
+        `implementation — run \`npm run capture:codehashes\` to pin it.`
+      );
+      return;
+    }
+
+    implCode = await getCode(url, implAddr, fetchImpl, timeoutMs);
+    if (!implCode || implCode === '0x') {
+      errors.push(`${label}: implementation at ${implAddr} has no code`);
+    } else {
+      const implHash = keccak256(implCode);
+      if (implHash.toLowerCase() !== String(entry.implCodeHash).toLowerCase()) {
+        errors.push(
+          `${label}: implementation ${implAddr} code keccak256 ${implHash} ` +
+          `!= pinned implCodeHash ${entry.implCodeHash} ` +
+          `(implementation was upgraded or replaced)`
+        );
+      }
+    }
+  } catch (e) {
+    if (e.rpcFailure) throw e;
+    errors.push(`${label}: EIP-1967 proxy slot check failed: ${e.message}`);
+  }
+  return implCode;
+}
+
 /**
- * Check a single token against its chain. Returns { errors: [], warnings: [] }, the lists given
- * as the last argument if any, so a caller keeps what was found when an RPC failure is thrown.
- * Its `unchecked` list gets a line for a token accepted on only one of symbol() and name().
- *
- * Per-instance identity rule (fail-closed):
- *   Because multiple token contracts can share the same runtime bytecode (e.g.
- *   bridged tokens deployed from the same factory), codeHash alone cannot
- *   distinguish instances. Per-instance identity for ERC-20 tokens therefore
- *   requires at least one cleanly-decoded matching on-chain string: symbol()
- *   and then name(). A mismatch of either is a HARD ERROR. One that fails on
- *   chain or returns nothing is a warning, and the other must match. Neither
- *   giving a value is also a HARD ERROR — there is no instance-level signal and
- *   decimals+code alone are forgeable. An RPC failure reading either is
- *   thrown: a value that was not read must not become a pass.
- *
- *   codeHash (when present) verifies bytecode type and hard-errors on a type
- *   mismatch, but does NOT count as the per-instance identity signal for tokens.
+ * Append to the supplied lists as checks finish so a later RPC failure cannot
+ * discard earlier findings. Record a token accepted on one string in unchecked.
  */
 async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warnings = [], unchecked = [] } = {}) {
   const label = `${token.symbol} (${token.address})`;
@@ -437,27 +432,8 @@ async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warni
     return { errors, warnings };
   }
 
-  // codeHash bytecode-type pin — verifies that the expected contract bytecode
-  // is deployed here (pins type, not instance). A mismatch means the address
-  // hosts a different contract type and is always a hard error. A match does
-  // NOT by itself prove per-instance identity for tokens — instance identity
-  // comes from symbol()/name() below.
-  if (token.codeHash) {
-    const onChainHash = keccak256(code);
-    if (onChainHash.toLowerCase() !== String(token.codeHash).toLowerCase()) {
-      errors.push(
-        `${label}: on-chain code keccak256 ${onChainHash} != pinned codeHash ${token.codeHash} ` +
-        `(wrong contract type or stale pin)`
-      );
-    }
-  } else {
-    warnings.push(
-      `${label}: no codeHash pin — bytecode type is not pinned. ` +
-      `Capture one with \`npm run capture:codehashes\` to detect contract-type substitution.`
-    );
-  }
+  checkCodeHash(code, token.codeHash, label, errors, warnings);
 
-  // decimals() — hard check always
   try {
     const decRaw = await ethCall(url, token.address, SELECTOR_DECIMALS, fetchImpl, timeoutMs);
     const onChainDecimals = parseHexInt(decRaw);
@@ -490,8 +466,6 @@ async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warni
     return value;
   };
 
-  // Per-instance identity: symbol(), then name().
-  // A cleanly-decoded value that MISMATCHES is always a hard error.
   const onChainSymbol = await readString('symbol()', SELECTOR_SYMBOL);
   if (onChainSymbol && onChainSymbol.toUpperCase() !== token.symbol.toUpperCase()) {
     errors.push(
@@ -519,91 +493,19 @@ async function checkToken(url, token, fetchImpl, timeoutMs, { errors = [], warni
     unchecked.push(`${label}: accepted on ${accepted} alone, because ${missing} has no value on chain to compare`);
   }
 
-  // EIP-1967 proxy detection for tokens: always probe the implementation slot
-  // so the on-chain proxy shape — not the JSON — determines whether implCodeHash
-  // is required. This is symmetric with checkContractCode.
-  //
-  //   - slot nonzero + no implCodeHash → HARD ERROR (proxy impl not pinned)
-  //   - slot nonzero + implCodeHash present → verify impl bytecode hash
-  //   - slot zero + implCodeHash present → HARD ERROR (stale/inconsistent pin)
-  //   - slot zero + no implCodeHash → no check needed
-  try {
-    const implAddr = await readEip1967Impl(url, token.address, fetchImpl, timeoutMs);
-    if (implAddr) {
-      // Token IS a proxy on-chain.
-      if (!token.implCodeHash) {
-        errors.push(
-          `${label}: proxy detected on-chain (EIP-1967 implementation slot → ${implAddr}) ` +
-          `but implCodeHash is not pinned. The proxy shell codeHash cannot cover the ` +
-          `implementation — run \`npm run capture:codehashes\` to pin it.`
-        );
-      } else {
-        // implCodeHash present — verify the implementation.
-        const implCode = await getCode(url, implAddr, fetchImpl, timeoutMs);
-        if (!implCode || implCode === '0x') {
-          errors.push(
-            `${label}: implementation at ${implAddr} has no code`
-          );
-        } else {
-          const implHash = keccak256(implCode);
-          if (implHash.toLowerCase() !== String(token.implCodeHash).toLowerCase()) {
-            errors.push(
-              `${label}: implementation ${implAddr} code keccak256 ${implHash} ` +
-              `!= pinned implCodeHash ${token.implCodeHash} ` +
-              `(implementation was upgraded or replaced)`
-            );
-          }
-        }
-      }
-    } else {
-      // Slot is zero — not a proxy. If the entry declares implCodeHash that is
-      // inconsistent: either the implementation was cleared or the address was
-      // substituted. Either case is a hard error.
-      if (token.implCodeHash) {
-        errors.push(
-          `${label}: entry declares implCodeHash but on-chain EIP-1967 slot is zero ` +
-          `— implementation cleared or address substituted`
-        );
-      }
-    }
-  } catch (e) {
-    if (e.rpcFailure) throw e;
-    errors.push(`${label}: EIP-1967 proxy slot check failed: ${e.message}`);
-  }
+  await checkProxy(url, token, label, fetchImpl, timeoutMs, errors);
 
   return { errors, warnings };
 }
 
 /**
- * Check a single contract entry: code must exist on its declared chain.
+ * Return the code and any implementation bytes read here for the package ABI
+ * checks. A second read could see a different implementation after an upgrade.
+ * An address with no code returns only the error and warning lists.
  *
- * codeHash (when present): verifies bytecode type — keccak256(runtime bytecode)
- * pins "the expected contract type is deployed here." A mismatch is a hard
- * error; absent → warning that bytecode type is not pinned. Note: for
- * non-token contracts there is no symbol/name cross-check, so codeHash is the
- * primary type check, but it pins type, not a unique instance.
- *
- * EIP-1967 proxy detection (always): the implementation slot (0x360894...) is
- * probed unconditionally via eth_getStorageAt. If it is nonzero the address IS
- * a proxy on-chain:
- *   - implCodeHash present → fetch impl code, keccak256 it, hard-error on
- *     mismatch (implementation was upgraded or replaced).
- *   - implCodeHash absent  → HARD ERROR: proxy detected but implementation not
- *     pinned. A proxy's codeHash only covers the shell; an unverified
- *     implementation can be swapped without touching the shell hash. This cannot
- *     be bypassed by omitting implCodeHash from the JSON — the chain itself
- *     reports the non-zero slot.
- * If the slot is zero (not a proxy) → implCodeHash must be absent; a declared
- * implCodeHash is a HARD ERROR (implementation cleared or address substituted).
- *
- * Returns { errors: string[], warnings: string[] }.
- *
- * An RPC failure at any read is thrown (tagged `rpcFailure`), not reported as a registry error.
- * Any other exception in the proxy check, such as malformed implementation code, is an error on
- * this row ("EIP-1967 proxy slot check failed"), and the function returns normally. Malformed code
- * at the contract's own address is not caught here: keccak256 throws to the caller. With `errors`
- * or `warnings`, they are pushed into that list as they are found (and it is the returned one), so
- * a caller keeps them even when a later read throws.
+ * Append findings as checks finish. RPC failures propagate to the caller, as
+ * does a failure hashing the code at the contract address. Other exceptions in
+ * the proxy check become errors on this entry so the remaining checks can run.
  */
 async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutMs, { errors = [], warnings = [] } = {}) {
   const label = `${projectSlug}/${contract.name} (${contract.address})`;
@@ -613,72 +515,8 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
     return { errors, warnings };
   }
 
-  // The bytes checked here are returned, so a caller analyses the same code (Neon substitute R4 1).
-  let implCode;
-
-  // Bytecode-type pin (proxy shell or non-proxy contract).
-  if (contract.codeHash) {
-    const onChainHash = keccak256(code);
-    if (onChainHash.toLowerCase() !== String(contract.codeHash).toLowerCase()) {
-      errors.push(
-        `${label}: on-chain code keccak256 ${onChainHash} != pinned codeHash ${contract.codeHash} ` +
-        `(wrong contract type or stale pin)`
-      );
-    }
-  } else {
-    warnings.push(
-      `${label}: no codeHash pin — bytecode type is not pinned. ` +
-      `Capture one with \`npm run capture:codehashes\` to detect contract-type substitution.`
-    );
-  }
-
-  // EIP-1967 proxy detection: always probe the implementation slot so the
-  // on-chain proxy shape — not the JSON — determines whether implCodeHash is
-  // required. An entry without implCodeHash cannot bypass this by simply
-  // omitting the field; the slot value comes from the chain itself.
-  try {
-    const implAddr = await readEip1967Impl(url, contract.address, fetchImpl, timeoutMs);
-    if (implAddr) {
-      // Address IS a proxy on-chain.
-      if (!contract.implCodeHash) {
-        errors.push(
-          `${label}: proxy detected on-chain (EIP-1967 implementation slot → ${implAddr}) ` +
-          `but implCodeHash is not pinned. The proxy shell codeHash cannot cover the ` +
-          `implementation — run \`npm run capture:codehashes\` to pin it.`
-        );
-      } else {
-        // implCodeHash present — verify the implementation.
-        implCode = await getCode(url, implAddr, fetchImpl, timeoutMs);
-        if (!implCode || implCode === '0x') {
-          errors.push(
-            `${label}: implementation at ${implAddr} has no code`
-          );
-        } else {
-          const implHash = keccak256(implCode);
-          if (implHash.toLowerCase() !== String(contract.implCodeHash).toLowerCase()) {
-            errors.push(
-              `${label}: implementation ${implAddr} code keccak256 ${implHash} ` +
-              `!= pinned implCodeHash ${contract.implCodeHash} ` +
-              `(implementation was upgraded or replaced)`
-            );
-          }
-        }
-      }
-    } else {
-      // Slot is zero — not a proxy. If the entry declares implCodeHash that is
-      // inconsistent: either the implementation was cleared or the address was
-      // substituted. Either case is a hard error.
-      if (contract.implCodeHash) {
-        errors.push(
-          `${label}: entry declares implCodeHash but on-chain EIP-1967 slot is zero ` +
-          `— implementation cleared or address substituted`
-        );
-      }
-    }
-  } catch (e) {
-    if (e.rpcFailure) throw e;
-    errors.push(`${label}: EIP-1967 proxy slot check failed: ${e.message}`);
-  }
+  checkCodeHash(code, contract.codeHash, label, errors, warnings);
+  const implCode = await checkProxy(url, contract, label, fetchImpl, timeoutMs, errors);
 
   return { errors, warnings, code, implCode };
 }
@@ -692,11 +530,11 @@ async function checkContractCode(url, contract, projectSlug, fetchImpl, timeoutM
  * @param {Function} [options.fetchImpl] - injectable fetch (defaults to global)
  * @param {number} [options.timeoutMs]
  * @param {boolean} [options.strictTestnet] - if true, 206 RPC outage is fatal
- * @param {Function} [options.log] - logger-like { error, warn, info, success }
+ * @param {Object} [options.log] - Logger with error, warn, info and optional success, or a log fallback.
  * @param {Function} [options.unchecked] - called with each warning about something left unchecked
  * @param {Function} [options.isNew] - whether the change being checked adds or edits a row, by its
  *   `rowKey` (utils/registry-rows.js): an outage that leaves such a row unread is an error
- * @returns {{ errors: number, warnings: number, skippedChains: number[] }}
+ * @returns {Promise<{errors: number, warnings: number, skippedChains: number[]}>}
  */
 async function runOnchainChecks(options) {
   const {
@@ -714,6 +552,10 @@ async function runOnchainChecks(options) {
     throw new Error('global fetch is unavailable; pass options.fetchImpl');
   }
 
+  const logError = log.error || log.log;
+  const logWarning = log.warn || log.log;
+  const logInfo = log.info || log.log;
+  const logSuccess = log.success || logInfo;
   let errors = 0;
   let warnings = 0;
   const skippedChains = [];
@@ -746,13 +588,7 @@ async function runOnchainChecks(options) {
       })),
     ];
     const count = entries.length;
-    // An RPC failure at the probe or partway: the entries from number `from` on were not checked.
-    // Tolerance is for testnet RPC *unreachability* only. A reachable
-    // endpoint answering with the wrong chainId or a malformed value
-    // stays fatal even on testnet — otherwise a mis-set TESTNET_RPC_URL
-    // pointing at mainnet would silently skip every 206 check and pass.
-    // A rate limit that outlasts the retries, or a refusal, stays fatal too: the endpoint is up
-    // (issue #167).
+    // The failure may occur at the probe or partway through the chain.
     const stop = (e, from) => {
       const left = entries.slice(from).map(entry => entry.name);
       const notChecked = `${left.length} of ${count} entries not checked (${left.join(', ')})`;
@@ -761,14 +597,14 @@ async function runOnchainChecks(options) {
         warnings++;
         const line = `Testnet chain ${chainId} RPC unavailable, ${notChecked}: ${e.message}`;
         unchecked(line);
-        (log.warn || log.log)(
+        logWarning(
           `\n⚠️  ${line}. Testnet RPC outages are tolerated; re-run when the endpoint is back, or set ` +
           'ONCHAIN_STRICT_TESTNET=1 to make this fatal.'
         );
         const mine = entries.slice(from).filter(entry => isNew(rowKey(chainId, entry.name, entry.address)));
         if (mine.length) {
           errors++;
-          (log.error || log.log)(`\n❌ ${unreadChange(`Chain ${chainId}`, mine.map(entry => entry.name))}`);
+          logError(`\n❌ ${unreadChange(`Chain ${chainId}`, mine.map(entry => entry.name))}`);
         }
         return;
       }
@@ -776,9 +612,9 @@ async function runOnchainChecks(options) {
       const why = e.badAnswer ? "is misconfigured (an endpoint answered another chain's ID or a malformed value)"
         : e.rateLimited ? 'still rate-limited after the retries'
         : e.refused ? 'refused the request' : 'unreachable and not tolerated';
-      (log.error || log.log)(`\n❌ Chain ${chainId} RPC ${why}, ${notChecked}: ${e.message}${e.badAnswer ? '' : `. ${NOT_A_REGISTRY_ERROR}`}`);
+      logError(`\n❌ Chain ${chainId} RPC ${why}, ${notChecked}: ${e.message}${e.badAnswer ? '' : `. ${NOT_A_REGISTRY_ERROR}`}`);
     };
-    (log.info || log.log)(`\nOn-chain checks for chain ${chainId} (${count} entr${count === 1 ? 'y' : 'ies'})`);
+    logInfo(`\nOn-chain checks for chain ${chainId} (${count} entr${count === 1 ? 'y' : 'ies'})`);
 
     try {
       rpcUrl = await resolveCheckedRpc(chainId, fetchImpl, timeoutMs);
@@ -796,14 +632,14 @@ async function runOnchainChecks(options) {
         if (e.rpcFailure) failure = e;
         else found.errors.push(`${name} (${address}): on-chain check failed: ${e.message}`);
       }
-      found.errors.forEach(msg => { errors++; (log.error || log.log)(`  ❌ ${msg}`); });
-      found.warnings.forEach(msg => { warnings++; (log.warn || log.log)(`  ⚠️  ${msg}`); });
+      found.errors.forEach(msg => { errors++; logError(`  ❌ ${msg}`); });
+      found.warnings.forEach(msg => { warnings++; logWarning(`  ⚠️  ${msg}`); });
       found.unchecked.forEach(msg => unchecked(msg));
       if (failure) {
         stop(failure, i);
         break;
       }
-      if (!found.errors.length) (log.success || log.info || log.log)(`  ✓ ${name} (${address})`);
+      if (!found.errors.length) logSuccess(`  ✓ ${name} (${address})`);
     }
   }
 
@@ -812,17 +648,14 @@ async function runOnchainChecks(options) {
 
 module.exports = {
   runOnchainChecks,
-  // exported for unit testing
   decodeAbiString,
   parseHexInt,
   probeEndpoint,
   resolveCheckedRpc,
-  checkToken,
   checkContractCode,
   getCode,
   blockNumber,
   ethCall,
-  rpcUrlsForChain,
   SELECTOR_DECIMALS,
   SELECTOR_SYMBOL,
   SELECTOR_NAME,
