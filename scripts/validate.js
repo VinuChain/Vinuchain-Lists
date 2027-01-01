@@ -28,7 +28,7 @@ const {
 } = require('./utils/address-validator');
 
 const { validateURLs } = require('./utils/url-validator');
-const { lookAlikeKey } = require('./utils/look-alike');
+const { createTokenCollisionCheck } = require('./utils/look-alike');
 
 const {
   validateContractName,
@@ -72,33 +72,6 @@ function chainAddressKey(chainId, address) {
   return `${chainId}:${address}`;
 }
 
-// Track token symbols/names per chain to detect impersonation collisions.
-// Keyed by chain and `lookAlikeKey`, so the same symbol on testnet and mainnet is
-// allowed, but two different mainnet addresses both claiming "USDT", or one of them
-// a look-alike of it, is a hard error unless explicitly allowlisted.
-const tokenSymbolsByChain = new Map(); // "chainId:key" -> 'address ("SYMBOL")'
-const tokenNamesByChain = new Map(); // "chainId:key" -> 'address ("name")'
-
-// Load the collision allowlist (legitimate same-symbol/same-chain duplicates,
-// e.g. a token migration with both versions briefly listed). Absent file = no
-// allowlisted collisions.
-function loadCollisionAllowlist(tokensDir) {
-  const allowlistPath = path.join(tokensDir, 'symbol-collisions.allowlist.json');
-  if (!fs.existsSync(allowlistPath)) {
-    return { symbols: new Set(), names: new Set() };
-  }
-  try {
-    const data = safeReadJSON(allowlistPath);
-    return {
-      symbols: new Set((data.symbols || []).map(s => String(s))),
-      names: new Set((data.names || []).map(s => String(s))),
-    };
-  } catch (e) {
-    logger.warn(`Could not read symbol-collisions allowlist: ${e.message}`);
-    return { symbols: new Set(), names: new Set() };
-  }
-}
-
 // Stops the validation as a failed check (exit code 1). Any other error is fatal (2).
 class CeilingError extends Error {}
 
@@ -115,7 +88,7 @@ function validateTokens(tokensDir) {
     return 0;
   }
 
-  const collisionAllowlist = loadCollisionAllowlist(tokensDir);
+  const checkCollision = createTokenCollisionCheck(tokensDir);
   const dirResult = safeReadDir(tokensDir);
   if (!dirResult.success) {
     logger.error(`Failed to read tokens directory: ${dirResult.error}`);
@@ -228,32 +201,11 @@ function validateTokens(tokensDir) {
       continue;
     }
 
-    // Detect symbol/name impersonation collisions on the same chain. Two
-    // different addresses claiming the same symbol on the same chain is the
-    // classic phishing-substitution vector.
-    const symbolKey = `${tokenData.chainId}:${lookAlikeKey(tokenData.symbol)}`;
-    const nameKey = `${tokenData.chainId}:${lookAlikeKey(tokenData.name)}`;
-    // The allowlist holds the symbol or name itself, so it never allows a look-alike of it.
-    const allowedSymbol = `${tokenData.chainId}:${tokenData.symbol.toUpperCase()}`;
-    const allowedName = `${tokenData.chainId}:${tokenData.name.toLowerCase()}`;
-    if (tokenSymbolsByChain.has(symbolKey) && !collisionAllowlist.symbols.has(allowedSymbol)) {
-      logger.error(
-        `Duplicate token symbol "${tokenData.symbol}" on chain ${tokenData.chainId}: ` +
-        `${tokenData.address} collides with ${tokenSymbolsByChain.get(symbolKey)}. ` +
-        `If this is a legitimate listing, add "${allowedSymbol}" to tokens/symbol-collisions.allowlist.json.`
-      );
+    const collision = checkCollision(tokenData);
+    if (collision) {
+      logger.error(collision);
       continue;
     }
-    if (tokenNamesByChain.has(nameKey) && !collisionAllowlist.names.has(allowedName)) {
-      logger.error(
-        `Duplicate token name "${tokenData.name}" on chain ${tokenData.chainId}: ` +
-        `${tokenData.address} collides with ${tokenNamesByChain.get(nameKey)}. ` +
-        `If this is a legitimate listing, add "${allowedName}" to tokens/symbol-collisions.allowlist.json.`
-      );
-      continue;
-    }
-    tokenSymbolsByChain.set(symbolKey, `${tokenData.address} ("${tokenData.symbol}")`);
-    tokenNamesByChain.set(nameKey, `${tokenData.address} ("${tokenData.name}")`);
 
     allAddresses.add(chainAddressKey(tokenData.chainId, tokenData.address));
     tokenAddresses.set(chainAddressKey(tokenData.chainId, tokenData.address), tokenData);

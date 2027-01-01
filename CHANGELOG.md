@@ -231,9 +231,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Token names, in `tokens/` and `registry/external-tokens.json`, must be printable ASCII without leading,
   trailing or double spaces, so a look-alike letter from another alphabet, or an extra space, cannot
   get a copied name in `tokens/` past the duplicate check.
-- The duplicate checks also reject look-alike symbols and names on the same chain: `l`, `I` and `1`
-  count as the same, as do `O` and `0`, in any case and spacing. In `registry/external-tokens.json`
-  they now compare names too, and a symbol must be printable ASCII without spaces (issue #199).
+- Token validation and the package build reject look-alike symbols and names on the same chain.
+  They ignore spaces and case and treat `l`, `I` and `1` as equal, as well as `O` and `0`. Local
+  exceptions require both spellings in `tokens/symbol-collisions.allowlist.json`, in either order.
+  A repeated name needs one key. Identical symbols are always invalid on the same chain.
+  External tokens have no exceptions and their symbols must be printable ASCII without spaces (#199).
 - An outage that leaves a row, RPC URL or explorer URL unread is an error when the pull request adds
   or edits it, on every chain. Otherwise a token on another chain that could not be read is still a
   warning, which now says why. What was left unchecked is now a warning annotation on the run, and

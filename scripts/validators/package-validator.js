@@ -2,8 +2,8 @@
  * Checks for the @vinu/registry package model (see scripts/package/load-registry.js).
  *
  * Off-chain (checkRegistry): JSON Schema for the registry/*.json and labels sources, EIP-55
- * checksums on every address the package exports, duplicate symbol and address
- * pairs, that every ABI parses, each chain's explorer API bases and native logo,
+ * checksums on every address the package exports, duplicate addresses, symbols
+ * and names per chain, that every ABI parses, each chain's explorer API bases and native logo,
  * the apps list, the address labels, and the chains and tokens outside VinuChain
  * (RPC and explorer links, repeats, tokens on a chain the file does not describe and
  * chains with no tokens). The build refuses to emit a package that fails these.
@@ -60,9 +60,9 @@ const { getAddress, Fragment, id: keccakId, AbiCoder, keccak256, getCreate2Addre
 
 const { safeReadJSON } = require('../utils/safe-json');
 const { validateURL, validateURLs } = require('../utils/url-validator');
-const { CURRENT } = require('../package/load-registry');
+const { CURRENT, ROOT } = require('../package/load-registry');
 const { rowKey } = require('../utils/registry-rows');
-const { lookAlikeKey } = require('../utils/look-alike');
+const { lookAlikeKey, createTokenCollisionCheck } = require('../utils/look-alike');
 
 const MAINNET = 207;
 const TESTNET = 206;
@@ -167,7 +167,7 @@ function checkChecksums(model) {
   return errors;
 }
 
-function checkDuplicates(model) {
+function checkDuplicates(model, root = ROOT) {
   const errors = [];
   const seen = (map, key, label) => {
     if (map.has(key)) errors.push(`${label} duplicates ${map.get(key)}`);
@@ -182,10 +182,11 @@ function checkDuplicates(model) {
   }
 
   const tokenAddr = new Map();
-  const tokenSymbol = new Map();
+  const checkCollision = createTokenCollisionCheck(path.join(root, 'tokens'));
   for (const t of model.tokens) {
     seen(tokenAddr, `${t.chainId}:${t.address.toLowerCase()}`, `token ${t.symbol} ${t.address}`);
-    seen(tokenSymbol, `${t.chainId}:${t.symbol}`, `token symbol ${t.symbol} on ${t.chainId}`);
+    const collision = checkCollision(t);
+    if (collision) errors.push(collision);
   }
 
   const blacklisted = new Map();
@@ -551,7 +552,7 @@ function checkRegistry(model, root) {
     ...checkApps(root),
     ...checkLabels(model),
     ...checkChecksums(model),
-    ...checkDuplicates(model),
+    ...checkDuplicates(model, root),
     ...checkExternalUrls(model),
     ...checkAbis(model),
     ...checkVinuswap(model),
