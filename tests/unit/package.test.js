@@ -1891,7 +1891,7 @@ module.exports = fakeFetch;
       );
       // VNS: the pause-enabled controller is current; the pre-F3 one is legacy.
       expect(lib.getContract('vns', 'VNSRegistrarController', { chainId: 206 }).address).to.equal(
-        '0x67f98dD44B88bE9fAB06e3b94C77EB2444E81695'
+        '0x3Ab5bfC6486395Ee144b8014da6590DF5b760aC6'
       );
       expect(lib.getContract('vns', 'RetiredVNSRegistrarController', { chainId: 206 })).to.equal(undefined);
       expect(

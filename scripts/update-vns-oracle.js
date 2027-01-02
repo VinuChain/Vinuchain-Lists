@@ -1141,7 +1141,7 @@ async function main() {
   if (!ORACLE_ADDRESS) {
     throw new Error(
       'VNS_USD_ORACLE_ADDRESS is not set. Set it to the deployed VinuUsdOracle ' +
-        'address (testnet: 0xde7931dCA452Be9647e4AF13C92edCFac1f26d52). In the ' +
+        'address (testnet: 0x9cBc3aFC0a2429b55355bb0902D8b51348f715B5). In the ' +
         'GitHub Actions workflow this comes from the `env:` block in ' +
         '.github/workflows/vns-oracle-update.yml — verify the value is non-empty.',
     );

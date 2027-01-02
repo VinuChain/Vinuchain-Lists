@@ -6,7 +6,7 @@ pragma solidity ~0.8.17;
 // no setRentPrices(), owner(), transferOwnership() or renounceOwnership(). The source of the
 // testnet oracles 0x8B889e24679BfB83af796dAD6676C85237ca3b31
 // (LegacyExponentialPremiumPriceOracle) and 0x46f987cb963122BdF172Af1CA81AC7dF0616d11F
-// (PreviousExponentialPremiumPriceOracle). The original sources, compiled from the
+// (RetiredExponentialPremiumPriceOracle). The original sources, compiled from the
 // build-info committed at 436d3d1 (solc 0.8.26), reproduce their runtime code except for the
 // immutables their constructors set. This file inlines both of those sources: the parent
 // StablePriceOracle (source/contracts/ethregistrar/StablePriceOracle.sol at 767a8f4) and
