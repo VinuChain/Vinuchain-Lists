@@ -23,7 +23,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { safeReadJSON } = require('../utils/safe-json');
-const { findLogoFile } = require('../validators/logo-validator');
+const { findPackageLogoFile } = require('../validators/logo-validator');
 
 const ROOT = path.join(__dirname, '..', '..');
 const CURRENT = 'current';
@@ -60,8 +60,8 @@ function loadTokens(root) {
         status: 'verified',
       };
       if (t.logoURI) token.logoURI = t.logoURI;
-      const logo = findLogoFile(path.join(tokensDir, d), d);
-      if (logo.found) token.logoPath = `tokens/${d}/${path.basename(logo.path)}`;
+      const logo = findPackageLogoFile(path.join(tokensDir, d), d);
+      if (logo) token.logoPath = `tokens/${d}/${logo}`;
       const coingeckoId = coingeckoIdFromUrl(t.coingecko);
       if (coingeckoId) token.coingeckoId = coingeckoId;
       if (t.project) token.project = t.project;

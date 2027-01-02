@@ -109,6 +109,9 @@ function validateTokens(tokensDir) {
     return true;
   });
 
+  // Report malformed names even if the ceiling stops us before sorting or reading valid entries.
+  for (const error of directoryErrors.sort()) logger.error(error);
+
   // DoS bound on whole-repo validation.
   // This guards against an attacker committing thousands of token directories,
   // not against legitimate batch size — validate.js always validates the entire
@@ -123,7 +126,6 @@ function validateTokens(tokensDir) {
     );
   }
 
-  for (const error of directoryErrors.sort()) logger.error(error);
   let tokenCount = 0;
 
   // Use a stable address order so the same listing is named first in duplicate diagnostics.

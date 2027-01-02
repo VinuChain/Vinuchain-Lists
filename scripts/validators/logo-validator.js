@@ -28,6 +28,17 @@ function findLogoFile(tokenDir, address) {
   return { found: false };
 }
 
+// Prefer the exact names checked by validateLogo. The package also accepts address-prefixed
+// filenames with suffixes or mixed-case extensions. Keep the spelling actually present on disk.
+function findPackageLogoFile(tokenDir, address) {
+  const names = fs.readdirSync(tokenDir);
+  const exact = ALLOWED_EXTENSIONS.map(ext => address + ext).find(name => names.includes(name));
+  if (exact) return exact;
+  return names
+    .filter(name => name.startsWith(address) && ALLOWED_EXTENSIONS.includes(path.extname(name).toLowerCase()))
+    .sort()[0];
+}
+
 // buffer must hold at least the first 12 bytes of the file
 function validateMagicBytes(buffer, extension) {
   const ext = extension.toLowerCase();
@@ -144,6 +155,7 @@ function validateLogo(tokenDir, address, symbol) {
 module.exports = {
   validateLogo,
   findLogoFile,
+  findPackageLogoFile,
   validateMagicBytes,
   LOGO_SIZE_WARNING,
 };
