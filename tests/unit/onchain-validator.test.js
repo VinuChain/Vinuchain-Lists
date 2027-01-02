@@ -3,6 +3,7 @@
  * Uses a mocked fetch so no network is required.
  */
 
+const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { expect } = require('chai');
@@ -20,6 +21,7 @@ const {
 } = require('../../scripts/validators/onchain-validator');
 const { recordWaits } = require('../helpers/retries');
 const { RPC_URLS_BY_CHAIN_ID } = require('../../scripts/utils/constants');
+const { loadTokens, loadContracts } = require('../../scripts/utils/registry-rows');
 
 // keccak256 of a piece of deployed bytecode — the value a real codeHash pin holds.
 function hashOf(code) {
@@ -130,6 +132,59 @@ const silentLog = { error() {}, warn() {}, info() {}, success() {}, log() {} };
 
 // ---------------------------------------------------------------------------
 describe('on-chain validator', () => {
+  it('keeps every registry row and the same RPC requests when directories are sorted', async () => {
+    const root = path.join(__dirname, '../..');
+    const tokenDir = path.join(root, 'tokens');
+    const projectDir = path.join(root, 'contracts');
+    const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+    // Read the source independently, in the opposite order to the loaders.
+    const tokens = fs.readdirSync(tokenDir).filter(d => d.startsWith('0x')).sort().reverse()
+      .map(d => read(path.join(tokenDir, d, d + '.json')));
+    const contracts = fs.readdirSync(projectDir, { withFileTypes: true }).filter(d => d.isDirectory())
+      .map(d => d.name).sort().reverse().flatMap(projectSlug =>
+        read(path.join(projectDir, projectSlug, 'info.json')).contracts.map(contract => ({ projectSlug, contract })));
+    const loaded = { tokens: loadTokens(tokenDir), contracts: loadContracts(projectDir) };
+    expect(loaded.tokens).to.have.length(tokens.length).and.have.deep.members(tokens);
+    expect(loaded.contracts).to.have.length(contracts.length).and.have.deep.members(contracts);
+
+    const rows = [...tokens, ...contracts.map(c => c.contract)];
+    const chains = new Set(rows.map(r => r.chainId));
+    async function trace(input) {
+      const requests = [];
+      for (const chainId of chains) {
+        const batch = structuredClone({
+          tokens: input.tokens.filter(t => t.chainId === chainId),
+          contracts: input.contracts.filter(c => c.contract.chainId === chainId),
+        });
+        // Only the simulated chain has these bytecode pins. Keep the real addresses and proxy shapes.
+        const code = '0x6000';
+        const impl = '0x' + '1'.repeat(40);
+        const accounts = { [impl]: { code } };
+        for (const row of [...batch.contracts.map(c => c.contract), ...batch.tokens]) {
+          row.codeHash = hashOf(code);
+          if (row.implCodeHash) row.implCodeHash = hashOf(code);
+          accounts[row.address] = { ...row, code, implSlot: row.implCodeHash ? impl : undefined };
+        }
+        const fake = makeFetch({ chainId, accounts });
+        const fetchImpl = (url, init) => {
+          const { method, params } = JSON.parse(init.body);
+          requests.push(JSON.stringify([chainId, method, params]));
+          return fake(url, init);
+        };
+        const result = await runOnchainChecks({ ...batch, fetchImpl, log: silentLog });
+        expect(result.errors).to.equal(0);
+        expect(result.skippedChains).to.deep.equal([]);
+      }
+      return requests.sort();
+    }
+
+    const requests = await trace(loaded);
+    // Two probes per chain, code and slot per row, three token getters and one read per proxy.
+    const expected = chains.size * 2 + rows.length * 2 + tokens.length * 3 + rows.filter(r => r.implCodeHash).length;
+    expect(requests).to.have.length(expected);
+    expect(requests).to.deep.equal(await trace({ tokens, contracts }));
+  });
+
   it('uses the supported mainnet RPC endpoint by default', () => {
     expect(RPC_URLS_BY_CHAIN_ID[207]).to.equal('https://rpc.vinuchain.org');
   });

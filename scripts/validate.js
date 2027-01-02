@@ -95,13 +95,14 @@ function validateTokens(tokensDir) {
     return 0;
   }
 
+  const directoryErrors = [];
   const tokenDirs = dirResult.entries.filter(f => {
     const fullPath = path.join(tokensDir, f);
     if (!isDirectory(fullPath)) return false;
 
     const validation = validateAddressDirectory(f, tokensDir);
     if (!validation.valid) {
-      logger.error(validation.error);
+      directoryErrors.push(validation.error);
       return false;
     }
 
@@ -122,6 +123,7 @@ function validateTokens(tokensDir) {
     );
   }
 
+  for (const error of directoryErrors.sort()) logger.error(error);
   let tokenCount = 0;
 
   // Use a stable address order so the same listing is named first in duplicate diagnostics.
@@ -354,7 +356,7 @@ function validateContracts(contractsDir) {
   let projectCount = 0;
   let contractCount = 0;
 
-  for (const projectSlug of projectDirs) {
+  for (const projectSlug of projectDirs.sort()) {
     const projectPath = path.join(contractsDir, projectSlug);
     const infoPath = path.join(projectPath, 'info.json');
 

@@ -10,6 +10,7 @@ function loadTokens(tokensDir) {
   return fs
     .readdirSync(tokensDir)
     .filter(d => d.startsWith('0x'))
+    .sort()
     .map(d => {
       const file = path.join(tokensDir, d, `${d}.json`);
       return safeReadJSON(file);
@@ -18,7 +19,7 @@ function loadTokens(tokensDir) {
 
 function loadContracts(contractsDir) {
   const out = [];
-  for (const projectSlug of fs.readdirSync(contractsDir)) {
+  for (const projectSlug of fs.readdirSync(contractsDir).sort()) {
     if (!fs.statSync(path.join(contractsDir, projectSlug)).isDirectory()) continue;
     const infoPath = path.join(contractsDir, projectSlug, 'info.json');
     const info = safeReadJSON(infoPath);

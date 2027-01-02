@@ -83,13 +83,13 @@ function entrySources(root) {
   const out = [];
   const tokensDir = path.join(root, 'tokens');
   if (fs.existsSync(tokensDir)) {
-    for (const d of fs.readdirSync(tokensDir).filter(d => d.startsWith('0x'))) {
+    for (const d of fs.readdirSync(tokensDir).filter(d => d.startsWith('0x')).sort()) {
       out.push([`tokens/${d}/${d}.json`, 'schemas/token.schema.json']);
     }
   }
   const contractsDir = path.join(root, 'contracts');
   if (fs.existsSync(contractsDir)) {
-    for (const slug of fs.readdirSync(contractsDir)) {
+    for (const slug of fs.readdirSync(contractsDir).sort()) {
       if (fs.existsSync(path.join(contractsDir, slug, 'info.json'))) {
         out.push([`contracts/${slug}/info.json`, 'schemas/contract.schema.json']);
       }
