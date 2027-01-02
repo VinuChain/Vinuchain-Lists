@@ -25,9 +25,29 @@ describe('look-alike duplicates (issue #199)', function () {
   const model = loadRegistry(ROOT);
 
   describe('tokens/', () => {
-    // Runs validateTokens on a folder holding VINU and a copy of it with the given changes. A new
-    // process each time, because validate.js keeps what it has seen.
-    const validate = (change, allowlist, address = COPY) => {
+    // A new process each time because validate.js remembers addresses and the logger counts issues.
+    const runTokens = (dir, entries = []) => {
+      const script = `
+        const { validateTokens } = require('./scripts/validate');
+        const [dir, ...entries] = process.argv.slice(1);
+        if (entries.length) {
+          const fs = require('fs');
+          const read = fs.readdirSync;
+          fs.readdirSync = (p, ...args) => p === dir ? entries : read(p, ...args);
+        }
+        const count = validateTokens(dir);
+        const counters = require('./scripts/utils/logger').getCounters();
+        console.log(JSON.stringify({ count, counters }));
+      `;
+      const run = spawnSync(process.execPath, ['-e', script, dir, ...entries], {
+        cwd: ROOT, encoding: 'utf8', env: { ...process.env, LOG_FORMAT: 'human' },
+      });
+      expect(run.status, run.stderr).to.equal(0);
+      return { ...JSON.parse(run.stdout.trimEnd().split('\n').at(-1)), output: run.stdout + run.stderr };
+    };
+
+    // Validate VINU and a copy with the given changes.
+    const validate = (change, allowlist, address = COPY, entries) => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-look-alike-'));
       const dir = path.join(root, 'tokens');
       try {
@@ -39,13 +59,9 @@ describe('look-alike duplicates (issue #199)', function () {
         const copy = { ...token, address, ...change };
         fs.writeFileSync(path.join(dir, address, `${address}.json`), JSON.stringify(copy));
         if (allowlist) fs.writeFileSync(path.join(dir, 'symbol-collisions.allowlist.json'), JSON.stringify(allowlist));
-        const script = `const n = require(${JSON.stringify(path.join(ROOT, 'scripts/validate.js'))}).validateTokens(${JSON.stringify(dir)}); console.log('COUNT ' + n);`;
-        const run = spawnSync(process.execPath, ['-e', script], { cwd: ROOT, encoding: 'utf8' });
-        const output = run.stdout + run.stderr;
-        expect(output).to.match(/COUNT \d/);
         const tokens = address === EARLIER ? [copy, ...model.tokens] : [...model.tokens, copy];
         const errors = pv.checkDuplicates({ ...model, tokens }, root);
-        return { count: Number(/COUNT (\d+)/.exec(output)[1]), output, errors };
+        return { ...runTokens(dir, entries), errors };
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }
@@ -54,6 +70,15 @@ describe('look-alike duplicates (issue #199)', function () {
     it('accepts a token whose symbol and name are different', () => {
       const { count, output } = validate({ symbol: 'OTHER', name: 'Other' });
       expect(count, output).to.equal(2);
+    });
+
+    it('reports the same duplicate in either directory order', () => {
+      const change = { symbol: 'V1NU', name: 'Other' };
+      const forward = validate(change, undefined, COPY, [VINU, COPY]);
+      const reverse = validate(change, undefined, COPY, [COPY, VINU]);
+      expect(forward.count).to.equal(1);
+      expect(forward.counters.errors).to.equal(1);
+      expect(reverse.output).to.equal(forward.output);
     });
 
     for (const [what, name] of [['a small L for the I', 'Vita lnu'], ['a 1 for the I', 'Vita 1nu'], ['no space', 'VitaInu'], ['another case', 'VITA INU']]) {
@@ -80,9 +105,7 @@ describe('look-alike duplicates (issue #199)', function () {
       ['symbols', { symbol: 'V1NU', name: 'Other' }, '207:VINU', '207:V1NU'],
       ['names', { symbol: 'OTHER', name: 'Vita lnu' }, '207:vita inu', '207:vita lnu'],
     ]) {
-      for (const [order, address, first, second] of [
-        ['before', EARLIER, variant, original], ['after', COPY, original, variant],
-      ]) {
+      for (const [order, address] of [['before', EARLIER], ['after', COPY]]) {
         it(`requires both ${field} only on the same chain, copy ${order} VINU`, () => {
           const separate = validate({ ...change, chainId: 206 }, undefined, address);
           expect(separate.count, separate.output).to.equal(2);
@@ -92,11 +115,13 @@ describe('look-alike duplicates (issue #199)', function () {
           expect(approved.count, approved.output).to.equal(2);
           expect(approved.errors).to.deep.equal([]);
 
-          const partial = validate(change, { [field]: [second] }, address);
-          expect(partial.count, partial.output).to.equal(1);
-          expect(partial.errors).to.have.length(1);
-          for (const message of [partial.output, partial.errors[0]]) {
-            expect(message).to.include(`"${first}"`).and.not.include(`"${second}"`);
+          for (const [allowed, missing] of [[original, variant], [variant, original]]) {
+            const partial = validate(change, { [field]: [allowed] }, address);
+            expect(partial.count, partial.output).to.equal(1);
+            expect(partial.errors).to.have.length(1);
+            for (const message of [partial.output, partial.errors[0]]) {
+              expect(message).to.include(`"${missing}"`).and.not.include(`"${allowed}"`);
+            }
           }
         });
       }
@@ -109,12 +134,38 @@ describe('look-alike duplicates (issue #199)', function () {
       }
     });
 
-    it('stops the package build when only one spelling in a pair is approved', () => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-look-alike-build-'));
-      try {
+    describe('package build', () => {
+      let root;
+      beforeEach(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-look-alike-build-'));
         for (const dir of ['schemas', 'registry', 'labels', 'contracts', 'assets', 'tokens']) {
           fs.cpSync(path.join(ROOT, dir), path.join(root, dir), { recursive: true });
         }
+      });
+      afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+      it('sends malformed allowlist warnings to package stderr and counts them only in directory validation', () => {
+        const dir = path.join(root, 'tokens');
+        const clean = runTokens(dir);
+        fs.writeFileSync(path.join(dir, 'symbol-collisions.allowlist.json'), '{"symbols":"207:VINU"}');
+        const warning = 'Could not read symbol-collisions allowlist';
+        const malformed = runTokens(dir);
+        expect(malformed.output).to.include(warning);
+        expect(malformed.count).to.equal(clean.count);
+        expect(malformed.counters).to.deep.equal({ errors: 0, warnings: clean.counters.warnings + 1 });
+
+        const script = `
+          const { getCounters } = require('./scripts/utils/logger');
+          require('./scripts/package/build-package').buildPackage({ root: process.argv[1] });
+          require('node:assert/strict').deepEqual(getCounters(), { errors: 0, warnings: 0 });
+        `;
+        const run = spawnSync(process.execPath, ['-e', script, root], { cwd: ROOT, encoding: 'utf8' });
+        expect(run.stdout).to.equal('');
+        expect(run.stderr).to.include(warning);
+        expect(run.status, run.stderr).to.equal(0);
+      });
+
+      it('stops the package build when only one spelling in a pair is approved', () => {
         const { address } = model.tokens.find(t => t.chainId === 207 && t.address !== VINU);
         const file = path.join(root, 'tokens', address, `${address}.json`);
         const token = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -125,9 +176,7 @@ describe('look-alike duplicates (issue #199)', function () {
 
         fs.writeFileSync(allowlist, JSON.stringify({ symbols: ['207:VINU', '207:V1NU'] }));
         expect(pv.checkRegistry(loadRegistry(root), root)).to.deep.equal([]);
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
+      });
     });
 
     it('one key allows a repeated name, but even an allowlisted symbol must be unique', () => {
