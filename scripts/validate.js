@@ -28,6 +28,7 @@ const {
 } = require('./utils/address-validator');
 
 const { validateURLs } = require('./utils/url-validator');
+const { createTokenCollisionCheck } = require('./utils/look-alike');
 
 const {
   validateContractName,
@@ -71,35 +72,6 @@ function chainAddressKey(chainId, address) {
   return `${chainId}:${address}`;
 }
 
-// Track token symbols/names per chain to detect impersonation collisions.
-// Keyed by `${chainId}:${SYMBOL}` so the same symbol on testnet and mainnet is
-// allowed, but two different mainnet addresses both claiming "USDT" is a hard
-// error unless explicitly allowlisted.
-const tokenSymbolsByChain = new Map(); // "chainId:SYMBOL" -> address
-const tokenNamesByChain = new Map(); // "chainId:name" (lowercased) -> address
-
-// Load the collision allowlist (legitimate same-symbol/same-chain duplicates,
-// e.g. a token migration with both versions briefly listed). Absent file = no
-// allowlisted collisions.
-function loadCollisionAllowlist() {
-  const allowlistPath = path.join(__dirname, '../tokens/symbol-collisions.allowlist.json');
-  if (!fs.existsSync(allowlistPath)) {
-    return { symbols: new Set(), names: new Set() };
-  }
-  try {
-    const data = safeReadJSON(allowlistPath);
-    return {
-      symbols: new Set((data.symbols || []).map(s => String(s))),
-      names: new Set((data.names || []).map(s => String(s))),
-    };
-  } catch (e) {
-    logger.warn(`Could not read symbol-collisions allowlist: ${e.message}`);
-    return { symbols: new Set(), names: new Set() };
-  }
-}
-
-const collisionAllowlist = loadCollisionAllowlist();
-
 // Stops the validation as a failed check (exit code 1). Any other error is fatal (2).
 class CeilingError extends Error {}
 
@@ -116,24 +88,29 @@ function validateTokens(tokensDir) {
     return 0;
   }
 
+  const checkCollision = createTokenCollisionCheck(tokensDir, logger.warn);
   const dirResult = safeReadDir(tokensDir);
   if (!dirResult.success) {
     logger.error(`Failed to read tokens directory: ${dirResult.error}`);
     return 0;
   }
 
+  const directoryErrors = [];
   const tokenDirs = dirResult.entries.filter(f => {
     const fullPath = path.join(tokensDir, f);
     if (!isDirectory(fullPath)) return false;
 
     const validation = validateAddressDirectory(f, tokensDir);
     if (!validation.valid) {
-      logger.error(validation.error);
+      directoryErrors.push(validation.error);
       return false;
     }
 
     return true;
   });
+
+  // Report malformed names even if the ceiling stops us before sorting or reading valid entries.
+  for (const error of directoryErrors.sort()) logger.error(error);
 
   // DoS bound on whole-repo validation.
   // This guards against an attacker committing thousands of token directories,
@@ -151,7 +128,8 @@ function validateTokens(tokensDir) {
 
   let tokenCount = 0;
 
-  for (const addressDir of tokenDirs) {
+  // Use a stable address order so the same listing is named first in duplicate diagnostics.
+  for (const addressDir of tokenDirs.sort()) {
     const pathResult = safePathJoin(tokensDir, addressDir, `${addressDir}.json`);
     if (!pathResult.valid) {
       logger.error(pathResult.error);
@@ -228,29 +206,11 @@ function validateTokens(tokensDir) {
       continue;
     }
 
-    // Detect symbol/name impersonation collisions on the same chain. Two
-    // different addresses claiming the same symbol on the same chain is the
-    // classic phishing-substitution vector.
-    const symbolKey = `${tokenData.chainId}:${tokenData.symbol.toUpperCase()}`;
-    const nameKey = `${tokenData.chainId}:${tokenData.name.toLowerCase()}`;
-    if (tokenSymbolsByChain.has(symbolKey) && !collisionAllowlist.symbols.has(symbolKey)) {
-      logger.error(
-        `Duplicate token symbol "${tokenData.symbol}" on chain ${tokenData.chainId}: ` +
-        `${tokenData.address} collides with ${tokenSymbolsByChain.get(symbolKey)}. ` +
-        'If this is a legitimate listing, add the key to tokens/symbol-collisions.allowlist.json.'
-      );
+    const collision = checkCollision(tokenData);
+    if (collision) {
+      logger.error(collision);
       continue;
     }
-    if (tokenNamesByChain.has(nameKey) && !collisionAllowlist.names.has(nameKey)) {
-      logger.error(
-        `Duplicate token name "${tokenData.name}" on chain ${tokenData.chainId}: ` +
-        `${tokenData.address} collides with ${tokenNamesByChain.get(nameKey)}. ` +
-        'If this is a legitimate listing, add the key to tokens/symbol-collisions.allowlist.json.'
-      );
-      continue;
-    }
-    tokenSymbolsByChain.set(symbolKey, tokenData.address);
-    tokenNamesByChain.set(nameKey, tokenData.address);
 
     allAddresses.add(chainAddressKey(tokenData.chainId, tokenData.address));
     tokenAddresses.set(chainAddressKey(tokenData.chainId, tokenData.address), tokenData);
@@ -290,20 +250,19 @@ function validateContractFiles(contract, projectSlug, projectPath) {
     return false;
   }
 
-  // Token contracts intentionally share the token registry address.
-  // Cross-reference validation below verifies the token.project link.
+  // A token may share its address with one token contract on this chain.
+  // Keep the first contract so cross-reference validation can check its project.
   const contractKey = chainAddressKey(contract.chainId, contract.address);
-  const isRegisteredTokenContract = contract.type === 'token' && tokenAddresses.has(contractKey);
-
-  // Check for duplicate addresses (scoped per chain)
-  if (allAddresses.has(contractKey) && !isRegisteredTokenContract) {
-    logger.error(`  Duplicate address found on chain ${contract.chainId}: ${contract.address} (${contract.name})`);
+  const previous = contractAddresses.get(contractKey);
+  if (previous || (tokenAddresses.has(contractKey) && contract.type !== 'token')) {
+    const detail = previous
+      ? `${projectSlug}/${contract.name} duplicates ${previous.project}/${previous.contract}`
+      : contract.name;
+    logger.error(`  Duplicate address found on chain ${contract.chainId}: ${contract.address} (${detail})`);
     return false;
   }
 
-  if (!isRegisteredTokenContract) {
-    allAddresses.add(contractKey);
-  }
+  allAddresses.add(contractKey);
   contractAddresses.set(contractKey, { project: projectSlug, contract: contract.name });
 
   const solPathResult = safePathJoin(projectPath, `${artifactName}.sol`);
@@ -398,7 +357,7 @@ function validateContracts(contractsDir) {
   let projectCount = 0;
   let contractCount = 0;
 
-  for (const projectSlug of projectDirs) {
+  for (const projectSlug of projectDirs.sort()) {
     const projectPath = path.join(contractsDir, projectSlug);
     const infoPath = path.join(projectPath, 'info.json');
 

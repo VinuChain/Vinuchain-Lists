@@ -86,14 +86,24 @@ npm install
 npm run validate
 ```
 
-It checks the directory name, the logo (its real format must match its extension), the schema and
-the address checksum. An address, symbol or name already used on the same chain is an error. A
-maintainer can allow a repeated symbol or name in `tokens/symbol-collisions.allowlist.json`, a new
-file if none exists, with names in lower case:
+It checks the directory name, logo format, schema and address checksum. On one chain,
+each address and symbol must be unique. The same rule applies in the package build.
+
+The checks also compare symbols and names without regard to case or spaces. They treat
+`l`, `I` and `1` as equal, and `O` and `0` as equal. For example, `VIN` and `VLN` collide.
+
+After reviewing a legitimate pair, a maintainer can list **both spellings** in
+`tokens/symbol-collisions.allowlist.json`. Use the chain ID, uppercase symbols and lowercase
+names. Keep the original spaces. For example, these entries allow `VIN` and `VLN` on chain
+207 and permit the name `Example Token` to repeat on that chain.
 
 ```json
-{ "symbols": ["207:USDT"], "names": ["207:tether usd"] }
+{ "symbols": ["207:VIN", "207:VLN"], "names": ["207:example token"] }
 ```
+
+Permission applies to the spelling on that chain, including later repeats of the same name.
+An identical symbol can never repeat on one chain because the package indexes tokens by symbol.
+This file applies only to local tokens. External tokens have no exceptions.
 
 ## Common Mistakes to Avoid
 

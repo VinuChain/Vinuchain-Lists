@@ -23,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { safeReadJSON } = require('../utils/safe-json');
+const { findPackageLogoFile } = require('../validators/logo-validator');
 
 const ROOT = path.join(__dirname, '..', '..');
 const CURRENT = 'current';
@@ -33,12 +34,13 @@ function coingeckoIdFromUrl(url) {
   return m ? m[1] : undefined;
 }
 
-function findLogoFile(tokensDir, address) {
-  const dir = path.join(tokensDir, address);
-  const logo = fs
-    .readdirSync(dir)
-    .find(f => f.startsWith(address) && /\.(png|jpg|jpeg|webp)$/i.test(f));
-  return logo ? `tokens/${address}/${logo}` : undefined;
+// A repeated symbol must produce the same diagnostic regardless of directory order or locale.
+function compareTokens(a, b) {
+  if (a.chainId !== b.chainId) return a.chainId - b.chainId;
+  if (a.symbol !== b.symbol) return a.symbol < b.symbol ? -1 : 1;
+  const left = a.address.toLowerCase();
+  const right = b.address.toLowerCase();
+  return left === right ? 0 : left < right ? -1 : 1;
 }
 
 function loadTokens(root) {
@@ -46,6 +48,7 @@ function loadTokens(root) {
   return fs
     .readdirSync(tokensDir)
     .filter(d => d.startsWith('0x'))
+    .sort() // Read malformed entries in a stable order, before their metadata is available.
     .map(d => {
       const t = safeReadJSON(path.join(tokensDir, d, `${d}.json`));
       const token = {
@@ -57,8 +60,8 @@ function loadTokens(root) {
         status: 'verified',
       };
       if (t.logoURI) token.logoURI = t.logoURI;
-      const logoPath = findLogoFile(tokensDir, d);
-      if (logoPath) token.logoPath = logoPath;
+      const logo = findPackageLogoFile(path.join(tokensDir, d), d);
+      if (logo) token.logoPath = `tokens/${d}/${logo}`;
       const coingeckoId = coingeckoIdFromUrl(t.coingecko);
       if (coingeckoId) token.coingeckoId = coingeckoId;
       if (t.project) token.project = t.project;
@@ -66,7 +69,7 @@ function loadTokens(root) {
       token.codeHash = t.codeHash;
       return token;
     })
-    .sort((a, b) => a.chainId - b.chainId || a.symbol.localeCompare(b.symbol));
+    .sort(compareTokens);
 }
 
 function loadProjects(root) {
@@ -121,8 +124,7 @@ function loadChains(root) {
 
 function loadExternal(root) {
   const { chains, tokens } = safeReadJSON(path.join(root, 'registry', 'external-tokens.json'));
-  const order = (a, b) => a.chainId - b.chainId || a.symbol.localeCompare(b.symbol);
-  return { chains, tokens: [...tokens].sort(order) };
+  return { chains, tokens: [...tokens].sort(compareTokens) };
 }
 
 function loadBlacklist(root) {
