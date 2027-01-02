@@ -5,6 +5,7 @@ const path = require('path');
 const { expect } = require('chai');
 const { MARKER, MAX_REPORT, reportFailure, reportSuccess } = require('../../scripts/audit-alert');
 const oracle = require('../../scripts/vns-oracle-alert');
+const { resolveBash } = require('../helpers/bash');
 
 const BOT = { login: 'github-actions[bot]' };
 const FAIL_A = 'FAIL advisory not accepted: GHSA-a (x)\n';
@@ -289,7 +290,7 @@ npm() { echo x >> tries; local n; n=$(wc -l < tries); echo "report $((n))"; ${ex
 sleep() { echo "$1" >> sleeps; }
 RUNNER_TEMP=.
 ${script}`);
-      const { status, stdout } = spawnSync('bash', ['-e', 'step.sh'], { cwd: dir, encoding: 'utf8' });
+      const { status, stdout } = spawnSync(resolveBash(), ['-e', 'step.sh'], { cwd: dir, encoding: 'utf8' });
       const lines = name => (fs.existsSync(path.join(dir, name)) ? fs.readFileSync(path.join(dir, name), 'utf8').trim().split('\n') : []);
       return { status, stdout, tries: lines('tries').length, sleeps: lines('sleeps').length, report: lines('audit.txt') };
     }
