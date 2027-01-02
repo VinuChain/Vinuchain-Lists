@@ -2,7 +2,7 @@
 
 /**
  * One-off / re-runnable helper that pins every registry entry's deployed
- * bytecode hashes (addresses AUD-01 hardening).
+ * bytecode hashes.
  *
  * For each token and contract entry it:
  *   1. resolves a chain-ID-verified RPC for the entry's declared chainId;
@@ -11,9 +11,10 @@
  *      address). Note: multiple entries can share a codeHash when they use
  *      the same factory/bytecode (e.g. bridged tokens). Per-instance identity
  *      for tokens comes from symbol()/name() checks, not from codeHash alone.
- *   3. for token and contract entries with an existing or detectable EIP-1967 proxy
- *      shape: reads the implementation slot (0x360894...) via eth_getStorageAt,
- *      fetches the impl's code, and writes keccak256(implCode) as `implCodeHash`.
+ *   3. for every entry, tokens included (a proxy ERC-20 is valid): reads the
+ *      implementation slot (0x360894...) via eth_getStorageAt and, when it is
+ *      set, fetches the impl's code and writes keccak256(implCode) as
+ *      `implCodeHash`.
  *
  * Entries that already carry a pin are only rewritten if the live code's hash
  * differs and --force is passed; by default an existing pin is left as-is and
@@ -29,7 +30,7 @@
  * rewritten but before its implCodeHash.
  *
  * Usage:
- *   npm run capture:codehashes            # pin all reachable, skip already-pinned
+ *   npm run capture:codehashes            # check all reachable entries and add missing pins
  *   node scripts/capture-codehashes.js --force          # repin even if set
  *   node scripts/capture-codehashes.js --strict-testnet # 206 outage fatal
  */
@@ -55,32 +56,27 @@ const FORCE = args.has('--force');
 const STRICT_TESTNET =
   args.has('--strict-testnet') || process.env.ONCHAIN_STRICT_TESTNET === '1';
 
-/**
- * Apply a pin to a field on an object, honouring FORCE. Returns one of:
- *   'pinned'    — newly written
- *   'unchanged' — existing pin matches live value
- *   'conflict'  — existing pin differs and FORCE not set
- */
+// Return whether this call changed the pin.
 function applyPin(obj, field, liveHash, label, conflicts, unchanged, pinned) {
   const prior = obj[field];
   if (prior && prior.toLowerCase() === liveHash.toLowerCase()) {
     unchanged.push(`${label} [${field}]`);
-    return 'unchanged';
+    return false;
   }
-  if (prior && prior.toLowerCase() !== liveHash.toLowerCase() && !FORCE) {
+  if (prior && !FORCE) {
     conflicts.push(
       `${label} [${field}]: live ${liveHash} != existing pin ${prior} (kept; pass --force to overwrite)`
     );
-    return 'conflict';
+    return false;
   }
   obj[field] = liveHash;
   pinned.push(`${label} [${field}] -> ${liveHash}`);
-  return 'pinned';
+  return true;
 }
 
 /**
  * Build the flat list of pinnable targets. Each target carries the data needed
- * to fetch its code, detect proxies, and write pins back to disk.
+ * to fetch its code and write pins back to disk.
  */
 function collectTargets(tokensDir, contractsDir) {
   const targets = [];
@@ -92,14 +88,9 @@ function collectTargets(tokensDir, contractsDir) {
       if (!fs.existsSync(file)) continue;
       const json = safeReadJSON(file);
       targets.push({
-        kind: 'token',
         label: `${json.symbol} (${json.address})`,
         chainId: json.chainId,
         address: json.address,
-        // Always probe the EIP-1967 impl slot for token entries too — a proxy
-        // ERC-20 is valid and must have its implementation pinned just like a
-        // contract entry. Proxy-ness is determined from the chain, not the JSON.
-        probeProxy: true,
         file,
         obj: json,
         serialize: () => JSON.stringify(json, null, 2) + '\n',
@@ -115,13 +106,9 @@ function collectTargets(tokensDir, contractsDir) {
       if (!Array.isArray(info.contracts)) continue;
       for (const contract of info.contracts) {
         targets.push({
-          kind: 'contract',
           label: `${projectSlug}/${contract.name} (${contract.address})`,
           chainId: contract.chainId,
           address: contract.address,
-          // Always probe the EIP-1967 impl slot for every contract entry —
-          // proxy-ness is determined from the chain, not from a name heuristic.
-          probeProxy: true,
           file: infoPath,
           obj: contract,
           // whole info.json is rewritten once per file; shared `info` ref
@@ -138,8 +125,8 @@ function collectTargets(tokensDir, contractsDir) {
  * Whether a failure to resolve a chain's RPC skips that chain instead of failing the run: only a
  * testnet outage, and not with strict testnet. A reachable endpoint answering another chain's ID
  * or a malformed value (`badAnswer`, including one in a fallback list) always fails, as in
- * validate:onchain (Opus review of #131, R2 1), and so does one still rate-limited after the
- * retries or refusing with a JSON-RPC error or an HTTP 4xx (issue #167).
+ * validate:onchain, and so does one still rate-limited after the retries or refusing with a
+ * JSON-RPC error or an HTTP 4xx (issue #167).
  */
 function rpcFailureTolerated(chainId, error, strictTestnet) {
   return chainId === TESTNET_CHAIN_ID && !strictTestnet && isOutage(error);
@@ -150,7 +137,7 @@ async function main() {
   const contractsDir = path.join(__dirname, '../contracts');
   const fetchImpl = globalThis.fetch;
   if (typeof fetchImpl !== 'function') {
-    throw new Error('global fetch is unavailable (need Node >= 18)');
+    throw new Error('global fetch is unavailable (run with fetch enabled on Node >= 20)');
   }
 
   const targets = collectTargets(tokensDir, contractsDir);
@@ -211,7 +198,6 @@ async function main() {
       continue;
     }
 
-    // --- codeHash: pin the entry's own bytecode type ---
     let code;
     try {
       code = await getCode(rpcUrl, target.address, fetchImpl, DEFAULT_TIMEOUT_MS);
@@ -224,59 +210,47 @@ async function main() {
       continue;
     }
     const codeHashLive = keccak256(code);
-    const codeResult = applyPin(
+    const rewritten = applyPin(
       target.obj, 'codeHash', codeHashLive, target.label, conflicts, unchanged, pinned
     );
-    const rewritten = codeResult === 'pinned';
     if (rewritten) {
       dirtyFiles.set(target.file, target.serialize);
     }
 
-    // --- implCodeHash: probe the EIP-1967 slot for every contract entry ---
-    // Proxy-ness is determined from the chain, not from the JSON, so we always
-    // probe. When the slot is nonzero we pin it. When it is zero we do NOT
-    // touch the JSON: if a stale implCodeHash pin is present we REPORT it (we
-    // never silently rewrite registry data here), and the on-chain validator
-    // hard-errors on a declared-pin/zero-slot mismatch anyway.
-    if (target.probeProxy) {
-      let implAddr;
-      try {
-        implAddr = await readImplAddr(rpcUrl, target.address, fetchImpl, DEFAULT_TIMEOUT_MS);
-      } catch (e) {
-        leaveUnpinned(target, `${target.label} [implCodeHash]: implementation slot read failed: ${e.message}`, e, rewritten);
-        continue;
+    // A zero slot with an existing pin calls for investigation. Never erase a stale pin.
+    let implAddr;
+    try {
+      implAddr = await readImplAddr(rpcUrl, target.address, fetchImpl, DEFAULT_TIMEOUT_MS);
+    } catch (e) {
+      leaveUnpinned(target, `${target.label} [implCodeHash]: implementation slot read failed: ${e.message}`, e, rewritten);
+      continue;
+    }
+    if (!implAddr) {
+      if (target.obj.implCodeHash) {
+        leaveUnpinned(
+          target,
+          `${target.label} [implCodeHash]: impl slot is zero but entry has an existing ` +
+          `implCodeHash pin ${target.obj.implCodeHash} — stale pin; investigate.`
+        );
       }
-      if (!implAddr) {
-        // Not a proxy (slot is zero). If the entry somehow has a stale
-        // implCodeHash pin, report it so the operator can investigate.
-        if (target.obj.implCodeHash) {
-          leaveUnpinned(
-            target,
-            `${target.label} [implCodeHash]: impl slot is zero but entry has an existing ` +
-            `implCodeHash pin ${target.obj.implCodeHash} — stale pin; investigate.`
-          );
-        }
-        // No impl to capture; continue to next entry.
-        continue;
-      }
-      let implCode;
-      try {
-        implCode = await getCode(rpcUrl, implAddr, fetchImpl, DEFAULT_TIMEOUT_MS);
-      } catch (e) {
-        leaveUnpinned(target, `${target.label} [implCodeHash]: eth_getCode(${implAddr}) failed: ${e.message}`, e, rewritten);
-        continue;
-      }
-      if (!implCode || implCode === '0x') {
-        leaveUnpinned(target, `${target.label} [implCodeHash]: impl at ${implAddr} has no code`);
-        continue;
-      }
-      const implHashLive = keccak256(implCode);
-      const implResult = applyPin(
-        target.obj, 'implCodeHash', implHashLive, target.label, conflicts, unchanged, pinned
-      );
-      if (implResult === 'pinned') {
-        dirtyFiles.set(target.file, target.serialize);
-      }
+      continue;
+    }
+    let implCode;
+    try {
+      implCode = await getCode(rpcUrl, implAddr, fetchImpl, DEFAULT_TIMEOUT_MS);
+    } catch (e) {
+      leaveUnpinned(target, `${target.label} [implCodeHash]: eth_getCode(${implAddr}) failed: ${e.message}`, e, rewritten);
+      continue;
+    }
+    if (!implCode || implCode === '0x') {
+      leaveUnpinned(target, `${target.label} [implCodeHash]: impl at ${implAddr} has no code`);
+      continue;
+    }
+    const implHashLive = keccak256(implCode);
+    if (applyPin(
+      target.obj, 'implCodeHash', implHashLive, target.label, conflicts, unchanged, pinned
+    )) {
+      dirtyFiles.set(target.file, target.serialize);
     }
   }
 
@@ -310,7 +284,7 @@ async function main() {
   console.log('');
 
   // A conflict on a verified-correct entry is a loud signal: either the code
-  // legitimately changed or the address was swapped. Exit non-zero so CI catches it.
+  // legitimately changed or the address was swapped. Exit non-zero.
   exitWhenPrinted(conflicts.length || incomplete ? EXIT_CODES.VALIDATION_ERROR : EXIT_CODES.SUCCESS);
 }
 
@@ -322,4 +296,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { collectTargets, readImplAddr, rpcFailureTolerated };
+module.exports = { readImplAddr, rpcFailureTolerated };

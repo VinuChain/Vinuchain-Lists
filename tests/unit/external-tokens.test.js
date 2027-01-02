@@ -194,7 +194,7 @@ ${extra}`;
       expect(result.stderr).to.match(/FAIL .*pinned codeHash/);
     });
 
-    it('compares the rows with REGISTRY_BASE, and annotates what was not checked (review finding E)', () => {
+    it('compares the rows with REGISTRY_BASE, and annotates what was not checked', () => {
       const down = `const up = globalThis.fetch;
 globalThis.fetch = async (url, init) => { if (String(url).includes('bsc-dataseed')) throw new Error('ECONNREFUSED'); return up(url, init); };`;
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'registry-base-'));
@@ -504,7 +504,7 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
     }
 
     // A firewall in front of another chain's public RPCs must not block every pull request.
-    it('warns when every RPC answers HTTP 403 without a JSON-RPC error, at the probe or partway (review finding M)', async () => {
+    it('warns when every RPC answers HTTP 403 without a JSON-RPC error, at the probe or partway', async () => {
       const probe = await run(fakeModel(), fakeFetch({ fail: () => [403, '<html></html>'] }).fetchImpl);
       expect(probe.errors).to.deep.equal([]);
       expect(probe.warnings[2]).to.equal(noUsable('unreachable'));
@@ -514,7 +514,7 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
       expect(partway.warnings[1]).to.include('every RPC failed partway (unreachable), 4 token(s) not checked');
     });
 
-    it('reads every token from the same RPC after one dropped connection (review finding L)', async () => {
+    it('reads every token from the same RPC after one dropped connection', async () => {
       let drops = 0;
       const r = await run(fakeModel(), fakeFetch({ fail: (url, method) => { if (method === 'eth_getCode' && drops++ === 0) throw new Error('ECONNRESET'); } }).fetchImpl);
       expect([r.errors, r.warnings]).to.deep.equal([[], []]);
@@ -546,7 +546,7 @@ globalThis.fetch = async (url, init) => (String(url) === 'https://mainnet.vinuex
       expect(mixed.warnings[2]).to.equal(noUsable('unreachable, refused'));
     });
 
-    // Review finding E: an unread row is a warning, unless the change being checked adds or edits it.
+    // Unread rows trigger a warning unless the change adds or edits them.
     it('fails when a row or RPC URL that the change adds or edits could not be read, and only then', async () => {
       const m = fakeModel();
       const down = [() => { throw new Error('ECONNREFUSED'); }, () => [429, ''], () => [503, ''], () => [403, '']];

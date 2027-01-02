@@ -423,8 +423,8 @@ the first or second test fails, an older or unrelated run published last. If onl
 the published registry differs from `main`'s: either a registry change reached `main` after the active-run check, and its run has not released
 yet, or a release was published after a newer registry change was released: a manual run has its
 own queue and no check that its commit is still the tip, so a recovery started before a push can
-publish after that push's release, and its older commit passes the first two tests (Codex WH-AI R44
-2). Repeat the active-run check first: if a run is listed, wait for it and test again. Otherwise,
+publish after that push's release, and its older commit passes the first two tests.
+Repeat the active-run check first: if a run is listed, wait for it and test again. Otherwise,
 and whenever the first or second test fails, run the workflow manually from `main` in the Actions tab: a manual run always releases,
 whatever changed (a re-run of a push run does not, when nothing release-relevant differs from that
 release). Then repeat the active-run check and all three tests, and run it again until they pass.
@@ -576,7 +576,8 @@ Run `npm run test:all` from the repository root before opening a pull request.
 1. For tokens, check the [logo requirements](#logo-requirements).
 2. Check the fields that apply to your submission.
    - ✅ EIP-55 checksum is correct
-   - ✅ All URLs use HTTPS
+   - ✅ URLs start with `https://`, have at most 500 characters, and have no spaces, user name,
+     password, IP address, local host name or port other than 443
    - ✅ Email domains are legitimate (no temp mail)
    - ✅ Contract names are PascalCase
    - ✅ Solidity source includes pragma
@@ -685,7 +686,7 @@ This repository is the **source of truth** for the [VinuExplorer](https://mainne
 2. Running `npm run build:marketplace` reads every `contracts/{slug}/info.json`, selects entries with a `marketplace` block, and writes two output files:
    - `dist/mainnet-marketplace.json` — entries where `marketplace.networks` includes `207`
    - `dist/testnet-marketplace.json` — entries where `marketplace.networks` includes `206`
-3. VinuExplorer-Backend copies these files into its assets at deploy time.
+3. A maintainer copies these files into VinuExplorer-Backend, whose next deploy publishes them.
 
 ### `marketplace` schema
 
@@ -717,7 +718,7 @@ To list your dApp in the VinuExplorer marketplace, open an issue using the submi
 
 **[Submit your dApp](https://github.com/VinuChain/Vinuchain-Lists/issues/new?template=dapp-submission.yml)**
 
-Approved submissions are added to this repository and automatically appear in the next VinuExplorer deploy.
+Approved submissions are added to this repository. They appear in the VinuExplorer marketplace once a maintainer has copied the generated files there (see [How it works](#how-it-works)).
 
 ### Build commands
 

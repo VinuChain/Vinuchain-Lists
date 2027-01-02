@@ -1,8 +1,3 @@
-/**
- * Unit tests for the tokenlist builder (addresses AUD-07). Confirms the output
- * is Uniswap-tokenlist-shaped, deterministic, and pins logo/list URLs to a ref.
- */
-
 const fs = require('fs');
 const path = require('path');
 const { expect } = require('chai');
@@ -19,7 +14,9 @@ describe('build-tokenlist', () => {
   });
 
   describe('buildTokenList', () => {
-    const list = buildTokenList('v9.9.9');
+    const raw = 'https://raw.githubusercontent.com/VinuChain/Vinuchain-Lists/';
+    const ref = 'v9.9.9';
+    const list = buildTokenList(ref);
 
     it('produces a Uniswap-tokenlist shape', () => {
       expect(list).to.have.property('name');
@@ -44,17 +41,29 @@ describe('build-tokenlist', () => {
     });
 
     it('pins the list logoURI to the provided ref, as the VinuChain mark (a PNG in this repo)', () => {
-      expect(list.logoURI).to.match(/^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/v9\.9\.9\/assets\/vc\.png$/);
+      expect(list.logoURI).to.equal(`${raw}${ref}/assets/vc.png`);
       const file = path.join(__dirname, '..', '..', 'assets', 'vc.png');
       expect(fs.readFileSync(file).subarray(1, 4).toString('latin1')).to.equal('PNG');
     });
 
-    it('a change to any logo the list pins to its tag cuts a release', () => {
+    it('pins repository logos covered by the release trigger and preserves external URLs', () => {
       const workflow = fs.readFileSync(path.join(__dirname, '..', '..', '.github', 'workflows', 'release.yml'), 'utf8');
       const gate = new RegExp(workflow.match(/grep -qE '([^']+)' <<< "\$\{CHANGED\}"/)[1]);
-      const pinned = [list.logoURI, ...list.tokens.map(t => t.logoURI)].filter(u => u && u.includes('/v9.9.9/'));
-      expect(pinned).to.include(list.logoURI);
-      for (const uri of pinned) expect(uri.split('/v9.9.9/')[1], uri).to.match(gate);
+      const pinned = [list.logoURI];
+      for (const { address, logoURI } of list.tokens) {
+        const source = require(`../../tokens/${address}/${address}.json`).logoURI;
+        if (source && !source.toLowerCase().startsWith(raw.toLowerCase())) {
+          expect(logoURI, address).to.equal(source);
+        } else {
+          pinned.push(logoURI);
+        }
+      }
+      const prefix = `${raw}${ref}/`;
+      for (const uri of pinned) {
+        expect(uri).to.be.a('string');
+        expect(uri.slice(0, prefix.length), uri).to.equal(prefix);
+        expect(uri.slice(prefix.length), uri).to.match(gate);
+      }
       expect('labels/labels.json').to.not.match(gate); // not part of any release asset
     });
 

@@ -357,6 +357,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer include `scripts/` or the VNS hardhat project (`contracts/vns/source`,
   `contracts/vns/abis`).
 - Duplicate contract-name warnings are scoped per chain and generation.
+- The release job installs dependencies with `--ignore-scripts`, as the npm publish workflow does.
 - CI and publishing set `package-manager-cache: false` on `actions/setup-node`: the
   `devEngines.packageManager` field would otherwise turn npm caching on, including in the
   publish job. The VNS oracle workflows keep their explicit `cache: 'npm'`.

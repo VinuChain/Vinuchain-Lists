@@ -107,9 +107,3 @@ const poolGeneration: VinuswapGeneration = firstPool.generation;
 const legacyPool: VinuswapPool | undefined = getListedPool(usdt, usdt, 2500, 'legacy-2024-09');
 // @ts-expect-error a contract generation that is not a VinuSwap generation
 getListedPool(usdt, usdt, 500, 'legacy-2024-04');
-
-export {
-  factory, asAddress, legacyController, legacyCreate, legacyNoDefault, legacyCreateArity, legacyCreateArity7, getPool, notAFunction, sameModule, poolAbiLength, stake, notEarn, earnPool, controllerAddress, paybackDeployBlock, deployBlockAsString, chainId, rpc, multicall, explorerApi, explorerRest, nativeLogo, bscVc, bscVinuDecimals,
-  wvcDecimals, status, firstFee, spacing, tokenCount, currentSpacing, legacySpacing, noCurrent,
-  listedPool, poolHash, poolRouter, poolGeneration, legacyPool,
-};

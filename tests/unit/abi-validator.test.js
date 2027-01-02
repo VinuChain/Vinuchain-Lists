@@ -54,6 +54,17 @@ describe('ABI Validator', () => {
       const result = validateABIParameter(param, 'test');
       expect(result.valid).to.be.true;
     });
+
+    it('identifies a missing type in a nested tuple component', () => {
+      const result = validateABIParameter({
+        type: 'tuple[]',
+        components: [
+          { type: 'tuple', components: [{ type: 'address' }, { name: 'amount' }] },
+        ],
+      }, 'input');
+      expect(result.valid).to.be.false;
+      expect(result.error).to.include("input.components[0].components[1]: parameter missing 'type' field");
+    });
   });
 
   describe('validateABI', () => {

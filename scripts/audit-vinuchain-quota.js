@@ -91,10 +91,6 @@ async function main() {
   );
   const proxyEntry = getContract(info, 'OptimizedTransparentUpgradeableProxy');
   const implementationEntry = getContract(info, 'QuotaContract');
-  const receiverImplementationEntry = findContract(
-    info,
-    'QuotaContractReceiverImplementation'
-  );
   const provider = new ethers.JsonRpcProvider(TESTNET_RPC);
   const proxyAdmin = new ethers.Contract(PROXY_ADMIN, proxyAdminAbi, provider);
 
@@ -128,30 +124,6 @@ async function main() {
   const liveImplementationHasStakeForSelector = implementationCode
     .toLowerCase()
     .includes(STAKE_FOR_SELECTOR);
-  let receiverImplementation;
-  let receiverImplementationHasStakeForSelector;
-  let receiverExplorerName;
-  let receiverExplorerVerified;
-  let receiverExplorerFullyVerified;
-  let receiverExplorerPartiallyVerified;
-  let receiverExplorerChangedBytecode;
-  let receiverExplorerAbiHasStakeFor;
-  let receiverExplorerAbiMatchesList;
-  if (receiverImplementationEntry) {
-    receiverImplementation = ethers.getAddress(receiverImplementationEntry.address);
-    const receiverImplementationCode = await provider.getCode(receiverImplementation);
-    const receiverExplorer = await getExplorerContract(receiverImplementation);
-    receiverImplementationHasStakeForSelector = receiverImplementationCode
-      .toLowerCase()
-      .includes(STAKE_FOR_SELECTOR);
-    receiverExplorerName = receiverExplorer.name || null;
-    receiverExplorerVerified = Boolean(receiverExplorer.is_verified);
-    receiverExplorerFullyVerified = Boolean(receiverExplorer.is_fully_verified);
-    receiverExplorerPartiallyVerified = Boolean(receiverExplorer.is_partially_verified);
-    receiverExplorerChangedBytecode = Boolean(receiverExplorer.is_changed_bytecode);
-    receiverExplorerAbiHasStakeFor = abiHasPayableStakeFor(receiverExplorer.abi || []);
-    receiverExplorerAbiMatchesList = abisMatch(abi, receiverExplorer.abi || []);
-  }
   const abiHasStakeFor = abiHasPayableStakeFor(abi);
   const sourceHasStakeFor = source.includes('function stakeFor(address');
   const result = {
@@ -163,14 +135,12 @@ async function main() {
     infoProxy: proxyEntry.address,
     infoImplementation: implementationEntry.address,
     liveImplementation,
-    receiverImplementation,
     proxyMatchesInfo:
       ethers.getAddress(proxyEntry.address) === ethers.getAddress(QUOTA_PROXY),
     implementationMatchesLive:
       ethers.getAddress(implementationEntry.address) ===
       ethers.getAddress(liveImplementation),
     liveImplementationHasStakeForSelector,
-    receiverImplementationHasStakeForSelector,
     abiHasStakeFor,
     sourceHasStakeFor,
     explorerName: explorer.name || null,
@@ -180,15 +150,8 @@ async function main() {
     explorerChangedBytecode: Boolean(explorer.is_changed_bytecode),
     explorerAbiHasStakeFor: abiHasPayableStakeFor(explorer.abi || []),
     // Compared whenever the explorer has an ABI: the committed QuotaContract ABI describes the
-    // live implementation whether or not it has stakeFor (Opus review of #131, R2 3).
+    // live implementation whether or not it has stakeFor.
     explorerAbiMatchesList: explorer.abi ? abisMatch(abi, explorer.abi) : null,
-    receiverExplorerName,
-    receiverExplorerVerified,
-    receiverExplorerFullyVerified,
-    receiverExplorerPartiallyVerified,
-    receiverExplorerChangedBytecode,
-    receiverExplorerAbiHasStakeFor,
-    receiverExplorerAbiMatchesList,
   };
 
   console.log(JSON.stringify(result, null, 2));

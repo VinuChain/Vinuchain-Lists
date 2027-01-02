@@ -1,6 +1,6 @@
 /**
- * .github/workflows/validate.yml: what its pull request comment says (issue #167, review finding E),
- * and that no job that runs the live checks can run without a time limit (review finding H).
+ * .github/workflows/validate.yml: what its pull request comment says (issue #167),
+ * and that no job that runs the live checks can run without a time limit.
  */
 const fs = require('fs');
 const path = require('path');
@@ -39,7 +39,7 @@ describe('validate workflow', () => {
     expect(body).to.include('\n\n    2 entries (U, C): down @someone <b>x</b>\n    4 token(s) not checked (USDT)\n\n');
   });
 
-  it('comments after a job that hit its time limit, but not for a superseded run (review finding T)', () => {
+  it('comments after a job that hit its time limit, but not for a superseded run', () => {
     const job = read('validate.yml').split('\n  comment:\n')[1];
     expect(job).to.match(/ if: >-\n\s+!cancelled\(\)\n/);
     expect(job).to.include("if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')");

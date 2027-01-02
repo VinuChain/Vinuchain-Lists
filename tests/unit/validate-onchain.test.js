@@ -28,7 +28,7 @@ describe('registry row loaders', () => {
 });
 
 // Runs the script itself on a throwaway registry of one token per chain, with fetch replaced
-// (issue #167, review finding I): the exit code is what gates a merge or a release.
+// (issue #167): the exit code is what gates a merge or a release.
 describe('validate-onchain exit code', function () {
   this.timeout(60_000);
   const repo = path.join(__dirname, '../..');
@@ -90,7 +90,7 @@ describe('validate-onchain exit code', function () {
     }
   });
 
-  it('exits 0 on a testnet outage, and says in an annotation and a step output what was not checked (review finding E)', () => {
+  it('exits 0 on a testnet outage, and says in an annotation and a step output what was not checked', () => {
     for (const method of ['eth_chainId', 'eth_getCode']) {
       const plain = run(`206 ${method} drop`);
       expect(plain.status, plain.all).to.equal(0);
@@ -109,7 +109,7 @@ describe('validate-onchain exit code', function () {
     }
   });
 
-  it('exits 1 on a testnet outage when REGISTRY_BASE lacks or differs in the unread token (review finding N)', () => {
+  it('exits 1 on a testnet outage when REGISTRY_BASE lacks or differs in the unread token', () => {
     const base = path.join(root, 'base');
     for (const name of ['tokens', 'contracts', 'registry']) fs.cpSync(path.join(root, name), path.join(base, name), { recursive: true });
     const same = run('206 eth_chainId drop', { REGISTRY_BASE: base });

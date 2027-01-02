@@ -24,6 +24,7 @@ module.exports = {
   // recognises 205 = staging) but the registry only lists production-relevant
   // testnet/mainnet entries.
   VALID_CHAIN_IDS: [206, 207],
+  MAINNET_CHAIN_ID: 207,
   TESTNET_CHAIN_ID: 206,
 
   // Default public read-only RPC endpoints per chainId, used by the on-chain

@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 
 /**
- * On-chain validation entry point (addresses AUD-01 technical half).
- *
  * Loads every token and contract entry from the registry and cross-checks each
  * against the live chain it declares via chainId. Run separately from the
  * off-chain validate.js because it needs network egress and is run as its own
