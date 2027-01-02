@@ -63,6 +63,21 @@ describe('registry input order', function () {
     expect(logo).to.equal('tokens/' + VINU + '/' + VINU + '.png');
   });
 
+  it('keeps address-prefixed logos and their actual extension case in the package', () => {
+    const dir = path.join(tokens, VINU);
+    const logo = () => loadRegistry(root).tokens.find(t => t.address === VINU).logoPath;
+    const prefix = 'tokens/' + VINU + '/' + VINU;
+    fs.renameSync(path.join(dir, VINU + '.png'), path.join(dir, VINU + '-dark.PnG'));
+    fs.writeFileSync(path.join(dir, VINU + '-light.WeBp'), '');
+    expect(inBothOrders(logo)).to.equal(prefix + '-dark.PnG');
+    fs.writeFileSync(path.join(dir, VINU + '.jpg'), '');
+    expect(inBothOrders(logo)).to.equal(prefix + '.jpg');
+    fs.unlinkSync(path.join(dir, VINU + '.jpg'));
+    fs.unlinkSync(path.join(dir, VINU + '-dark.PnG'));
+    fs.renameSync(path.join(dir, VINU + '-light.WeBp'), path.join(dir, VINU + '.JpEg'));
+    expect(inBothOrders(logo)).to.equal(prefix + '.JpEg');
+  });
+
   it('uses code-unit order for mixed-case external symbols', () => {
     const file = path.join(root, 'registry', 'external-tokens.json');
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -88,6 +103,23 @@ describe('registry input order', function () {
     }
     const files = inBothOrders(() => checkSchemas(root).map(e => e.split(':')[0]));
     expect(files).to.deep.equal(['tokens/0xa/0xa.json', 'tokens/0xb/0xb.json', 'contracts/a/info.json', 'contracts/b/info.json']);
+  });
+
+  it('prints invalid directory errors before the token safety ceiling stops validation', () => {
+    for (const name of ['beta', 'alpha']) fs.mkdirSync(path.join(tokens, name));
+    const script = `
+      require('./scripts/utils/constants').MAX_TOKENS = 0;
+      const { validateTokens } = require('./scripts/validate');
+      try { validateTokens(process.argv[1]); } catch (error) {
+        if (error.constructor.name !== 'CeilingError') throw error;
+        console.log(error.message);
+      }
+    `;
+    const run = spawnSync(process.execPath, ['-e', script, tokens], {
+      cwd: ROOT, encoding: 'utf8', env: { ...process.env, LOG_FORMAT: 'human' },
+    });
+    expect(run.status, run.stderr).to.equal(0);
+    expect(run.stdout).to.match(/directory name: alpha.*directory name: beta.*exceeds the validation safety ceiling/s);
   });
 
   for (const method of ['validateTokens', 'validateContracts']) {
