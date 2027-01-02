@@ -84,16 +84,20 @@ describe('look-alike duplicates (issue #199)', function () {
 
     for (const [what, name] of [['a small L for the I', 'Vita lnu'], ['a 1 for the I', 'Vita 1nu'], ['no space', 'VitaInu'], ['another case', 'VITA INU']]) {
       it(`rejects a listed name with ${what}`, () => {
-        const { count, output } = validate({ symbol: 'OTHER', name });
+        const { count, output, errors } = validate({ symbol: 'OTHER', name });
         expect(count, output).to.equal(1);
         expect(output).to.include(`Duplicate token name "${name}" on chain 207`).and.include('"Vita Inu"');
+        expect(errors).to.have.length(1);
+        expect(errors[0]).to.include(`Duplicate token name "${name}" on chain 207`);
       });
     }
 
     it('rejects a listed symbol with a 1 for the I', () => {
-      const { count, output } = validate({ symbol: 'V1NU', name: 'Other' });
+      const { count, output, errors } = validate({ symbol: 'V1NU', name: 'Other' });
       expect(count, output).to.equal(1);
       expect(output).to.include('Duplicate token symbol "V1NU" on chain 207').and.include('"VINU"');
+      expect(errors).to.have.length(1);
+      expect(errors[0]).to.include('Duplicate token symbol "V1NU" on chain 207');
     });
 
     it('compares O and 0 as equal', () => {
@@ -127,12 +131,6 @@ describe('look-alike duplicates (issue #199)', function () {
         });
       }
     }
-
-    it('the package rejects a copied local symbol or name without an allowlist', () => {
-      for (const change of [{ symbol: 'V1NU', name: 'Other' }, { symbol: 'OTHER', name: 'VitaInu' }]) {
-        expect(validate(change).errors).to.have.length(1);
-      }
-    });
 
     describe('package build', () => {
       let root;

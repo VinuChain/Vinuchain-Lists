@@ -146,12 +146,19 @@ describe('registry input order', function () {
   }
 
   describe('registered token contracts', () => {
-    const source = path.join(ROOT, 'contracts', 'vitainu');
-    let oneToken;
+    let oneToken, project, tokenContract;
+    const claim = slug => slug + '/' + tokenContract.name;
     beforeEach(() => {
       oneToken = path.join(root, 'one-token');
       fs.cpSync(path.join(tokens, VINU), path.join(oneToken, VINU), { recursive: true });
-      fs.cpSync(source, path.join(contracts, 'vitainu'), { recursive: true });
+      project = path.join(contracts, 'vitainu');
+      fs.cpSync(path.join(ROOT, 'contracts', 'vitainu'), project, { recursive: true });
+      // The project can gain other deployments. Only the registered VINU row belongs in these cases.
+      const file = path.join(project, 'info.json');
+      const info = JSON.parse(fs.readFileSync(file, 'utf8'));
+      tokenContract = info.contracts.find(c => c.chainId === 207 && c.address === VINU);
+      expect(tokenContract, 'VINU contract on chain 207').to.exist;
+      fs.writeFileSync(file, JSON.stringify({ ...info, contracts: [tokenContract] }));
     });
 
     // Each run starts with empty address maps and exercises the cross-reference check as well.
@@ -182,11 +189,11 @@ describe('registry input order', function () {
 
     for (const other of ['alpha', 'zulu']) {
       it('rejects a duplicate in ' + other + ' in both project directory orders', () => {
-        fs.cpSync(source, path.join(contracts, other), { recursive: true });
+        fs.cpSync(project, path.join(contracts, other), { recursive: true });
         const { counts, output } = inBothOrders(validateProjects);
         const [first, second] = [other, 'vitainu'].sort();
         expect(output).to.include('Duplicate address found on chain 207: ' + VINU)
-          .and.include(second + '/VitaInu duplicates ' + first + '/VitaInu');
+          .and.include(claim(second) + ' duplicates ' + claim(first));
         expect(counts.contractCount).to.equal(1);
         expect(counts.projectCount).to.equal(1);
         if (first === 'alpha') expect(output).to.include('but contract is in "alpha"');
@@ -195,13 +202,13 @@ describe('registry input order', function () {
 
     for (const chainId of [207, 206]) {
       it('checks a second contract row in the same project on chain ' + chainId, () => {
-        const file = path.join(contracts, 'vitainu', 'info.json');
+        const file = path.join(project, 'info.json');
         const info = JSON.parse(fs.readFileSync(file, 'utf8'));
-        info.contracts.push({ ...info.contracts[0], chainId });
+        info.contracts.push({ ...tokenContract, chainId });
         fs.writeFileSync(file, JSON.stringify(info));
         const { counts, output } = validateProjects();
         if (chainId === 207) {
-          expect(output).to.include('vitainu/VitaInu duplicates vitainu/VitaInu');
+          expect(output).to.include(claim('vitainu') + ' duplicates ' + claim('vitainu'));
           expect(counts).to.deep.equal({ tokenCount: 1, projectCount: 0, contractCount: 1, errors: 1 });
         } else {
           expect(counts, output).to.deep.equal({ tokenCount: 1, projectCount: 1, contractCount: 2, errors: 0 });
