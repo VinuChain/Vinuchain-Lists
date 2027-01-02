@@ -12,6 +12,7 @@ const path = require('path');
 const zlib = require('zlib');
 
 const { EXCLUDED, archiveFiles } = require('../../scripts/release/archive-files');
+const { resolveBash } = require('../helpers/bash');
 const lic = require('../helpers/licences');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -67,7 +68,7 @@ describe('release archive', function () {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-archive-'));
     archive = path.join(tmp, 'a.tar.gz');
     const env = { ...process.env, SOURCE_DATE_EPOCH: String(EPOCH) };
-    execFileSync('bash', [BUNDLE, archive], { cwd: ROOT, env, stdio: 'pipe' });
+    execFileSync(resolveBash(), [BUNDLE, archive], { cwd: ROOT, env, stdio: 'pipe' });
     // Relative paths and cwd: tar on Windows reads C:\\... as a remote host.
     listed = execFileSync('tar', ['-tzf', 'a.tar.gz'], { cwd: tmp, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
       .split('\n')
@@ -167,7 +168,7 @@ describe('release archive', function () {
   it('is reproducible: the same commit and time give the same bytes', () => {
     const again = path.join(tmp, 'b.tar.gz');
     const env = { ...process.env, SOURCE_DATE_EPOCH: String(EPOCH) };
-    execFileSync('bash', [BUNDLE, again], { cwd: ROOT, env, stdio: 'pipe' });
+    execFileSync(resolveBash(), [BUNDLE, again], { cwd: ROOT, env, stdio: 'pipe' });
     expect(fs.readFileSync(again).equals(fs.readFileSync(archive))).to.equal(true);
     // Neither build can rely on the checkout: every entry carries the pinned time, mode and owner.
     const entries = tarEntries(archive);
@@ -187,7 +188,7 @@ describe('release archive', function () {
     fs.chmodSync(path.join(repo, 'tokens', 'run.json'), 0o775);
     execFileSync('git', ['update-index', '--chmod=+x', 'tokens/run.json'], { cwd: repo, stdio: 'pipe' });
     const out = path.join(tmp, 'mode.tar.gz');
-    execFileSync('bash', [BUNDLE, out], { cwd: repo, env: { ...process.env, SOURCE_DATE_EPOCH: String(EPOCH) }, stdio: 'pipe' });
+    execFileSync(resolveBash(), [BUNDLE, out], { cwd: repo, env: { ...process.env, SOURCE_DATE_EPOCH: String(EPOCH) }, stdio: 'pipe' });
     expect(tarEntries(out).map(e => [e.name, e.mode.toString(8)])).to.deep.equal([['tokens/run.json', '644']]);
   });
 
@@ -200,7 +201,7 @@ describe('release archive', function () {
     execFileSync('git', ['config', 'core.autocrlf', 'true'], { cwd: repo, stdio: 'pipe' });
     fs.writeFileSync(path.join(repo, 'tokens', 'a.json'), '{\r\n}\r\n');
     const env = { ...process.env, SOURCE_DATE_EPOCH: String(EPOCH) };
-    execFileSync('bash', [BUNDLE, path.join(tmp, 'eol.tar.gz')], { cwd: repo, env, stdio: 'pipe' });
+    execFileSync(resolveBash(), [BUNDLE, path.join(tmp, 'eol.tar.gz')], { cwd: repo, env, stdio: 'pipe' });
     const text = execFileSync('tar', ['-xzOf', 'eol.tar.gz', 'tokens/a.json'], { cwd: tmp, encoding: 'utf8' });
     expect(text).to.equal('{\n}\n');
   });
@@ -214,9 +215,11 @@ describe('release archive', function () {
 
   it('fails when the list step fails, a listed file is not in the index, or tar fails in the pipe', () => {
     const env = { ...process.env, SOURCE_DATE_EPOCH: String(EPOCH) };
+    // Outside every try: a missing Git Bash must fail the test, not count as a failed build.
+    const bash = resolveBash();
     const run = (repo, out) => {
       try {
-        execFileSync('bash', [BUNDLE, out], { cwd: repo, env, stdio: 'pipe' });
+        execFileSync(bash, [BUNDLE, out], { cwd: repo, env, stdio: 'pipe' });
         return 0;
       } catch (e) {
         return e.status;
@@ -241,7 +244,8 @@ describe('release archive', function () {
     let status = 0;
     try {
       // PATH is set inside bash, so it takes effect in Git Bash too.
-      execFileSync('bash', ['-c', 'PATH="$PWD/bin:$PATH" bash "$1" "$2"', 'bash', BUNDLE, path.join(tmp, 'badtar.tar.gz')], { cwd: badTar, env, stdio: 'pipe' });
+      // $BASH is the bash running this line, so the inner one can't be a different bash.
+      execFileSync(bash, ['-c', 'PATH="$PWD/bin:$PATH" "$BASH" "$1" "$2"', 'bash', BUNDLE, path.join(tmp, 'badtar.tar.gz')], { cwd: badTar, env, stdio: 'pipe' });
     } catch (e) {
       status = e.status;
     }
