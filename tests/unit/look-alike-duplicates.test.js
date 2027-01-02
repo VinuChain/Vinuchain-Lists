@@ -59,8 +59,9 @@ describe('look-alike duplicates (issue #199)', function () {
         const copy = { ...token, address, ...change };
         fs.writeFileSync(path.join(dir, address, `${address}.json`), JSON.stringify(copy));
         if (allowlist) fs.writeFileSync(path.join(dir, 'symbol-collisions.allowlist.json'), JSON.stringify(allowlist));
-        const tokens = address === EARLIER ? [copy, ...model.tokens] : [...model.tokens, copy];
-        const errors = pv.checkDuplicates({ ...model, tokens }, root);
+        // Only this pair uses the temporary permissions. The real blacklist refers to other tokens.
+        const tokens = address === EARLIER ? [copy, token] : [token, copy];
+        const errors = pv.checkDuplicates({ ...model, tokens, blacklistedTokens: [] }, root);
         return { ...runTokens(dir, entries), errors };
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
@@ -129,13 +130,18 @@ describe('look-alike duplicates (issue #199)', function () {
 
     it('the package rejects a copied local symbol or name without an allowlist', () => {
       for (const change of [{ symbol: 'V1NU', name: 'Other' }, { symbol: 'OTHER', name: 'VitaInu' }]) {
-        const tokens = [...model.tokens, { ...change, chainId: 207, address: COPY }];
-        expect(pv.checkDuplicates({ ...model, tokens })).to.have.length(1);
+        expect(validate(change).errors).to.have.length(1);
       }
     });
 
     describe('package build', () => {
       let root;
+      function editToken(address, fields) {
+        const file = path.join(root, 'tokens', address, address + '.json');
+        const token = JSON.parse(fs.readFileSync(file, 'utf8'));
+        fs.writeFileSync(file, JSON.stringify({ ...token, ...fields }));
+      }
+
       beforeEach(() => {
         root = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-look-alike-build-'));
         for (const dir of ['schemas', 'registry', 'labels', 'contracts', 'assets', 'tokens']) {
@@ -146,6 +152,10 @@ describe('look-alike duplicates (issue #199)', function () {
 
       it('sends malformed allowlist warnings to package stderr and counts them only in directory validation', () => {
         const dir = path.join(root, 'tokens');
+        // Keep the addresses used by pools and the blacklist, and make every name and symbol distinct.
+        for (const [i, token] of model.tokens.entries()) {
+          editToken(token.address, { symbol: 'TEST' + i, name: 'Test Token ' + i });
+        }
         const clean = runTokens(dir);
         fs.writeFileSync(path.join(dir, 'symbol-collisions.allowlist.json'), '{"symbols":"207:VINU"}');
         const warning = 'Could not read symbol-collisions allowlist';
@@ -169,25 +179,23 @@ describe('look-alike duplicates (issue #199)', function () {
         // The build must retain permissions for an unrelated pair on the same chain.
         const approvalsFile = path.join(root, 'tokens', 'symbol-collisions.allowlist.json');
         const approvals = fs.existsSync(approvalsFile) ? JSON.parse(fs.readFileSync(approvalsFile, 'utf8')) : {};
-        const others = model.tokens.filter(t => t.chainId === 207 && t.address !== VINU).slice(-2);
-        for (const other of others) {
-          const otherFile = path.join(root, 'tokens', other.address, other.address + '.json');
-          const row = JSON.parse(fs.readFileSync(otherFile, 'utf8'));
-          fs.writeFileSync(otherFile, JSON.stringify({ ...row, name: 'Approved Pair' }));
-        }
+        const others = model.tokens.filter(t => t.chainId === 207 && t.address !== VINU);
+        const copy = others.find(t => t.symbol === 'V1NU') || others[0];
+        const pair = others.filter(t => t !== copy).slice(-2);
+        expect(pair).to.have.length(2);
+        for (const other of pair) editToken(other.address, { name: 'Approved Pair' });
         approvals.names = [...(approvals.names || []), '207:approved pair'];
         fs.writeFileSync(approvalsFile, JSON.stringify(approvals));
         expect(pv.checkRegistry(loadRegistry(root), root)).to.deep.equal([]);
 
-        const { address } = model.tokens.find(t => t.chainId === 207 && t.address !== VINU);
-        const file = path.join(root, 'tokens', address, `${address}.json`);
-        const token = JSON.parse(fs.readFileSync(file, 'utf8'));
-        fs.writeFileSync(file, JSON.stringify({ ...token, symbol: 'V1NU' }));
-        const allowlist = path.join(root, 'tokens', 'symbol-collisions.allowlist.json');
-        fs.writeFileSync(allowlist, JSON.stringify({ symbols: ['207:VINU'] }));
+        editToken(copy.address, { symbol: 'V1NU' });
+        const unrelated = (approvals.symbols || []).filter(key => key !== '207:VINU' && key !== '207:V1NU');
+        approvals.symbols = [...unrelated, '207:VINU'];
+        fs.writeFileSync(approvalsFile, JSON.stringify(approvals));
         expect(() => buildPackage({ root })).to.throw(/Duplicate token symbol .*"207:V1NU"/);
 
-        fs.writeFileSync(allowlist, JSON.stringify({ symbols: ['207:VINU', '207:V1NU'] }));
+        approvals.symbols.push('207:V1NU');
+        fs.writeFileSync(approvalsFile, JSON.stringify(approvals));
         expect(pv.checkRegistry(loadRegistry(root), root)).to.deep.equal([]);
       });
     });

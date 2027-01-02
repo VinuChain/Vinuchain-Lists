@@ -129,8 +129,8 @@ describe('registry/apps.json (#139)', function () {
   it('runs checkApps as part of checkRegistry, so the build refuses a bad list', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vinu-apps-'));
     try {
-      for (const dir of ['schemas', 'registry', 'labels', 'assets']) fs.cpSync(path.join(ROOT, dir), path.join(tmp, dir), { recursive: true });
-      // The real model: checkRegistry reads token and contract entries from disk only for their schemas.
+      // Keep the real tokens and their collision permissions together.
+      for (const dir of ['schemas', 'registry', 'labels', 'assets', 'tokens']) fs.cpSync(path.join(ROOT, dir), path.join(tmp, dir), { recursive: true });
       const model = loadRegistry(ROOT);
       expect(pv.checkRegistry(model, tmp)).to.deep.equal([]);
       fs.rmSync(path.join(tmp, 'assets', 'apps', 'vinunft.png'));

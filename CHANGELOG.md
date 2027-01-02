@@ -236,6 +236,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exceptions require both spellings in `tokens/symbol-collisions.allowlist.json`, in either order.
   A repeated name needs one key. Identical symbols are always invalid on the same chain.
   External tokens have no exceptions and their symbols must be printable ASCII without spaces (#199).
+- The directory validator now rejects a second contract at the same address on one chain, even
+  when both rows describe a registered token. One token and its own contract may still share an address.
 - An outage that leaves a row, RPC URL or explorer URL unread is an error when the pull request adds
   or edits it, on every chain. Otherwise a token on another chain that could not be read is still a
   warning, which now says why. What was left unchecked is now a warning annotation on the run, and

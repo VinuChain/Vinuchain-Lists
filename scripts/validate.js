@@ -250,20 +250,19 @@ function validateContractFiles(contract, projectSlug, projectPath) {
     return false;
   }
 
-  // Token contracts intentionally share the token registry address.
-  // Cross-reference validation below verifies the token.project link.
+  // A token may share its address with one token contract on this chain.
+  // Keep the first contract so cross-reference validation can check its project.
   const contractKey = chainAddressKey(contract.chainId, contract.address);
-  const isRegisteredTokenContract = contract.type === 'token' && tokenAddresses.has(contractKey);
-
-  // Check for duplicate addresses (scoped per chain)
-  if (allAddresses.has(contractKey) && !isRegisteredTokenContract) {
-    logger.error(`  Duplicate address found on chain ${contract.chainId}: ${contract.address} (${contract.name})`);
+  const previous = contractAddresses.get(contractKey);
+  if (previous || (tokenAddresses.has(contractKey) && contract.type !== 'token')) {
+    const detail = previous
+      ? `${projectSlug}/${contract.name} duplicates ${previous.project}/${previous.contract}`
+      : contract.name;
+    logger.error(`  Duplicate address found on chain ${contract.chainId}: ${contract.address} (${detail})`);
     return false;
   }
 
-  if (!isRegisteredTokenContract) {
-    allAddresses.add(contractKey);
-  }
+  allAddresses.add(contractKey);
   contractAddresses.set(contractKey, { project: projectSlug, contract: contract.name });
 
   const solPathResult = safePathJoin(projectPath, `${artifactName}.sol`);
