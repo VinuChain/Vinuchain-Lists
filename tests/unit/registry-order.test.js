@@ -145,6 +145,71 @@ describe('registry input order', function () {
     });
   }
 
+  describe('registered token contracts', () => {
+    const source = path.join(ROOT, 'contracts', 'vitainu');
+    let oneToken;
+    beforeEach(() => {
+      oneToken = path.join(root, 'one-token');
+      fs.cpSync(path.join(tokens, VINU), path.join(oneToken, VINU), { recursive: true });
+      fs.cpSync(source, path.join(contracts, 'vitainu'), { recursive: true });
+    });
+
+    // Each run starts with empty address maps and exercises the cross-reference check as well.
+    function validateProjects() {
+      const script = `
+        const { validateTokens, validateContracts, validateCrossReferences } = require('./scripts/validate');
+        const [tokens, contracts, ...projects] = process.argv.slice(1);
+        const fs = require('fs');
+        const read = fs.readdirSync;
+        fs.readdirSync = (p, ...args) => p === contracts ? projects : read(p, ...args);
+        const tokenCount = validateTokens(tokens);
+        const counts = validateContracts(contracts);
+        validateCrossReferences(contracts);
+        const { errors } = require('./scripts/utils/logger').getCounters();
+        console.log(JSON.stringify({ tokenCount, ...counts, errors }));
+      `;
+      const run = spawnSync(process.execPath, ['-e', script, oneToken, contracts, ...fs.readdirSync(contracts)], {
+        cwd: ROOT, encoding: 'utf8', env: { ...process.env, LOG_FORMAT: 'human' },
+      });
+      expect(run.status, run.stderr).to.equal(0);
+      return { counts: JSON.parse(run.stdout.trimEnd().split('\n').at(-1)), output: run.stdout };
+    }
+
+    it('allows a token to share its address with one matching contract', () => {
+      const { counts, output } = validateProjects();
+      expect(counts, output).to.deep.equal({ tokenCount: 1, projectCount: 1, contractCount: 1, errors: 0 });
+    });
+
+    for (const other of ['alpha', 'zulu']) {
+      it('rejects a duplicate in ' + other + ' in both project directory orders', () => {
+        fs.cpSync(source, path.join(contracts, other), { recursive: true });
+        const { counts, output } = inBothOrders(validateProjects);
+        const [first, second] = [other, 'vitainu'].sort();
+        expect(output).to.include('Duplicate address found on chain 207: ' + VINU)
+          .and.include(second + '/VitaInu duplicates ' + first + '/VitaInu');
+        expect(counts.contractCount).to.equal(1);
+        expect(counts.projectCount).to.equal(1);
+        if (first === 'alpha') expect(output).to.include('but contract is in "alpha"');
+      });
+    }
+
+    for (const chainId of [207, 206]) {
+      it('checks a second contract row in the same project on chain ' + chainId, () => {
+        const file = path.join(contracts, 'vitainu', 'info.json');
+        const info = JSON.parse(fs.readFileSync(file, 'utf8'));
+        info.contracts.push({ ...info.contracts[0], chainId });
+        fs.writeFileSync(file, JSON.stringify(info));
+        const { counts, output } = validateProjects();
+        if (chainId === 207) {
+          expect(output).to.include('vitainu/VitaInu duplicates vitainu/VitaInu');
+          expect(counts).to.deep.equal({ tokenCount: 1, projectCount: 0, contractCount: 1, errors: 1 });
+        } else {
+          expect(counts, output).to.deep.equal({ tokenCount: 1, projectCount: 1, contractCount: 2, errors: 0 });
+        }
+      });
+    }
+  });
+
   it('loads the same live token rows in address directory order', () => {
     const addresses = inBothOrders(() => loadTokens(tokens).map(t => t.address));
     expect(addresses).to.deep.equal(fs.readdirSync(tokens).filter(d => d.startsWith('0x')).sort());

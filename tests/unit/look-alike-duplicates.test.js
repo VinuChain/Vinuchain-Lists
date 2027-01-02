@@ -166,6 +166,19 @@ describe('look-alike duplicates (issue #199)', function () {
       });
 
       it('stops the package build when only one spelling in a pair is approved', () => {
+        // The build must retain permissions for an unrelated pair on the same chain.
+        const approvalsFile = path.join(root, 'tokens', 'symbol-collisions.allowlist.json');
+        const approvals = fs.existsSync(approvalsFile) ? JSON.parse(fs.readFileSync(approvalsFile, 'utf8')) : {};
+        const others = model.tokens.filter(t => t.chainId === 207 && t.address !== VINU).slice(-2);
+        for (const other of others) {
+          const otherFile = path.join(root, 'tokens', other.address, other.address + '.json');
+          const row = JSON.parse(fs.readFileSync(otherFile, 'utf8'));
+          fs.writeFileSync(otherFile, JSON.stringify({ ...row, name: 'Approved Pair' }));
+        }
+        approvals.names = [...(approvals.names || []), '207:approved pair'];
+        fs.writeFileSync(approvalsFile, JSON.stringify(approvals));
+        expect(pv.checkRegistry(loadRegistry(root), root)).to.deep.equal([]);
+
         const { address } = model.tokens.find(t => t.chainId === 207 && t.address !== VINU);
         const file = path.join(root, 'tokens', address, `${address}.json`);
         const token = JSON.parse(fs.readFileSync(file, 'utf8'));
