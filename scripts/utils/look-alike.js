@@ -2,15 +2,14 @@
 
 const fs = require('fs');
 const path = require('path');
-const { safeReadJSON } = require('./safe-json');
-const logger = require('./logger');
+const { safeReadJSON, sanitizeForTerminal } = require('./safe-json');
 
 // The schemas limit symbols and names to printable ASCII.
 function lookAlikeKey(text) {
   return text.toLowerCase().replace(/ /g, '').replace(/[i1]/g, 'l').replace(/0/g, 'o');
 }
 
-function loadCollisionAllowlist(tokensDir) {
+function loadCollisionAllowlist(tokensDir, warn) {
   const file = path.join(tokensDir, 'symbol-collisions.allowlist.json');
   if (fs.existsSync(file)) {
     try {
@@ -20,7 +19,7 @@ function loadCollisionAllowlist(tokensDir) {
         names: new Set((data.names || []).map(String)),
       };
     } catch (e) {
-      logger.warn(`Could not read symbol-collisions allowlist: ${e.message}`);
+      warn(`Could not read symbol-collisions allowlist: ${sanitizeForTerminal(e.message)}`);
     }
   }
   return { symbols: new Set(), names: new Set() };
@@ -42,8 +41,8 @@ function collisionError(field, token, previous, allowed) {
 }
 
 // Both the directory validator and the package build check local tokens, in different orders.
-function createTokenCollisionCheck(tokensDir) {
-  const allowed = loadCollisionAllowlist(tokensDir);
+function createTokenCollisionCheck(tokensDir, warn = console.warn) {
+  const allowed = loadCollisionAllowlist(tokensDir, warn);
   const exactSymbols = new Map();
   const symbols = new Map();
   const names = new Map();

@@ -88,7 +88,7 @@ function validateTokens(tokensDir) {
     return 0;
   }
 
-  const checkCollision = createTokenCollisionCheck(tokensDir);
+  const checkCollision = createTokenCollisionCheck(tokensDir, logger.warn);
   const dirResult = safeReadDir(tokensDir);
   if (!dirResult.success) {
     logger.error(`Failed to read tokens directory: ${dirResult.error}`);
@@ -124,7 +124,8 @@ function validateTokens(tokensDir) {
 
   let tokenCount = 0;
 
-  for (const addressDir of tokenDirs) {
+  // Use a stable address order so the same listing is named first in duplicate diagnostics.
+  for (const addressDir of tokenDirs.sort()) {
     const pathResult = safePathJoin(tokensDir, addressDir, `${addressDir}.json`);
     if (!pathResult.valid) {
       logger.error(pathResult.error);
